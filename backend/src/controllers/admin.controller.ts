@@ -1,6 +1,7 @@
 import { Request, Response } from "express"
 import mongoose from "mongoose"
 import dayjs from "dayjs"
+import { adminWindowStart, newYorkDateEnd, newYorkDateStart } from "../lib/adminDateRange.js"
 import { randomBytes } from "node:crypto"
 import { User, isPlanUpgrade, PLAN_LIMITS } from "../models/user.js"
 import { Brand } from "../models/brand.js"
@@ -95,13 +96,19 @@ export async function getOverview(req: Request, res: Response) {
     let rangeDays: number
     let rangeStart: Date
     let rangeEnd:   Date = now
-    if (fromStr && toStr && /^\d{4}-\d{2}-\d{2}$/.test(fromStr) && /^\d{4}-\d{2}-\d{2}$/.test(toStr)) {
-      const from = dayjs(fromStr).startOf("day")
-      const to   = dayjs(toStr).endOf("day")
-      if (from.isValid() && to.isValid() && to.isAfter(from)) {
-        rangeStart = from.toDate()
-        rangeEnd   = to.toDate()
-        rangeDays  = Math.min(365, Math.max(1, to.diff(from, "day") + 1))
+    const requestedWindow = String(req.query.window || "")
+    const windowStart = adminWindowStart(requestedWindow, now)
+    if (windowStart) {
+      rangeStart = windowStart
+      rangeDays = Math.max(1, Math.ceil((now.getTime() - windowStart.getTime()) / 86_400_000))
+    } else if (fromStr && toStr && /^\d{4}-\d{2}-\d{2}$/.test(fromStr) && /^\d{4}-\d{2}-\d{2}$/.test(toStr)) {
+      const from = newYorkDateStart(fromStr)
+      const toStart = newYorkDateStart(toStr)
+      if (from && toStart && toStart.getTime() >= from.getTime()) {
+        rangeStart = from
+        rangeEnd   = newYorkDateEnd(toStr) || new Date(toStart.getTime() + 86_400_000 - 1)
+        const calendarDays = (date: string) => { const [year, month, day] = date.split("-").map(Number); return Date.UTC(year, month - 1, day) }
+        rangeDays  = Math.min(365, Math.max(1, Math.round((calendarDays(toStr) - calendarDays(fromStr)) / 86_400_000) + 1))
       } else {
         rangeDays  = 30
         rangeStart = dayjs(now).subtract(30, "day").toDate()
@@ -115,6 +122,7 @@ export async function getOverview(req: Request, res: Response) {
     const lastMonthStart = dayjs().subtract(1, "month").startOf("month").toDate()
     const oneHourAgo = dayjs(now).subtract(1, "hour").toDate()
     const oneDayAgo  = new Date(now.getTime() - 24 * 60 * 60 * 1000)
+    const todayStart = adminWindowStart("today", now)!
     const oneWeekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
     const thirtyDaysAgo = dayjs(now).subtract(30, "day").toDate()
 
@@ -150,10 +158,12 @@ export async function getOverview(req: Request, res: Response) {
       totalInbound,
       failedThisMonth,
       outboundLast24h,
+      outboundToday,
       outboundLast7d,
       outboundLast30d,
       outboundAllTime,
       inboundLast24h,
+      inboundToday,
       inboundLast7d,
       inboundLast30d,
       emailTrafficAgg,
@@ -281,6 +291,7 @@ export async function getOverview(req: Request, res: Response) {
         status: { $in: ["sent", "delivered", "bounced"] },
         createdAt: { $gte: oneDayAgo },
       }),
+      Message.countDocuments({ direction: "outbound", status: { $in: ["sent", "delivered", "bounced"] }, createdAt: { $gte: todayStart } }),
       Message.countDocuments({
         direction: "outbound",
         status: { $in: ["sent", "delivered", "bounced"] },
@@ -296,9 +307,10 @@ export async function getOverview(req: Request, res: Response) {
         status: { $in: ["sent", "delivered", "bounced"] },
       }),
       Message.countDocuments({ direction: "inbound", createdAt: { $gte: oneDayAgo } }),
+      Message.countDocuments({ direction: "inbound", createdAt: { $gte: todayStart } }),
       Message.countDocuments({ direction: "inbound", createdAt: { $gte: oneWeekAgo } }),
       Message.countDocuments({ direction: "inbound", createdAt: { $gte: thirtyDaysAgo } }),
-      Message.aggregate(buildInboxEmailTrafficPipeline({ monthStart, oneDayAgo, oneWeekAgo, thirtyDaysAgo })).catch(() => []),
+      Message.aggregate(buildInboxEmailTrafficPipeline({ monthStart, oneDayAgo, todayStart, oneWeekAgo, thirtyDaysAgo })).catch(() => []),
       // Top 5 brands by # conversations
       Conversation.aggregate([
         { $group: { _id: "$brandId", count: { $sum: 1 } } },
@@ -707,15 +719,18 @@ export async function getOverview(req: Request, res: Response) {
         outboundThisMonth,
         inboundThisMonth,
         outboundLast24h,
+        outboundToday,
         outboundLast7d,
         outboundLast30d,
         outboundAllTime,
         inboundLast24h,
+        inboundToday,
         inboundLast7d,
         inboundLast30d,
         inboundAllTime: totalInbound,
         emailTrafficThisMonth: { wecollab: emailTraffic.wecollabThisMonth || 0, resend: emailTraffic.resendThisMonth || 0 },
         emailTrafficLast24h: { wecollab: emailTraffic.wecollabLast24h || 0, resend: emailTraffic.resendLast24h || 0 },
+        emailTrafficToday: { wecollab: emailTraffic.wecollabToday || 0, resend: emailTraffic.resendToday || 0 },
         emailTrafficLast7d: { wecollab: emailTraffic.wecollabLast7d || 0, resend: emailTraffic.resendLast7d || 0 },
         emailTrafficLast30d: { wecollab: emailTraffic.wecollabLast30d || 0, resend: emailTraffic.resendLast30d || 0 },
         emailTrafficAllTime: { wecollab: emailTraffic.wecollabAllTime || 0, resend: emailTraffic.resendAllTime || 0 },
@@ -833,6 +848,7 @@ export async function getOverview(req: Request, res: Response) {
 function buildInboxEmailTrafficPipeline(windows: {
   monthStart: Date
   oneDayAgo: Date
+  todayStart: Date
   oneWeekAgo: Date
   thirtyDaysAgo: Date
 }) {
@@ -867,6 +883,8 @@ function buildInboxEmailTrafficPipeline(windows: {
       resendThisMonth: sum("external", windows.monthStart),
       wecollabLast24h: sum("internal", windows.oneDayAgo),
       resendLast24h: sum("external", windows.oneDayAgo),
+      wecollabToday: sum("internal", windows.todayStart),
+      resendToday: sum("external", windows.todayStart),
       wecollabLast7d: sum("internal", windows.oneWeekAgo),
       resendLast7d: sum("external", windows.oneWeekAgo),
       wecollabLast30d: sum("internal", windows.thirtyDaysAgo),
@@ -1005,10 +1023,20 @@ export async function listAllUsers(req: Request, res: Response) {
     // "plan" pode ser um plano (free|pro|plus|max) OU "gifted" — esse último
     // não é um valor de plan, mas um filtro sintético: user tem grant ativo
     // do admin (planGrantedAt setado E plan != free).
+    if (plan) {
+      const talentLinksForPlan = await TalentRelationship.find({ status: { $in: ["active", "paused"] } }).select({ creatorUserId: 1 }).lean()
+      const talentIdsForPlan = talentLinksForPlan.map((row: any) => row.creatorUserId)
+      if (plan === "talent") {
+        filter.$and = [...(filter.$and || []), { _id: { $in: talentIdsForPlan } }]
+      } else {
+        // Paid/gift plan filters apply only to normal Creator accounts.
+        if (talentIdsForPlan.length) filter.$and = [...(filter.$and || []), { _id: { $nin: talentIdsForPlan } }]
+      }
+    }
     if (plan === "gifted") {
       filter.planGrantedAt = { $ne: null }
       filter.plan          = { $in: ["pro", "plus", "max"] }
-    } else if (plan) {
+    } else if (plan && plan !== "talent") {
       filter.plan = plan
     }
 
@@ -1048,12 +1076,12 @@ export async function listAllUsers(req: Request, res: Response) {
           ...(talentUserSet.has(String(u._id)) ? ["Talent User"] : []),
           ...(talentManagerSet.has(String(u._id)) ? ["Talent Manager"] : []),
         ],
-        plan:          u.plan || "free",
-        planExpiresAt: u.planExpiresAt || null,
-        planGrantedAt: u.planGrantedAt || null,
+        plan:          talentUserSet.has(String(u._id)) ? "talent" : u.plan || "free",
+        planExpiresAt: talentUserSet.has(String(u._id)) ? null : u.planExpiresAt || null,
+        planGrantedAt: talentUserSet.has(String(u._id)) ? null : u.planGrantedAt || null,
         // Flag derivada — true se o plano atual veio de um grant do admin
         // (não Stripe). Frontend usa pra mostrar ícone de presente.
-        isGifted:      !!u.planGrantedAt && ["pro", "plus", "max"].includes(u.plan),
+        isGifted:      !talentUserSet.has(String(u._id)) && !!u.planGrantedAt && ["pro", "plus", "max"].includes(u.plan),
         emailVerified: !!u.emailVerified,
         totalEmailsSent: u.totalEmailsSent || 0,
         createdAt:     u.createdAt,
@@ -1379,19 +1407,28 @@ export async function getUserDetail(req: Request, res: Response) {
       }
     }
     const managerConversationIds = managerLink ? await Conversation.distinct("_id", { talentManagerPrivate: true, talentManagerUserId: oid, deletedAt: null }) : []
-    const creatorConversationIds = creatorLink ? await Conversation.distinct("_id", { userId: oid, talentManagerPrivate: true, talentManagerUserId: creatorLink.managerUserId, deletedAt: null }) : []
-    const [managerSentEmails, managerReceivedEmails, creatorTalentSentEmails, creatorTalentReceivedEmails, managerOfferRows, creatorOfferRows, managerTemplateRows, recentTalentMessages] = await Promise.all([
-      managerConversationIds.length ? Message.countDocuments({ conversationId: { $in: managerConversationIds }, sentByTalentManagerUserId: oid, direction: "outbound" }) : 0,
-      managerConversationIds.length ? Message.countDocuments({ conversationId: { $in: managerConversationIds }, direction: "inbound" }) : 0,
+    const managerSentConversationIds = managerLink ? await Message.distinct("conversationId", { sentByTalentManagerUserId: oid, direction: "outbound" }) : []
+    const managerTalentConversationIds = [...new Map([...managerConversationIds, ...managerSentConversationIds].map((id: any) => [String(id), id])).values()]
+    const creatorPrivateConversationIds = creatorLink ? await Conversation.distinct("_id", { userId: oid, talentManagerPrivate: true, talentManagerUserId: creatorLink.managerUserId, deletedAt: null }) : []
+    const creatorManagerSentConversationIds = creatorLink ? await Message.distinct("conversationId", { userId: oid, sentByTalentManagerUserId: creatorLink.managerUserId, direction: "outbound" }) : []
+    const creatorConversationIds = [...new Map([...creatorPrivateConversationIds, ...creatorManagerSentConversationIds].map((id: any) => [String(id), id])).values()]
+    const managerCreatorIds = managedRelations.map((link) => new mongoose.Types.ObjectId(String(link.creatorUserId)))
+    const [managerSentEmails, managerReceivedEmails, creatorTalentSentEmails, creatorTalentReceivedEmails, managerOfferRows, creatorOfferRows, managerTemplateRows, recentTalentMessages, managerSentByCreatorRows, managerOffersByCreatorRows] = await Promise.all([
+      managerTalentConversationIds.length ? Message.countDocuments({ conversationId: { $in: managerTalentConversationIds }, sentByTalentManagerUserId: oid, direction: "outbound" }) : 0,
+      managerTalentConversationIds.length ? Message.countDocuments({ conversationId: { $in: managerTalentConversationIds }, direction: "inbound" }) : 0,
       creatorConversationIds.length ? Message.countDocuments({ conversationId: { $in: creatorConversationIds }, direction: "outbound", sentByTalentManagerUserId: creatorLink.managerUserId }) : 0,
       creatorConversationIds.length ? Message.countDocuments({ conversationId: { $in: creatorConversationIds }, direction: "inbound" }) : 0,
       managerLink ? TalentOffer.aggregate([{ $match: { managerUserId: oid } }, { $group: { _id: "$status", count: { $sum: 1 } } }]) : [],
       creatorLink ? TalentOffer.aggregate([{ $match: { creatorUserId: oid } }, { $group: { _id: "$status", count: { $sum: 1 } } }]) : [],
-      (managerLink || creatorLink) ? TalentTemplate.find({ managerUserId: { $in: [...new Set([...(managerLink ? [String(oid)] : []), ...(creatorLink ? [String(creatorLink.managerUserId)] : [])])].map((id) => new mongoose.Types.ObjectId(id)) } }).select({ _id: 1, managerUserId: 1, name: 1, type: 1, creatorUserIds: 1, availableToAll: 1, updatedAt: 1 }).sort({ updatedAt: -1 }).limit(200).lean() : [],
-      managerLink && managerConversationIds.length ? Message.find({ conversationId: { $in: managerConversationIds }, sentByTalentManagerUserId: oid, direction: "outbound" }).select({ conversationId: 1, userId: 1, toAddress: 1, subject: 1, status: 1, createdAt: 1 }).sort({ createdAt: -1, _id: -1 }).limit(10).lean() : [],
+      (managerLink || creatorLink) ? TalentTemplate.find({ managerUserId: { $in: [...new Set([...(managerLink ? [String(oid)] : []), ...(creatorLink ? [String(creatorLink.managerUserId)] : [])])].map((id) => new mongoose.Types.ObjectId(id)) } }).select({ _id: 1, managerUserId: 1, name: 1, type: 1, subject: 1, body: 1, attachments: 1, creatorUserIds: 1, availableToAll: 1, updatedAt: 1 }).sort({ updatedAt: -1 }).limit(200).lean() : [],
+      managerLink && managerTalentConversationIds.length ? Message.find({ conversationId: { $in: managerTalentConversationIds } }).select({ conversationId: 1, userId: 1, direction: 1, fromAddress: 1, toAddress: 1, subject: 1, status: 1, createdAt: 1, sentByTalentManagerUserId: 1 }).sort({ createdAt: -1, _id: -1 }).limit(100).lean() : [],
+      managerLink && managerCreatorIds.length ? Message.aggregate([{ $match: { userId: { $in: managerCreatorIds }, sentByTalentManagerUserId: oid, direction: "outbound" } }, { $group: { _id: "$userId", count: { $sum: 1 } } }]) : [],
+      managerLink && managerCreatorIds.length ? TalentOffer.aggregate([{ $match: { managerUserId: oid, creatorUserId: { $in: managerCreatorIds } } }, { $group: { _id: "$creatorUserId", count: { $sum: 1 } } }]) : [],
     ])
     const offerCounts = (rows: any[]) => Object.fromEntries(rows.map((row) => [String(row._id), Number(row.count || 0)]))
     const managerTemplateList = (managerTemplateRows as any[]).filter((template) => String(template.managerUserId) === String(oid))
+    const sentByCreatorCount = new Map((managerSentByCreatorRows as any[]).map((row) => [String(row._id), Number(row.count || 0)]))
+    const offersByCreatorCount = new Map((managerOffersByCreatorRows as any[]).map((row) => [String(row._id), Number(row.count || 0)]))
     const creatorTemplateList = creatorLink
       ? (managerTemplateRows as any[]).filter((template) => String(template.managerUserId) === String(creatorLink.managerUserId) && (template.availableToAll !== false || (template.creatorUserIds || []).some((id: any) => String(id?._id || id) === String(oid))))
       : []
@@ -1406,7 +1443,11 @@ export async function getUserDetail(req: Request, res: Response) {
       const creator: any = linkedUserById.get(String(message.userId))
       return {
         id: String(message._id),
+        conversationId: String(message.conversationId),
+        creatorId: String(message.userId),
         creatorName: creator ? creator.name || [creator.firstName, creator.lastName].filter(Boolean).join(" ").trim() || creator.email : "Creator account",
+        direction: String(message.direction || "inbound"),
+        from: String(message.fromAddress || ""),
         recipient: String(message.toAddress || ""),
         subject: String(message.subject || ""),
         brandName: recentTalentBrandByConversation.get(String(message.conversationId)) || "",
@@ -1414,21 +1455,59 @@ export async function getUserDetail(req: Request, res: Response) {
         sentAt: message.createdAt || null,
       }
     })
+    const adminTalentOfferRows: any[] = creatorLink
+      ? await TalentOffer.find({ creatorUserId: oid }).sort({ createdAt: -1 }).limit(100).lean()
+      : managerLink ? await TalentOffer.find({ managerUserId: oid }).sort({ createdAt: -1 }).limit(200).lean() : []
+    const talentOfferBrandIds = [...new Set(adminTalentOfferRows.map((offer) => offer.brandId ? String(offer.brandId) : null).filter(Boolean))]
+    const talentOfferActorIds = [...new Set(adminTalentOfferRows.flatMap((offer) => [offer.managerUserId, offer.creatorUserId, offer.decisionByManagerUserId, offer.paidByManagerUserId, ...(offer.adminEvents || []).map((event: any) => event.actorUserId)].filter(Boolean).map((id: any) => String(id))))]
+    const [talentOfferBrands, talentOfferActors] = await Promise.all([
+      talentOfferBrandIds.length ? Brand.find({ _id: { $in: talentOfferBrandIds } }).select({ name: 1, imageMime: 1 }).lean() : [],
+      talentOfferActorIds.length ? User.find({ _id: { $in: talentOfferActorIds } }).select({ name: 1, firstName: 1, lastName: 1, email: 1 }).lean() : [],
+    ])
+    const talentOfferBrandMap = new Map((talentOfferBrands as any[]).map((brand) => [String(brand._id), brand]))
+    const talentOfferActorMap = new Map((talentOfferActors as any[]).map((actor) => [String(actor._id), actor.name || [actor.firstName, actor.lastName].filter(Boolean).join(" ").trim() || actor.email || "Account"]))
+    const adminTalentOffers = adminTalentOfferRows.map((offer) => {
+      const id = String(offer._id)
+      const legacyEvents = [
+        { action: "created", actorType: "manager", actorUserId: String(offer.managerUserId), at: offer.createdAt, note: "" },
+        ...(offer.creatorDecisionAt ? [{ action: offer.status, actorType: offer.decisionByManagerUserId ? "manager" : "creator", actorUserId: String(offer.decisionByManagerUserId || offer.creatorUserId), at: offer.creatorDecisionAt, note: offer.creatorDecisionNote || "" }] : []),
+        ...(offer.paidAt ? [{ action: "paid", actorType: "manager", actorUserId: String(offer.paidByManagerUserId || offer.managerUserId), at: offer.paidAt, note: "" }] : []),
+      ]
+      const events = Array.isArray(offer.adminEvents) && offer.adminEvents.length ? offer.adminEvents : legacyEvents
+      const brand = offer.brandId ? talentOfferBrandMap.get(String(offer.brandId)) : null
+      return {
+        id, creatorId: String(offer.creatorUserId), managerId: String(offer.managerUserId),
+        kind: offer.kind, brandId: offer.brandId ? String(offer.brandId) : null, brandName: offer.brandName || "", brandImageUrl: brand?.imageMime ? `/brands/${String(offer.brandId)}/image/file` : null,
+        title: offer.title || "", briefing: offer.briefing || "", deliverables: offer.deliverables || "", grossAmount: offer.grossAmount ?? null, currency: offer.currency || "USD",
+        managerCommissionPercent: Number(offer.managerCommissionPercent || 0), managerCommissionAmount: offer.managerCommissionAmount ?? null, creatorNetAmount: offer.creatorNetAmount ?? null,
+        payoutStatus: offer.payoutStatus || "not_applicable", paidAt: offer.paidAt || null, status: offer.status || "pending", creatorDecisionAt: offer.creatorDecisionAt || null, creatorDecisionNote: offer.creatorDecisionNote || "",
+        responseDueAt: offer.responseDueAt || null, expectedDeliveryAt: offer.expectedDeliveryAt || null, deliveryDateStatus: offer.deliveryDateStatus || "not_applicable", shippingCarrier: offer.shippingCarrier || "", trackingNumber: offer.trackingNumber || "", trackingUrl: offer.trackingUrl || "", shippedAt: offer.shippedAt || null, deliveryNotes: offer.deliveryNotes || "", createdAt: offer.createdAt || null, updatedAt: offer.updatedAt || null,
+        events: events.map((event: any, index: number) => ({ id: `${id}:${index}`, action: event.action || "updated", actorType: event.actorType || "system", actorName: event.actorUserId ? talentOfferActorMap.get(String(event.actorUserId)) || "Account" : "System", at: event.at || offer.updatedAt || offer.createdAt, note: event.note || "", changes: Array.isArray(event.changes) ? event.changes : [] })).sort((a: any, b: any) => new Date(b.at).getTime() - new Date(a.at).getTime()),
+      }
+    })
     const talentContext = {
       asTalentUser: creatorLink ? {
         status: creatorLink.status,
         manager: talentRelationshipSummary(creatorLink, String(creatorLink.managerUserId)),
         emails: { sentByManager: creatorTalentSentEmails, received: creatorTalentReceivedEmails, conversations: creatorConversationIds.length },
-        offers: offerCounts(creatorOfferRows as any[]),
-        templates: creatorTemplateList.map((template: any) => ({ id: String(template._id), name: template.name || "Untitled", type: template.type || "initial", updatedAt: template.updatedAt || null })),
+        offerCounts: offerCounts(creatorOfferRows as any[]),
+        offers: adminTalentOffers,
+        templates: creatorTemplateList.map((template: any) => ({ id: String(template._id), name: template.name || "Untitled", type: template.type || "initial", subject: template.subject || "", body: template.body || "", attachments: Array.isArray(template.attachments) ? template.attachments.map((file: any) => ({ filename: file.filename || "Attachment", contentType: file.contentType || "" })) : [], updatedAt: template.updatedAt || null })),
       } : null,
       asTalentManager: managerLink ? {
         status: managerLink.status,
         creators: managedRelations.map((link) => talentRelationshipSummary(link, String(link.creatorUserId))),
-        emails: { sentByManager: managerSentEmails, received: managerReceivedEmails, conversations: managerConversationIds.length },
-        recentSent: recentTalentEmails,
-        offers: offerCounts(managerOfferRows as any[]),
-        templates: managerTemplateList.map((template: any) => ({ id: String(template._id), name: template.name || "Untitled", type: template.type || "initial", availableToAll: template.availableToAll !== false, creatorIds: (template.creatorUserIds || []).map((id: any) => String(id?._id || id)), updatedAt: template.updatedAt || null })),
+        creatorActivity: managedRelations.map((link) => {
+          const creatorId = String(link.creatorUserId)
+          const templates = managerTemplateList.filter((template: any) => template.availableToAll !== false || (template.creatorUserIds || []).some((id: any) => String(id?._id || id) === creatorId)).length
+          return { creatorId, emailsSent: sentByCreatorCount.get(creatorId) || 0, templates, offers: offersByCreatorCount.get(creatorId) || 0 }
+        }),
+        emails: { sentByManager: managerSentEmails, received: managerReceivedEmails, conversations: managerTalentConversationIds.length },
+        recentSent: recentTalentEmails.filter((message: any) => message.direction === "outbound").slice(0, 10),
+        inboxItems: recentTalentEmails,
+        offerCounts: offerCounts(managerOfferRows as any[]),
+        offers: adminTalentOffers,
+        templates: managerTemplateList.map((template: any) => ({ id: String(template._id), name: template.name || "Untitled", type: template.type || "initial", subject: template.subject || "", body: template.body || "", availableToAll: template.availableToAll !== false, creatorIds: (template.creatorUserIds || []).map((id: any) => String(id?._id || id)), attachments: Array.isArray(template.attachments) ? template.attachments.map((file: any) => ({ filename: file.filename || "Attachment", contentType: file.contentType || "" })) : [], updatedAt: template.updatedAt || null })),
       } : null,
     }
 
@@ -1659,15 +1738,40 @@ export async function getAdminUserActivity(req: Request, res: Response) {
     }
 
     const window = String(req.query.window || "all")
+    const workspace = String(req.query.workspace || "creator")
+    if (workspace !== "creator" && workspace !== "talent") return res.status(400).json({ error: "invalid_activity_workspace" })
     const daysByWindow: Record<string, number> = { "7d": 7, "30d": 30, "60d": 60, "90d": 90 }
-    if (window !== "all" && !Object.prototype.hasOwnProperty.call(daysByWindow, window)) {
+    if (window !== "all" && window !== "24h" && window !== "today" && !Object.prototype.hasOwnProperty.call(daysByWindow, window)) {
       return res.status(400).json({ error: "invalid_window" })
     }
 
     const userId = new mongoose.Types.ObjectId(req.params.id)
+    const windowStart = window === "24h" || window === "today" ? adminWindowStart(window) : window === "all" ? null : dayjs().subtract(daysByWindow[window], "day").toDate()
     const dateFilter = window === "all"
       ? {}
-      : { createdAt: { $gte: dayjs().subtract(daysByWindow[window], "day").toDate() } }
+      : { createdAt: { $gte: windowStart || dayjs().subtract(daysByWindow[window] || 1, "day").toDate() } }
+
+    if (workspace === "talent") {
+      const manager = await TalentManager.findOne({ managerUserId: userId }).select({ _id: 1 }).lean()
+      if (!manager) return res.json({ window, conversations: 0, outbound: 0, replies: 0, followups: 0, inbound: 0, wecollab: 0 })
+      const [privateConversationIds, managerSentConversationIds] = await Promise.all([
+        Conversation.distinct("_id", { talentManagerPrivate: true, talentManagerUserId: userId, deletedAt: null }),
+        Message.distinct("conversationId", { sentByTalentManagerUserId: userId, direction: "outbound" }),
+      ])
+      const talentConversationIds = [...new Map([...privateConversationIds, ...managerSentConversationIds].map((id: any) => [String(id), id])).values()]
+      if (!talentConversationIds.length) return res.json({ window, conversations: 0, outbound: 0, replies: 0, followups: 0, inbound: 0, wecollab: 0 })
+      const talentMessageFilter = { conversationId: { $in: talentConversationIds }, ...dateFilter }
+      const [activeConversationIds, outbound, inbound, followups, wecollab] = await Promise.all([
+        Message.distinct("conversationId", talentMessageFilter),
+        Message.countDocuments({ ...talentMessageFilter, sentByTalentManagerUserId: userId, direction: "outbound", status: { $in: ["sent", "delivered", "bounced"] } }),
+        Message.countDocuments({ ...talentMessageFilter, direction: "inbound" }),
+        Message.countDocuments({ ...talentMessageFilter, sentByTalentManagerUserId: userId, direction: "outbound", isFollowup: true, status: { $in: ["sent", "delivered", "bounced"] } }),
+        Message.countDocuments({ ...talentMessageFilter, provider: "internal" }),
+      ])
+      const replies = inbound
+      return res.json({ window, conversations: activeConversationIds.length, outbound, replies, followups, inbound, wecollab })
+    }
+
     const outboundBase = {
       userId,
       direction: "outbound",
@@ -1928,6 +2032,10 @@ export async function updateUserByAdmin(req: Request, res: Response) {
 
     const previousUser: any = await User.findById(oid).lean()
     if (!previousUser) return res.status(404).json({ error: "user_not_found" })
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, "plan") || Object.prototype.hasOwnProperty.call(req.body || {}, "planExpiresAt")) {
+      const talentLink = await TalentRelationship.exists({ creatorUserId: oid, status: { $in: ["active", "paused"] } })
+      if (talentLink) return res.status(409).json({ error: "talent_users_do_not_have_creator_plans" })
+    }
 
     const allowed = ["firstName", "lastName", "role", "plan", "emailVerified", "phone", "country", "city", "timezone"] as const
     const $set: Record<string, any> = {}
@@ -2261,16 +2369,17 @@ export async function listAllEmails(req: Request, res: Response) {
       } catch {}
     }
     if (workspace) {
-      const conversationQuery: any = workspace === "talent" ? { talentManagerPrivate: true } : { talentManagerPrivate: { $ne: true } }
-      if (workspace === "talent" && talentManagerId) {
-        if (!mongoose.isValidObjectId(talentManagerId)) return res.status(400).json({ error: "invalid_talent_manager_id" })
-        conversationQuery.talentManagerUserId = new mongoose.Types.ObjectId(talentManagerId)
-        filter.sentByTalentManagerUserId = new mongoose.Types.ObjectId(talentManagerId)
-        // Received mail has no sender-manager field; the conversation scope still
-        // associates it with this manager, so don't constrain the message actor.
-        if (direction !== "outbound") delete filter.sentByTalentManagerUserId
-      }
-      const scopedConversationIds = await Conversation.distinct("_id", conversationQuery)
+      if (talentManagerId && !mongoose.isValidObjectId(talentManagerId)) return res.status(400).json({ error: "invalid_talent_manager_id" })
+      const actorQuery: any = { direction: "outbound", sentByTalentManagerUserId: { $ne: null } }
+      if (talentManagerId) actorQuery.sentByTalentManagerUserId = new mongoose.Types.ObjectId(talentManagerId)
+      const [privateConversationIds, managerSentConversationIds] = await Promise.all([
+        Conversation.distinct("_id", talentManagerId ? { talentManagerPrivate: true, talentManagerUserId: new mongoose.Types.ObjectId(talentManagerId) } : { talentManagerPrivate: true }),
+        Message.distinct("conversationId", actorQuery),
+      ])
+      const talentConversationIds = [...new Map([...privateConversationIds, ...managerSentConversationIds].map((id: any) => [String(id), id])).values()]
+      const scopedConversationIds = workspace === "talent"
+        ? talentConversationIds
+        : await Conversation.distinct("_id", { _id: { $nin: talentConversationIds }, talentManagerPrivate: { $ne: true } })
       const existingIds = Array.isArray(filter.conversationId?.$in) ? filter.conversationId.$in : null
       const scopedSet = new Set(scopedConversationIds.map((id: any) => String(id)))
       filter.conversationId = { $in: existingIds ? existingIds.filter((id: any) => scopedSet.has(String(id))) : scopedConversationIds }
@@ -2279,13 +2388,19 @@ export async function listAllEmails(req: Request, res: Response) {
       const rx = new RegExp(escapeRegex(q), "i")
       filter.$or = [{ subject: rx }, { fromAddress: rx }, { toAddress: rx }, { fromName: rx }]
     }
-    if (fromStr && /^\d{4}-\d{2}-\d{2}$/.test(fromStr)) {
+    const windowKey = String(req.query.window || "")
+    const windowStart = adminWindowStart(windowKey)
+    if (windowStart && windowKey === "24h") {
+      filter.createdAt = { $gte: windowStart }
+    } else if (windowStart && windowKey === "today") {
+      filter.createdAt = { $gte: windowStart, $lte: new Date() }
+    } else if (fromStr && /^\d{4}-\d{2}-\d{2}$/.test(fromStr)) {
       filter.createdAt = filter.createdAt || {}
-      filter.createdAt.$gte = dayjs(fromStr).startOf("day").toDate()
+      filter.createdAt.$gte = newYorkDateStart(fromStr) || dayjs(fromStr).startOf("day").toDate()
     }
-    if (toStr && /^\d{4}-\d{2}-\d{2}$/.test(toStr)) {
+    if (!windowStart && toStr && /^\d{4}-\d{2}-\d{2}$/.test(toStr)) {
       filter.createdAt = filter.createdAt || {}
-      filter.createdAt.$lte = dayjs(toStr).endOf("day").toDate()
+      filter.createdAt.$lte = newYorkDateEnd(toStr) || dayjs(toStr).endOf("day").toDate()
     }
 
     const [rows, total] = await Promise.all([
@@ -2307,6 +2422,8 @@ export async function listAllEmails(req: Request, res: Response) {
       Conversation.find({ _id: { $in: convIds } }).select({ brandId: 1, subject: 1, talentManagerPrivate: 1, talentManagerUserId: 1 }).lean(),
       managerActorIds.length ? User.find({ _id: { $in: managerActorIds } }).select({ email: 1, name: 1, firstName: 1, lastName: 1 }).lean() : Promise.resolve([]),
     ])
+    const talentSentConversationIds = await Message.distinct("conversationId", { conversationId: { $in: convIds.map((id) => new mongoose.Types.ObjectId(id)) }, direction: "outbound", sentByTalentManagerUserId: { $ne: null } })
+    const talentConversationSet = new Set(talentSentConversationIds.map((id: any) => String(id)))
     // Pula convs sem brandId (sender desconhecido) — String(null)="null" quebra ObjectId cast
     const brandIds = [...new Set(convs.map((c: any) => c.brandId ? String(c.brandId) : null).filter(Boolean))]
     const brands = brandIds.length > 0
@@ -2343,7 +2460,7 @@ export async function listAllEmails(req: Request, res: Response) {
           isFollowup:   !!m.isFollowup,
           followupIndex: m.followupIndex ?? null,
           conversationId: String(m.conversationId),
-          workspace: c?.talentManagerPrivate ? "talent" : "creator",
+          workspace: c?.talentManagerPrivate || talentConversationSet.has(String(m.conversationId)) ? "talent" : "creator",
           sentByTalentManager: m.sentByTalentManagerUserId ? (() => { const actor = managerMap.get(String(m.sentByTalentManagerUserId)); return actor ? { id: String(actor._id), name: actor.name || [actor.firstName, actor.lastName].filter(Boolean).join(" ").trim() || actor.email, email: actor.email } : { id: String(m.sentByTalentManagerUserId), name: "Talent manager", email: "" } })() : null,
           user: u ? {
             id: String(u._id),
@@ -2387,6 +2504,7 @@ export async function getEmailDetail(req: Request, res: Response) {
       ? await Brand.findById(c.brandId).select({ name: 1, imageMime: 1 }).lean() as any
       : null
     const managerActor: any = m.sentByTalentManagerUserId ? await User.findById(m.sentByTalentManagerUserId).select({ email: 1, name: 1, firstName: 1, lastName: 1 }).lean() : null
+    const talentConversation = !!c?.talentManagerPrivate || !!(await Message.exists({ conversationId: m.conversationId, direction: "outbound", sentByTalentManagerUserId: { $ne: null } }))
 
     return res.json({
       id:            String(m._id),
@@ -2425,7 +2543,7 @@ export async function getEmailDetail(req: Request, res: Response) {
       isFollowup:    !!m.isFollowup,
       followupIndex: m.followupIndex ?? null,
       conversationId: String(m.conversationId),
-      workspace: c?.talentManagerPrivate ? "talent" : "creator",
+      workspace: talentConversation ? "talent" : "creator",
       sentByTalentManager: m.sentByTalentManagerUserId ? { id: String(m.sentByTalentManagerUserId), name: managerActor?.name || [managerActor?.firstName, managerActor?.lastName].filter(Boolean).join(" ").trim() || managerActor?.email || "Talent manager", email: managerActor?.email || "" } : null,
       user: u ? {
         id: String(u._id),
@@ -2441,6 +2559,91 @@ export async function getEmailDetail(req: Request, res: Response) {
   } catch (err) {
     console.error("[admin/email:get] error:", err)
     return res.status(500).json({ error: "failed_to_load_email" })
+  }
+}
+
+/** PATCH /admin/talent/offers/:offerId — admin correction with an audit event. */
+export async function adminUpdateTalentOffer(req: Request, res: Response) {
+  const offerId = String(req.params.offerId || "")
+  if (!mongoose.isValidObjectId(offerId)) return res.status(400).json({ error: "invalid_offer_id" })
+  const body = req.body && typeof req.body === "object" ? req.body : {}
+  const allowed = new Set(["kind", "brandName", "title", "briefing", "deliverables", "grossAmount", "currency", "status", "payoutStatus", "responseDueAt", "expectedDeliveryAt", "shippingCarrier", "trackingNumber", "trackingUrl", "shippedAt", "deliveryNotes", "creatorDecisionNote"])
+  if (!Object.keys(body).length || Object.keys(body).some((key) => !allowed.has(key))) return res.status(400).json({ error: "invalid_offer_update_fields" })
+  try {
+    const offer: any = await TalentOffer.findById(offerId)
+    if (!offer) return res.status(404).json({ error: "talent_offer_not_found" })
+    const oldKind = offer.kind
+    const oldStatus = offer.status
+    for (const [key, max] of [["brandName", 120], ["title", 160], ["briefing", 12000], ["deliverables", 6000], ["shippingCarrier", 120], ["trackingNumber", 200], ["deliveryNotes", 3000], ["creatorDecisionNote", 2000]] as const) {
+      if (body[key] === undefined) continue
+      if (typeof body[key] !== "string" || String(body[key]).length > max) return res.status(400).json({ error: `invalid_${key}` })
+      ;(offer as any)[key] = String(body[key]).trim()
+    }
+    if (body.kind !== undefined) {
+      if (body.kind !== "paid" && body.kind !== "pr") return res.status(400).json({ error: "invalid_offer_kind" })
+      offer.kind = body.kind
+    }
+    if (body.status !== undefined) {
+      if (!["pending", "approved", "declined", "cancelled", "expired"].includes(body.status)) return res.status(400).json({ error: "invalid_offer_status" })
+      offer.status = body.status
+      if (body.status !== oldStatus) { offer.creatorDecisionAt = new Date(); offer.decisionByManagerUserId = null; offer.managerDecisionSeenAt = new Date() }
+    }
+    if (body.responseDueAt !== undefined) {
+      const date = body.responseDueAt ? new Date(body.responseDueAt) : null
+      if (date && Number.isNaN(date.getTime())) return res.status(400).json({ error: "invalid_response_due_at" })
+      offer.responseDueAt = date
+    }
+    for (const key of ["expectedDeliveryAt", "shippedAt"] as const) if (body[key] !== undefined) {
+      const date = body[key] ? new Date(body[key]) : null
+      if (date && Number.isNaN(date.getTime())) return res.status(400).json({ error: `invalid_${key}` })
+      ;(offer as any)[key] = date
+    }
+    if (body.trackingUrl !== undefined) {
+      const value = String(body.trackingUrl || "").trim()
+      if (value.length > 1000) return res.status(400).json({ error: "invalid_tracking_url" })
+      if (value) { try { const url = new URL(value); if (!["http:", "https:"].includes(url.protocol)) throw new Error() } catch { return res.status(400).json({ error: "invalid_tracking_url" }) } }
+      offer.trackingUrl = value
+    }
+    if (body.currency !== undefined) {
+      const currency = String(body.currency || "").toUpperCase()
+      if (!["USD", "EUR", "GBP", "BRL"].includes(currency)) return res.status(400).json({ error: "invalid_currency" })
+      offer.currency = currency
+    }
+    if (body.grossAmount !== undefined) {
+      const amount = body.grossAmount === null || body.grossAmount === "" ? null : Number(body.grossAmount)
+      if (amount !== null && (!Number.isFinite(amount) || amount < 0 || amount > 100000000)) return res.status(400).json({ error: "invalid_gross_amount" })
+      offer.grossAmount = amount
+    }
+    if (offer.kind === "paid") {
+      if (offer.grossAmount == null || Number(offer.grossAmount) <= 0) return res.status(400).json({ error: "paid_offer_amount_required" })
+      offer.managerCommissionPercent = Number(offer.managerCommissionPercent ?? 20)
+      offer.managerCommissionAmount = Math.round(Number(offer.grossAmount) * offer.managerCommissionPercent) / 100
+      offer.creatorNetAmount = Math.round((Number(offer.grossAmount) - Number(offer.managerCommissionAmount)) * 100) / 100
+      if (oldKind !== "paid") { offer.payoutStatus = "unpaid"; offer.paidAt = null; offer.paidByManagerUserId = null }
+    } else {
+      offer.grossAmount = null; offer.managerCommissionPercent = 0; offer.managerCommissionAmount = null; offer.creatorNetAmount = null
+      offer.payoutStatus = "not_applicable"; offer.paidAt = null; offer.paidByManagerUserId = null
+    }
+    if (body.payoutStatus !== undefined && offer.kind === "paid") {
+      if (body.payoutStatus !== "paid" && body.payoutStatus !== "unpaid") return res.status(400).json({ error: "invalid_payout_status" })
+      offer.payoutStatus = body.payoutStatus
+      offer.paidAt = body.payoutStatus === "paid" ? offer.paidAt || new Date() : null
+      offer.paidByManagerUserId = body.payoutStatus === "paid" ? offer.paidByManagerUserId : null
+    }
+    if (body.expectedDeliveryAt !== undefined) offer.deliveryDateStatus = offer.expectedDeliveryAt ? "provided" : offer.kind === "pr" ? "not_provided" : "not_applicable"
+    offer.managerUpdateAt = new Date()
+    offer.adminEvents = Array.isArray(offer.adminEvents) ? offer.adminEvents : []
+    if (!offer.adminEvents.length) {
+      offer.adminEvents.push({ action: "created", actorUserId: offer.managerUserId, actorType: "manager", at: offer.createdAt || new Date() })
+      if (offer.creatorDecisionAt) offer.adminEvents.push({ action: oldStatus, actorUserId: offer.decisionByManagerUserId || offer.creatorUserId, actorType: offer.decisionByManagerUserId ? "manager" : "creator", at: offer.creatorDecisionAt, note: offer.creatorDecisionNote || "" })
+      if (offer.paidAt) offer.adminEvents.push({ action: "paid", actorUserId: offer.paidByManagerUserId || offer.managerUserId, actorType: "manager", at: offer.paidAt })
+    }
+    offer.adminEvents.push({ action: body.status !== undefined && body.status !== oldStatus ? `status_${body.status}` : "admin_edited", actorUserId: (req.user as any)?._id || null, actorType: "admin", at: new Date(), changes: Object.keys(body) })
+    await offer.save()
+    return res.json({ ok: true })
+  } catch (error) {
+    console.error("[admin/talent-offers:update] failed:", error)
+    return res.status(500).json({ error: "failed_to_update_talent_offer" })
   }
 }
 

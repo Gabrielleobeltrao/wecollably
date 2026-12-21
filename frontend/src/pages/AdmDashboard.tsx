@@ -42,9 +42,9 @@ function pctChange(current: number, prev: number): { value: number; up: boolean 
   return { value: Math.abs(Math.round(diff)), up: diff >= 0 }
 }
 
-type RangeKey = "7d" | "30d" | "90d" | "custom"
-const RANGE_LABELS: Record<RangeKey, string> = { "7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days", custom: "Custom range" }
-const RANGE_DAYS:   Record<Exclude<RangeKey, "custom">, number> = { "7d": 7, "30d": 30, "90d": 90 }
+type RangeKey = "24h" | "today" | "7d" | "30d" | "90d" | "custom"
+const RANGE_LABELS: Record<RangeKey, string> = { "24h": "Last 24 hours", today: "Today", "7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days", custom: "Custom range" }
+const RANGE_DAYS:   Record<Exclude<RangeKey, "custom" | "24h" | "today">, number> = { "7d": 7, "30d": 30, "90d": 90 }
 
 function todayISO()      { return new Date().toISOString().slice(0, 10) }
 function daysAgoISO(n: number) { const d = new Date(); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10) }
@@ -56,7 +56,7 @@ export default function AdmDashboard() {
   const [loading, setLoading] = useState(true)
   const [range, setRange] = useState<RangeKey>(() => {
     const saved = localStorage.getItem("admOverview.range") as RangeKey | null
-    return saved && ["7d", "30d", "90d", "custom"].includes(saved) ? saved : "30d"
+    return saved && ["24h", "today", "7d", "30d", "90d", "custom"].includes(saved) ? saved : "30d"
   })
   const [customFrom, setCustomFrom] = useState<string>(() => localStorage.getItem("admOverview.from") || daysAgoISO(30))
   const [customTo, setCustomTo]     = useState<string>(() => localStorage.getItem("admOverview.to")   || todayISO())
@@ -77,7 +77,7 @@ export default function AdmDashboard() {
   const [brandSignalsOpen, setBrandSignalsOpen] = useState(false)
   const [overviewListOpen, setOverviewListOpen] = useState<"signups" | "brands" | "topCreators" | null>(null)
 
-  const rangeDays = range === "custom" ? null : RANGE_DAYS[range]
+  const rangeDays = range === "custom" || range === "24h" || range === "today" ? null : RANGE_DAYS[range]
 
   // Gate admin
   useEffect(() => {
@@ -106,7 +106,9 @@ export default function AdmDashboard() {
         else      setLoading(true)
         const d = range === "custom"
           ? await fetchAdminOverview({ from: customFrom, to: customTo })
-          : await fetchAdminOverview({ days: rangeDays! })
+          : range === "24h" || range === "today"
+            ? await fetchAdminOverview({ window: range })
+            : await fetchAdminOverview({ days: rangeDays! })
         if (alive) setData(d)
       } catch (e: any) {
         if (alive) setErr(e?.message || "Failed to load")
@@ -190,13 +192,13 @@ export default function AdmDashboard() {
             {refreshing && <RefreshCw size={12} className="animate-spin text-[#5e51a8]" />}
           </h1>
           <p className="text-xs text-[#98a2b3] mt-0.5">
-            Updated {fmtRelative(data.generatedAt)} · {range === "custom" ? `${fmtDate(customFrom)} – ${fmtDate(customTo)}` : RANGE_LABELS[range].toLowerCase()}
+            Updated {fmtRelative(data.generatedAt)} · {range === "custom" ? `${fmtDate(customFrom)} – ${fmtDate(customTo)}` : RANGE_LABELS[range].toLowerCase()} · Today uses New York time
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <div className="relative inline-flex items-center rounded-full bg-[#f0f2f6] p-1 border border-[#e6e8ec]">
             <Calendar size={12} className="text-[#98a2b3] ml-2 mr-1" />
-            {(["7d", "30d", "90d"] as RangeKey[]).map((k) => (
+            {(["24h", "today", "7d", "30d", "90d"] as RangeKey[]).map((k) => (
               <button
                 key={k}
                 onClick={() => { setRange(k); setPickerOpen(false) }}
@@ -206,7 +208,7 @@ export default function AdmDashboard() {
                     : "text-[#64748b] hover:text-[#2f2b54]"
                 }`}
               >
-                {k}
+                {k === "24h" ? "24h" : k === "today" ? "Today" : k}
               </button>
             ))}
             <button
@@ -658,6 +660,12 @@ function UsageSnapshotSection({ data, marketingStats, marketingStatsLoading, mar
       receivedCount: data.messages.inboundLast24h || 0,
       traffic: data.messages.emailTrafficLast24h,
     },
+    today: {
+      title: "Today",
+      emailCount: data.messages.outboundToday || 0,
+      receivedCount: data.messages.inboundToday || 0,
+      traffic: data.messages.emailTrafficToday,
+    },
     "7d": {
       title: "Last 7 days",
       emailCount: data.messages.outboundLast7d || 0,
@@ -688,7 +696,7 @@ function UsageSnapshotSection({ data, marketingStats, marketingStatsLoading, mar
     : selectedUsage.emailCount + selectedUsage.receivedCount
   const wecollabCount = selectedUsage.traffic?.wecollab || 0
   const resendCount = selectedUsage.traffic?.resend ?? Math.max(0, totalEmailCount - wecollabCount)
-  const usageDescription = window === "all" ? "All recorded activity" : `Rolling ${selectedUsage.title.toLowerCase()} window`
+  const usageDescription = window === "all" ? "All recorded activity" : window === "today" ? "Calendar day · America/New_York" : `Rolling ${selectedUsage.title.toLowerCase()} window`
 
   return (
     <section className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6">
@@ -701,7 +709,7 @@ function UsageSnapshotSection({ data, marketingStats, marketingStatsLoading, mar
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex h-8 rounded-full border border-[#e6e8ec] bg-[#f8f9fb] p-0.5" aria-label="Usage date range">
-            {(["24h", "7d", "30d", "all"] as AdminNotificationWindow[]).map(option => (
+            {(["24h", "today", "7d", "30d", "all"] as AdminNotificationWindow[]).map(option => (
               <button
                 key={option}
                 type="button"
@@ -709,7 +717,7 @@ function UsageSnapshotSection({ data, marketingStats, marketingStatsLoading, mar
                 onClick={() => onWindowChange(option)}
                 className={`rounded-full px-2.5 text-[10px] font-bold transition sm:px-3 ${window === option ? "bg-white text-[#4b3d91] shadow-sm" : "text-[#64748b] hover:text-[#2f2b54]"}`}
               >
-                {option === "all" ? "All time" : option}
+                {option === "all" ? "All time" : option === "today" ? "Today" : option}
               </button>
             ))}
           </div>
@@ -757,7 +765,7 @@ function NotificationOverviewSection({ popups, appPush, loading, hasError, windo
   const pushNumber = (value: number | undefined) => loading ? "…" : appPush && value != null ? value.toLocaleString() : "—"
   const popupStatus = loading ? "…" : popups ? `${enabledPopups} of ${popupList.length} active` : "Unavailable"
   const pushStatus = loading ? "…" : !appPush ? "Unavailable" : appPush.configured ? "Push configured" : "Push not configured"
-  const windowLabel = window === "all" ? "all time" : window === "24h" ? "last 24 hours" : window === "7d" ? "last 7 days" : "last 30 days"
+  const windowLabel = window === "all" ? "all time" : window === "today" ? "today (New York time)" : window === "24h" ? "last 24 hours" : window === "7d" ? "last 7 days" : "last 30 days"
 
   return (
     <section className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6">
@@ -770,7 +778,7 @@ function NotificationOverviewSection({ popups, appPush, loading, hasError, windo
         </div>
         <div className="flex items-center gap-2">
           <div className="flex h-8 rounded-full border border-[#e6e8ec] bg-[#f8f9fb] p-0.5" aria-label="Notification activity range">
-            {(["24h", "7d", "30d", "all"] as AdminNotificationWindow[]).map(option => (
+            {(["24h", "today", "7d", "30d", "all"] as AdminNotificationWindow[]).map(option => (
               <button
                 key={option}
                 type="button"
@@ -778,7 +786,7 @@ function NotificationOverviewSection({ popups, appPush, loading, hasError, windo
                 onClick={() => onWindowChange(option)}
                 className={`rounded-full px-3 text-[10px] font-bold transition ${window === option ? "bg-white text-[#4b3d91] shadow-sm" : "text-[#64748b] hover:text-[#2f2b54]"}`}
               >
-                {option === "all" ? "All time" : option}
+                {option === "all" ? "All time" : option === "today" ? "Today" : option}
               </button>
             ))}
           </div>
@@ -2110,7 +2118,7 @@ function AiTeamAdminSection({ window, onWindowChange }: {
   const externalCost = [voyageUsage.cost, transcriptionUsage.cost].some((value) => value != null)
     ? (voyageUsage.cost || 0) + (transcriptionUsage.cost || 0)
     : null
-  const periodShortLabel = window === "24h" ? "24 hours" : window === "7d" ? "7 days" : window === "30d" ? "30 days" : "all time"
+  const periodShortLabel = window === "24h" ? "24 hours" : window === "today" ? "today · New York" : window === "7d" ? "7 days" : window === "30d" ? "30 days" : "all time"
   const formattedCost = summary?.estimatedCostUsd == null
     ? "—"
     : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 }).format(summary.estimatedCostUsd)
@@ -2135,9 +2143,9 @@ function AiTeamAdminSection({ window, onWindowChange }: {
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2.5">
           <div className="flex h-8 rounded-full border border-[#e6e1ed] bg-white/80 p-0.5" aria-label="AI Team usage date range">
-            {(["24h", "7d", "30d", "all"] as AdminNotificationWindow[]).map((option) => (
+            {(["24h", "today", "7d", "30d", "all"] as AdminNotificationWindow[]).map((option) => (
               <button key={option} type="button" aria-pressed={window === option} onClick={() => onWindowChange(option)} className={`rounded-full px-2.5 text-[9px] font-bold transition sm:px-3 ${window === option ? "bg-[#f1edf8] text-[#514786] shadow-sm" : "text-[#817a95] hover:text-[#2f2b54]"}`}>
-                {option === "all" ? "All time" : option}
+                {option === "all" ? "All time" : option === "today" ? "Today" : option}
               </button>
             ))}
           </div>

@@ -1,4 +1,5 @@
 import { Request, Response } from "express"
+import { adminWindowStart } from "../lib/adminDateRange.js"
 import mongoose from "mongoose"
 import { User } from "../models/user.js"
 import {
@@ -88,10 +89,7 @@ export async function recordUserPopupEvent(req: Request, res: Response) {
 /** GET /admin/notifications/popups — built-in popup controls plus outcome analytics. */
 export async function getAdminSystemPopups(req: Request, res: Response) {
   const windowKey = String(req.query.window || "")
-  const windowDays = windowKey === "24h" ? 1 : windowKey === "7d" ? 7 : windowKey === "30d" ? 30 : 0
-  const rangeStart = windowDays === 1
-    ? new Date(Date.now() - 24 * 60 * 60 * 1000)
-    : windowDays ? new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000) : null
+  const rangeStart = adminWindowStart(windowKey)
   const rangeFilter = rangeStart ? { createdAt: { $gte: rangeStart } } : {}
   await Promise.all([
     ...SYSTEM_POPUP_CATALOG.map(item => ensurePopupConfig(item.key)),
@@ -222,7 +220,7 @@ export async function getAdminSystemPopups(req: Request, res: Response) {
       createdAt: event.createdAt,
     }
   })
-  return res.json({ window: windowDays ? windowKey : "all", popups, pushAlerts, recentPushAlerts, recent })
+  return res.json({ window: rangeStart ? windowKey : "all", popups, pushAlerts, recentPushAlerts, recent })
 }
 
 /** PATCH /admin/notifications/popups/:popupKey — fast global pause/resume. */

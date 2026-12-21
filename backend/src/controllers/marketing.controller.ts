@@ -1,4 +1,5 @@
 import { Request, Response } from "express"
+import { adminWindowStart } from "../lib/adminDateRange.js"
 import mongoose from "mongoose"
 import { User } from "../models/user.js"
 import { MarketingCampaign, MarketingSend, EmailTrigger, MarketingTemplate } from "../models/marketing.js"
@@ -747,7 +748,12 @@ export async function getMarketingStats(req: Request, res: Response) {
     let since: Date, until: Date
     const sinceParam = String(req.query.since || "")
     const untilParam = String(req.query.until || "")
-    if (sinceParam) {
+    const requestedWindow = String(req.query.window || "")
+    const windowStart = adminWindowStart(requestedWindow)
+    if (windowStart) {
+      since = windowStart
+      until = new Date()
+    } else if (sinceParam) {
       const s = new Date(sinceParam)
       if (isNaN(s.getTime())) return res.status(400).json({ error: "invalid_since" })
       since = s

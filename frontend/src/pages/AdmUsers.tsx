@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom"
 import {
   X, Search as SearchIcon, ChevronLeft, ChevronRight, ChevronDown, CheckCircle2, AlertCircle,
   Mail, MailPlus, MapPin, Phone, MessageCircle, Send, Inbox as InboxIcon, FileText, RefreshCw,
-  User as UserIcon, Plus, Trash2, Clock, Gift, Copy, Link2, Ban, RotateCcw,
+  User as UserIcon, Plus, Trash2, Clock, Gift, Copy, Link2, Ban, RotateCcw, Pencil,
   AlertTriangle, Instagram, Youtube, DollarSign, Wallet, UsersRound,
   Repeat, Sparkles, Loader2, Smartphone, Bot, Brain,
 } from "lucide-react"
@@ -18,7 +18,7 @@ import {
   AI_LANGUAGE_OPTIONS, AI_FORMAT_OPTIONS, AI_EMOJI_OPTIONS,
 } from "../lib/aiGeneratorOptions"
 import {
-  isAdmin,
+  isAdmin, updateAdminTalentOffer,
   listAdminUsers, getAdminUser, updateAdminUser, grantAdminEmailAddon, adminUpdateUserPushPreferences, getAdminConversation, adminUpdateAffiliateReferral,
   getAdminUserNotificationHistory,
   getAdminUserAiContext, updateAdminCreatorMemory,
@@ -26,7 +26,7 @@ import {
   toPublicUrl, planLabel, aiGenerateTemplate,
   checkUsernameAvailable,
   getAdminUserActivity,
-  type AdminUserRow, type AdminUserDetail, type AdminTemplate, type AdminConversationView,
+  type AdminUserRow, type AdminUserDetail, type AdminTemplate, type AdminConversationView, type AdminTalentOffer,
   type AdminNotificationAuditEvent, type AdminNotificationAuditResponse,
   type AdminUserActivity, type AdminUserActivityWindow,
   type AdminCreatorMemoryContext,
@@ -35,7 +35,7 @@ import {
   type UserPushPreferences,
 } from "../lib/api"
 
-type Tab = "account" | "settings" | "affiliate" | "templates" | "inbox" | "memory" | "talent"
+type Tab = "account" | "settings" | "affiliate" | "templates" | "inbox" | "memory" | "talent" | "talent-offers"
 
 function useDebounced<T>(value: T, delay = 300): T {
   const [v, setV] = useState(value)
@@ -74,7 +74,7 @@ export default function AdmUsers() {
   const [role, setRole] = useState<"" | "Creator" | "Adm" | "Business">("")
   const [accountType, setAccountType] = useState<"" | "creator" | "talentUser" | "talentManager" | "business">("")
   // "gifted" é filtro sintético: planGrantedAt != null AND plan != free
-  const [plan, setPlan] = useState<"" | "free" | "pro" | "plus" | "max" | "gifted">("")
+  const [plan, setPlan] = useState<"" | "free" | "pro" | "plus" | "max" | "gifted" | "talent">("")
   const [page, setPage] = useState(1)
   const [perPage, setPerPage] = useState<number>(() => {
     const saved = Number(localStorage.getItem("admUsers.perPage"))
@@ -90,7 +90,10 @@ export default function AdmUsers() {
   // Detail modal
   const [openId, setOpenId] = useState<string | null>(null)
   const [detail, setDetail] = useState<AdminUserDetail | null>(null)
+  const [managerWorkspaceView, setManagerWorkspaceView] = useState<"creator" | "talent">("creator")
   const [detailLoading, setDetailLoading] = useState(false)
+  const [editingTalentOffer, setEditingTalentOffer] = useState<AdminTalentOffer | null>(null)
+  const [savingTalentOffer, setSavingTalentOffer] = useState(false)
   const [editing, setEditing] = useState<Partial<AdminUserDetail["user"]>>({})
   // Edits pendentes nos social accounts (não estão dentro de `editing` porque o
   // backend retorna em campo top-level). Só envia no PATCH platforms com diff.
@@ -177,7 +180,8 @@ export default function AdmUsers() {
 
   // Load detail when openId changes
   useEffect(() => {
-    if (!openId) { setDetail(null); setEditing({}); setEditingSocials({}); setUsernameCheck({ checking: false, result: null }); setAiContext(null); setTab("account"); return }
+    if (!openId) { setDetail(null); setEditing({}); setEditingSocials({}); setUsernameCheck({ checking: false, result: null }); setAiContext(null); setTab("account"); setManagerWorkspaceView("creator"); return }
+    setManagerWorkspaceView("creator")
     let alive = true
     ;(async () => {
       try {
@@ -229,14 +233,15 @@ export default function AdmUsers() {
     let alive = true
     setActivityLoading(true)
     setActivityStats(null)
-    getAdminUserActivity(openId, activityWindow)
+    const activityWorkspace = detail?.talentContext?.asTalentManager && managerWorkspaceView === "talent" ? "talent" : "creator"
+    getAdminUserActivity(openId, activityWindow, activityWorkspace)
       .then(stats => { if (alive) setActivityStats(stats) })
       .catch((error: any) => {
         if (alive) setToast({ type: "error", message: error?.message || "Could not load activity summary." })
       })
       .finally(() => { if (alive) setActivityLoading(false) })
     return () => { alive = false }
-  }, [openId, activityWindow])
+  }, [openId, activityWindow, managerWorkspaceView, detail?.talentContext?.asTalentManager])
 
   useEffect(() => {
     if (!openId || tab !== "memory") return
@@ -379,6 +384,24 @@ export default function AdmUsers() {
     }
   }
 
+  async function handleSaveTalentOffer(offer: AdminTalentOffer, update: Partial<AdminTalentOffer>) {
+    if (savingTalentOffer) return
+    setSavingTalentOffer(true)
+    try {
+      await updateAdminTalentOffer(offer.id, update as any)
+      if (openId) {
+        const fresh = await getAdminUser(openId)
+        setDetail(fresh)
+      }
+      setEditingTalentOffer(null)
+      setToast({ type: "success", message: "Talent offer updated and logged." })
+    } catch (error: any) {
+      setToast({ type: "error", message: error?.message || "Could not update Talent offer." })
+    } finally {
+      setSavingTalentOffer(false)
+    }
+  }
+
 
   return (
     <main className="flex flex-col w-full px-4 lg:px-10 pb-10">
@@ -435,6 +458,7 @@ export default function AdmUsers() {
             <option value="pro">Pro</option>
             <option value="plus">Plus</option>
             <option value="max">Max</option>
+            <option value="talent">Talent access</option>
             {/* "Gifted" não é um plano — é filtro sintético pra ver só users
                 com grant manual do admin. */}
             <option value="gifted">🎁 Gifted (admin grants)</option>
@@ -469,7 +493,7 @@ export default function AdmUsers() {
                       {u.role === "Business" && <Badge text="BUSINESS" tone="gold" />}
                       {u.accountTypes?.includes("Talent User") && <Badge text="TALENT USER" tone="purple" />}
                       {u.accountTypes?.includes("Talent Manager") && <Badge text="TALENT MANAGER" tone="purple" />}
-                      {u.plan !== "free" && <PlanBadge plan={u.plan} />}
+                      {u.plan === "talent" ? <Badge text="TALENT ACCESS" tone="purple" /> : u.plan !== "free" && <PlanBadge plan={u.plan} />}
                       {/* Ícone de presente quando o plano veio de grant do admin
                           (não Stripe). Mostra ao lado do PlanBadge pra dar
                           contexto rápido — não conta como receita real. */}
@@ -593,13 +617,13 @@ export default function AdmUsers() {
                     <p className="text-xs text-[#64748b] truncate">{detail?.user.email}</p>
                   </div>
                 </div>
-                <button
-                  onClick={() => setOpenId(null)}
-                  aria-label="Close"
-                  className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b] shrink-0"
-                >
-                  <X size={18} />
-                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  {detail?.talentContext?.asTalentManager && <div role="group" aria-label="Manager account view" className="flex items-center rounded-full border border-[#e6e8ec] bg-[#f8f9fb] p-0.5">
+                    <button type="button" onClick={() => { setManagerWorkspaceView("creator"); setTab("account") }} aria-pressed={managerWorkspaceView === "creator"} className={`h-8 rounded-full px-3 text-[10px] font-bold transition ${managerWorkspaceView === "creator" ? "bg-white text-[#2f2b54] shadow-sm" : "text-[#7c8494] hover:text-[#2f2b54]"}`}>Creator</button>
+                    <button type="button" onClick={() => setManagerWorkspaceView("talent")} aria-pressed={managerWorkspaceView === "talent"} className={`h-8 rounded-full px-3 text-[10px] font-bold transition ${managerWorkspaceView === "talent" ? "bg-gradient-to-r from-[#5e51a8] to-[#bf2d99] text-white shadow-sm" : "text-[#7c8494] hover:text-[#2f2b54]"}`}>Talent</button>
+                  </div>}
+                  <button onClick={() => setOpenId(null)} aria-label="Close" className="w-9 h-9 rounded-full hover:bg-[#f0f2f6] flex items-center justify-center text-[#64748b]"><X size={18} /></button>
+                </div>
               </div>
 
               {/* Activity and quota summary — fixed in the desktop header */}
@@ -611,9 +635,10 @@ export default function AdmUsers() {
                     window={activityWindow}
                     onWindowChange={setActivityWindow}
                     templates={detail.stats.templates}
+                    workspace={managerWorkspaceView}
                     compact
                   />
-                  <div className="grid grid-cols-3 gap-1 mt-1">
+                  {managerWorkspaceView === "creator" && <div className="grid grid-cols-3 gap-1 mt-1">
                     <QuotaCard
                       icon={<Mail size={13} />}
                       label="Email plan"
@@ -627,31 +652,40 @@ export default function AdmUsers() {
                       used={detail.user.aiCredits?.used ?? 0}
                       limit={detail.user.aiCredits?.unlimited ? null : detail.user.aiCredits?.limit ?? 0}
                     />
-                  </div>
+                  </div>}
                 </div>
               )}
+              {detail?.talentContext?.asTalentManager && managerWorkspaceView === "talent" && <div className="px-5 py-2 border-b border-[#e6e8ec] sm:hidden">
+                <ActivitySummary activity={activityStats} loading={activityLoading} window={activityWindow} onWindowChange={setActivityWindow} templates={detail.stats.templates} workspace="talent"/>
+              </div>}
 
               {/* Tabs */}
-              <div className="flex border-b border-[#e6e8ec] px-2 shrink-0 overflow-x-auto">
-                <TabButton active={tab === "account"} onClick={() => setTab("account")} icon={<UserIcon size={14} />}>Accounts</TabButton>
-                <TabButton active={tab === "affiliate"} onClick={() => setTab("affiliate")} icon={<Gift size={14} />}>
+              {!(detail?.talentContext?.asTalentManager && managerWorkspaceView === "talent") && <div className="flex border-b border-[#e6e8ec] px-2 shrink-0 overflow-x-auto">
+                <TabButton active={tab === "account"} onClick={() => setTab("account")} icon={<UserIcon size={14} />}>Account</TabButton>
+                {!detail?.talentContext?.asTalentUser && <TabButton active={tab === "affiliate"} onClick={() => setTab("affiliate")} icon={<Gift size={14} />}>
                   Affiliates{detail?.affiliate?.referrals ? ` (${detail.affiliate.referrals.length})` : ""}
-                </TabButton>
+                </TabButton>}
                 {!detail?.talentContext?.asTalentUser && <TabButton active={tab === "templates"} onClick={() => setTab("templates")} icon={<FileText size={14} />}>
                   Templates{detail ? ` (${detail.user.templates?.length || 0})` : ""}
                 </TabButton>}
                 {!detail?.talentContext?.asTalentUser && <TabButton active={tab === "inbox"} onClick={() => setTab("inbox")} icon={<InboxIcon size={14} />}>
                   Inbox{detail ? ` (${detail.stats.conversations})` : ""}
                 </TabButton>}
-                {(detail?.talentContext?.asTalentUser || detail?.talentContext?.asTalentManager) && <TabButton active={tab === "talent"} onClick={() => setTab("talent")} icon={<UsersRound size={14} />}>Talent</TabButton>}
+                {detail?.talentContext?.asTalentUser && <>
+                  <TabButton active={tab === "templates"} onClick={() => setTab("templates")} icon={<FileText size={14} />}>Templates ({detail.talentContext.asTalentUser.templates.length})</TabButton>
+                  <TabButton active={tab === "talent-offers"} onClick={() => setTab("talent-offers")} icon={<DollarSign size={14} />}>Campaigns &amp; PRs ({detail.talentContext.asTalentUser.offers.length})</TabButton>
+                </>}
+                {detail?.talentContext?.asTalentManager && <TabButton active={tab === "talent"} onClick={() => setTab("talent")} icon={<UsersRound size={14} />}>Talent</TabButton>}
                 <TabButton active={tab === "memory"} onClick={() => setTab("memory")} icon={<Brain size={14} />}>AI Context</TabButton>
                 <TabButton active={tab === "settings"} onClick={() => setTab("settings")} icon={<Smartphone size={14} />}>App & Notifications</TabButton>
-              </div>
+              </div>}
 
               {/* Body */}
               <div className="flex-1 min-h-0 overflow-y-auto">
                 {detailLoading || !detail ? (
                   <p className="p-8 text-sm text-[#64748b] text-center">Loading…</p>
+                ) : detail.talentContext?.asTalentManager && managerWorkspaceView === "talent" ? (
+                  <AdminTalentManagerWorkspace context={detail.talentContext.asTalentManager} onEditOffer={setEditingTalentOffer} onOpenConversation={openConversation} />
                 ) : (
                   <div className="flex flex-col gap-5 p-5">
                     {tab === "account" && (
@@ -683,10 +717,23 @@ export default function AdmUsers() {
                           </div>
                         </div>}
 
-                        {detail.talentContext?.asTalentUser && <section className="rounded-2xl border border-[#e6dcf5] bg-gradient-to-r from-[#fbf8ff] to-[#fff8fc] p-4">
-                          <div className="mb-2 flex items-center gap-2 text-xs font-extrabold text-[#5e51a8]"><UsersRound size={14} /> Talent User account</div>
-                          <p className="text-[11px] text-[#64748b]">Talent workspace settings and activity are shown in the Talent tab. Creator plan, personal email quota, and Creator templates do not control this workspace.</p>
-                        </section>}
+                        {detail.talentContext?.asTalentUser && <>
+                          <section className="rounded-2xl border border-[#e6dcf5] bg-gradient-to-r from-[#fbf8ff] to-[#fff8fc] p-4">
+                            <div className="mb-3 flex items-center gap-2 text-xs font-extrabold text-[#5e51a8]"><UsersRound size={14} /> Talent Manager</div>
+                            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/80 bg-white/75 px-3 py-3">
+                              <div className="flex min-w-0 items-center gap-3">
+                                <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#f0eaff] text-[#5e51a8]"><UserIcon size={17} /></div>
+                                <div className="min-w-0"><div className="truncate text-sm font-bold text-[#2f2b54]">{detail.talentContext.asTalentUser.manager.name || "Unnamed manager"}</div><div className="mt-0.5 truncate text-[10px] text-[#64748b]">{detail.talentContext.asTalentUser.manager.email}</div></div>
+                              </div>
+                              <div className="flex shrink-0 flex-col items-start gap-1 sm:items-end"><Badge text={detail.talentContext.asTalentUser.status.toUpperCase()} tone={detail.talentContext.asTalentUser.status === "active" ? "green" : "gray"} /><span className="text-[9px] text-[#98a2b3]">Linked {fmt(detail.talentContext.asTalentUser.manager.linkedAt || "")}</span></div>
+                            </div>
+                          </section>
+                          <section className="rounded-2xl border border-[#e6e8ec] bg-white p-4">
+                            <div className="mb-3 flex items-center gap-2 text-xs font-extrabold text-[#2f2b54]"><Mail size={14} className="text-[#6b57ae]" /> Talent Account activity</div>
+                            <div className="grid gap-2 sm:grid-cols-3"><Metric label="Talent emails sent" value={detail.talentContext.asTalentUser.emails.sentByManager} /><Metric label="Talent emails received" value={detail.talentContext.asTalentUser.emails.received} /><Metric label="Talent conversations" value={detail.talentContext.asTalentUser.emails.conversations} /></div>
+                            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">{["pending", "approved", "declined", "expired"].map((key) => <Metric key={key} label={`Offers ${key}`} value={detail.talentContext!.asTalentUser!.offerCounts[key] || 0} />)}</div>
+                          </section>
+                        </>}
 
                         {/* ===== Identity — todos os campos pessoais juntos ===== */}
                         <section>
@@ -1073,29 +1120,23 @@ export default function AdmUsers() {
                       </>
                     )}
 
-                    {tab === "talent" && detail.talentContext && <div className="flex flex-col gap-5">
-                      {detail.talentContext.asTalentUser && <section>
-                        <Label>Managed by</Label>
-                        <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4">
-                          <div className="flex flex-wrap items-center justify-between gap-3"><div><div className="text-sm font-bold text-[#2f2b54]">{detail.talentContext.asTalentUser.manager.name}</div><div className="mt-1 text-[11px] text-[#64748b]">{detail.talentContext.asTalentUser.manager.email}</div></div><Badge text={detail.talentContext.asTalentUser.status.toUpperCase()} tone={detail.talentContext.asTalentUser.status === "active" ? "green" : "gray"} /></div>
-                          <div className="mt-4 grid gap-2 sm:grid-cols-3"><Metric label="Talent emails sent" value={detail.talentContext.asTalentUser.emails.sentByManager} /><Metric label="Talent emails received" value={detail.talentContext.asTalentUser.emails.received} /><Metric label="Talent conversations" value={detail.talentContext.asTalentUser.emails.conversations} /></div>
-                          <div className="mt-4 grid gap-2 sm:grid-cols-4">{["pending", "approved", "declined", "expired"].map((key) => <Metric key={key} label={`Offers ${key}`} value={detail.talentContext!.asTalentUser!.offers[key] || 0} />)}</div>
-                          <div className="mt-4 border-t border-[#f0f2f6] pt-3"><div className="mb-2 text-[10px] font-bold uppercase tracking-wide text-[#98a2b3]">Manager templates available to this creator</div>{detail.talentContext.asTalentUser.templates.length ? <div className="flex flex-wrap gap-2">{detail.talentContext.asTalentUser.templates.map((template) => <span key={template.id} className="rounded-full bg-[#f5f0ff] px-2.5 py-1 text-[10px] font-semibold text-[#5e51a8]">{template.name} · {template.type}</span>)}</div> : <p className="text-[10px] text-[#98a2b3]">No shared Talent templates.</p>}</div>
-                        </div>
-                      </section>}
+                    {tab === "talent" && detail.talentContext?.asTalentManager && <div className="flex flex-col gap-5">
                       {detail.talentContext.asTalentManager && <section>
                         <Label>Talent Manager workspace</Label>
                         <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><div className="text-sm font-bold text-[#2f2b54]">Manager workspace</div><p className="mt-1 text-[10px] text-[#64748b]">These numbers only include messages sent through Talent and stay separate from this account’s Creator emails.</p></div><Badge text={detail.talentContext.asTalentManager.status.toUpperCase()} tone={detail.talentContext.asTalentManager.status === "active" ? "green" : "gray"} /></div>
                           <div className="mt-4 grid gap-2 sm:grid-cols-3"><Metric label="Talent emails sent" value={detail.talentContext.asTalentManager.emails.sentByManager} /><Metric label="Talent emails received" value={detail.talentContext.asTalentManager.emails.received} /><Metric label="Talent conversations" value={detail.talentContext.asTalentManager.emails.conversations} /></div>
-                          <div className="mt-4 grid gap-2 sm:grid-cols-4">{["pending", "approved", "declined", "expired"].map((key) => <Metric key={key} label={`Offers ${key}`} value={detail.talentContext!.asTalentManager!.offers[key] || 0} />)}</div>
-                          <div className="mt-4 border-t border-[#f0f2f6] pt-3"><div className="mb-2 text-[10px] font-bold uppercase tracking-wide text-[#98a2b3]">Managed creators</div><div className="grid gap-2 sm:grid-cols-2">{detail.talentContext.asTalentManager.creators.map((creator) => <div key={creator.id} className="rounded-xl border border-[#eef0f3] bg-[#fafbfc] px-3 py-2"><div className="text-[11px] font-bold text-[#2f2b54]">{creator.name}</div><div className="mt-0.5 truncate text-[9px] text-[#64748b]">{creator.email}</div></div>)}</div></div>
-                          <div className="mt-4 border-t border-[#f0f2f6] pt-3"><div className="mb-2 text-[10px] font-bold uppercase tracking-wide text-[#98a2b3]">Talent templates</div><div className="flex flex-wrap gap-2">{detail.talentContext.asTalentManager.templates.map((template) => <span key={template.id} className="rounded-full bg-[#f5f0ff] px-2.5 py-1 text-[10px] font-semibold text-[#5e51a8]">{template.name} · {template.type}{template.availableToAll ? " · all creators" : ` · ${template.creatorIds.length} creator(s)`}</span>)}{!detail.talentContext.asTalentManager.templates.length && <span className="text-[10px] text-[#98a2b3]">No Talent templates.</span>}</div></div>
+                          <div className="mt-4 grid gap-2 sm:grid-cols-4">{["pending", "approved", "declined", "expired"].map((key) => <Metric key={key} label={`Offers ${key}`} value={detail.talentContext!.asTalentManager!.offerCounts[key] || 0} />)}</div>
+                          <div className="mt-4 border-t border-[#f0f2f6] pt-3"><div className="mb-2 text-[10px] font-bold uppercase tracking-wide text-[#98a2b3]">Per creator</div><div className="grid gap-2 sm:grid-cols-2">{detail.talentContext.asTalentManager.creators.map((creator) => { const activity = detail.talentContext!.asTalentManager!.creatorActivity.find((row) => row.creatorId === creator.id); return <div key={creator.id} className="rounded-xl border border-[#eef0f3] bg-[#fafbfc] px-3 py-2"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="truncate text-[11px] font-bold text-[#2f2b54]">{creator.name}</div><div className="mt-0.5 truncate text-[9px] text-[#64748b]">{creator.email}</div></div><Badge text={creator.status.toUpperCase()} tone={creator.status === "active" ? "green" : "gray"} /></div><div className="mt-2 grid grid-cols-3 gap-1"><Metric label="Emails sent" value={activity?.emailsSent || 0} /><Metric label="Templates" value={activity?.templates || 0} /><Metric label="Offers" value={activity?.offers || 0} /></div></div> })}</div></div>
+                          <AdminTalentTemplatesPanel templates={detail.talentContext.asTalentManager.templates} managerView />
                           <div className="mt-4 border-t border-[#f0f2f6] pt-3"><div className="mb-2 text-[10px] font-bold uppercase tracking-wide text-[#98a2b3]">Latest Talent sends</div>{detail.talentContext.asTalentManager.recentSent.length ? <div className="divide-y divide-[#f0f2f6] rounded-xl border border-[#eef0f3]">{detail.talentContext.asTalentManager.recentSent.map((email) => <div key={email.id} className="grid gap-1 px-3 py-2 text-[10px] sm:grid-cols-[1fr_1fr_auto]"><div className="min-w-0"><div className="truncate font-bold text-[#2f2b54]">{email.brandName || email.subject || "Talent email"}</div><div className="truncate text-[#64748b]">{email.creatorName}</div></div><div className="min-w-0"><div className="truncate text-[#514a68]">To {email.recipient}</div><div className="truncate text-[#98a2b3]">{email.subject}</div></div><div className="text-[#98a2b3]">{fmt(email.sentAt || "")}</div></div>)}</div> : <p className="text-[10px] text-[#98a2b3]">No Talent emails sent yet.</p>}</div>
                         </div>
                       </section>}
+                      {detail.talentContext.asTalentManager && <AdminTalentOffersPanel offers={detail.talentContext.asTalentManager.offers} creators={detail.talentContext.asTalentManager.creators} onEdit={setEditingTalentOffer} />}
                     </div>}
 
-                    {tab === "templates" && (() => {
+                    {tab === "templates" && detail.talentContext?.asTalentUser && <AdminTalentTemplatesPanel templates={detail.talentContext.asTalentUser.templates} />}
+                    {tab === "talent-offers" && detail.talentContext?.asTalentUser && <AdminTalentOffersPanel offers={detail.talentContext.asTalentUser.offers} creators={[]} onEdit={setEditingTalentOffer} />}
+                    {tab === "templates" && !detail.talentContext?.asTalentUser && (() => {
                       const allTpls = editing.templates || []
                       const sections: Array<{
                         type: "initial" | "followup" | "opened_noreply" | "signature"
@@ -1312,7 +1353,7 @@ export default function AdmUsers() {
                 >
                   <RefreshCw size={14} /> Refresh
                 </button>
-                <div className="flex items-center gap-2">
+                {detail?.talentContext?.asTalentManager && managerWorkspaceView === "talent" ? <button onClick={() => setOpenId(null)} className="px-4 h-10 rounded-full text-sm font-semibold text-[#64748b] hover:bg-[#f0f2f6]">Close</button> : <div className="flex items-center gap-2">
                   <button
                     onClick={() => setOpenId(null)}
                     className="px-4 h-10 rounded-full text-sm font-semibold text-[#64748b] hover:bg-[#f0f2f6]"
@@ -1326,7 +1367,7 @@ export default function AdmUsers() {
                   >
                     {saving ? "Saving…" : "Save changes"}
                   </button>
-                </div>
+                </div>}
               </div>
             </div>
           </div>
@@ -1681,9 +1722,54 @@ export default function AdmUsers() {
         </Portal>
       )}
 
+      {editingTalentOffer && <AdminTalentOfferEditor offer={editingTalentOffer} saving={savingTalentOffer} onClose={() => setEditingTalentOffer(null)} onSave={(update) => handleSaveTalentOffer(editingTalentOffer, update)} />}
       <Toast open={!!toast} type={toast?.type} message={toast?.message || ""} onClose={() => setToast(null)} />
     </main>
   )
+}
+
+function AdminTalentManagerWorkspace({ context, onEditOffer, onOpenConversation }: { context: NonNullable<NonNullable<AdminUserDetail["talentContext"]>["asTalentManager"]>; onEditOffer: (offer: AdminTalentOffer) => void; onOpenConversation: (id: string) => void }) {
+  const [creatorFilter, setCreatorFilter] = useState("")
+  const [page, setPage] = useState<"overview" | "creators" | "templates" | "offers" | "inbox">("overview")
+  const inboxItems = context.inboxItems.filter(item => !creatorFilter || item.creatorId === creatorFilter)
+  const offers = context.offers.filter(offer => !creatorFilter || offer.creatorId === creatorFilter)
+  const templates = context.templates.filter(template => !creatorFilter || template.availableToAll || template.creatorIds.includes(creatorFilter))
+  const pages = [
+    { id: "overview" as const, label: "Overview", icon: <UsersRound size={13}/> },
+    { id: "creators" as const, label: "Creators", icon: <UserIcon size={13}/>, count: context.creators.length },
+    { id: "templates" as const, label: "Templates", icon: <FileText size={13}/>, count: templates.length },
+    { id: "offers" as const, label: "Campaigns & PRs", icon: <DollarSign size={13}/>, count: offers.length },
+    { id: "inbox" as const, label: "Inbox", icon: <InboxIcon size={13}/>, count: inboxItems.length },
+  ]
+  return <div className="mx-auto flex w-full max-w-[1450px] flex-col gap-4 p-4 sm:p-6">
+    <section className="rounded-2xl border border-[#e8e1f5] bg-gradient-to-r from-[#fbf9ff] to-[#fff8fc] p-4 sm:p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex items-center gap-2"><UsersRound size={16} className="text-[#6b57ae]"/><h3 className="text-sm font-bold text-[#2f2b54]">Talent Manager workspace</h3><Badge text={context.status.toUpperCase()} tone={context.status === "active" ? "green" : "gray"}/></div><p className="mt-1 text-[10px] text-[#64748b]">Talent operation data is separate from the manager’s personal Creator account.</p></div>
+      <label className="flex flex-col gap-1 text-[9px] font-bold uppercase tracking-wide text-[#98a2b3]">Creator filter<select value={creatorFilter} onChange={event => setCreatorFilter(event.target.value)} className="h-9 min-w-[200px] rounded-xl border border-[#e6e8ec] bg-white px-3 text-[10px] font-bold normal-case tracking-normal text-[#514a68]"><option value="">All managed creators</option>{context.creators.map(creator => <option key={creator.id} value={creator.id}>{creator.name}</option>)}</select></label></div>
+    </section>
+    <nav aria-label="Talent Manager admin sections" className="flex gap-1 overflow-x-auto rounded-xl border border-[#e8eaf0] bg-[#f8f9fb] p-1">{pages.map(item => <button key={item.id} type="button" onClick={() => setPage(item.id)} aria-current={page === item.id ? "page" : undefined} className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 text-[10px] font-bold transition ${page === item.id ? "bg-white text-[#514392] shadow-sm" : "text-[#7c8494] hover:bg-white/70 hover:text-[#2f2b54]"}`}>{item.icon}{item.label}{item.count != null && <span className="rounded-full bg-[#f0eaff] px-1.5 py-0.5 text-[8px] text-[#5e51a8]">{item.count}</span>}</button>)}</nav>
+    {page === "overview" && <section><div className="mb-2"><Label>Manager overview</Label></div><div className="grid grid-cols-2 gap-2 sm:grid-cols-4"><Metric label="Talent emails sent" value={context.emails.sentByManager}/><Metric label="Talent emails received" value={context.emails.received}/><Metric label="Talent conversations" value={context.emails.conversations}/><Metric label="Managed creators" value={context.creators.length}/></div><div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">{["pending", "approved", "declined", "expired"].map(key => <Metric key={key} label={`Offers ${key}`} value={offers.filter(offer => offer.status === key).length}/>)}</div><div className="mt-4 flex items-center justify-between"><Label>Latest Talent emails</Label><button type="button" onClick={() => setPage("inbox")} className="text-[10px] font-bold text-[#6b57ae]">Open inbox</button></div><div className="mt-2 divide-y divide-[#f0f2f6] rounded-xl border border-[#e6e8ec] bg-white">{inboxItems.slice(0, 5).map(item => <button key={item.id} type="button" disabled={!item.conversationId} onClick={() => item.conversationId && onOpenConversation(item.conversationId)} className="grid w-full gap-1 px-3 py-2 text-left hover:bg-[#faf9fd] sm:grid-cols-[1fr_1.4fr_auto]"><span className="truncate text-[10px] font-bold text-[#2f2b54]">{item.brandName || item.subject || "Talent email"} · {item.creatorName}</span><span className="truncate text-[10px] text-[#64748b]">{item.direction === "outbound" ? `To ${item.recipient}` : `From ${item.from || item.recipient}`} · {item.subject || "(no subject)"}</span><span className="text-[9px] text-[#98a2b3]">{fmt(item.sentAt || "")}</span></button>)}{!inboxItems.length && <p className="p-3 text-[10px] text-[#98a2b3]">No Talent emails found.</p>}</div></section>}
+    {page === "creators" && <section><div className="mb-2 flex items-center justify-between"><Label>Managed creators</Label><span className="text-[10px] text-[#98a2b3]">{context.creators.length} linked accounts</span></div><div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{context.creators.map(creator => { const activity = context.creatorActivity.find(row => row.creatorId === creator.id); return <button key={creator.id} type="button" onClick={() => setCreatorFilter(current => current === creator.id ? "" : creator.id)} className={`rounded-2xl border p-3 text-left ${creatorFilter === creator.id ? "border-[#b6a7e0] bg-[#f7f3ff]" : "border-[#e6e8ec] bg-white hover:border-[#d8d0ea]"}`}><div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="truncate text-xs font-bold text-[#2f2b54]">{creator.name}</div><div className="mt-1 truncate text-[10px] text-[#64748b]">{creator.email}</div><div className="mt-1 text-[9px] text-[#98a2b3]">Linked {fmt(creator.linkedAt || "")}</div></div><Badge text={creator.status.toUpperCase()} tone={creator.status === "active" ? "green" : "gray"}/></div><div className="mt-3 grid grid-cols-3 gap-1"><Metric label="Sent" value={activity?.emailsSent || 0}/><Metric label="Templates" value={activity?.templates || 0}/><Metric label="Offers" value={activity?.offers || 0}/></div></button> })}</div>{!context.creators.length && <p className="text-xs text-[#98a2b3]">No Talent creators are linked to this manager.</p>}</section>}
+    {page === "templates" && <AdminTalentTemplatesPanel templates={templates} managerView/>}
+    {page === "offers" && <AdminTalentOffersPanel offers={offers} creators={context.creators} onEdit={onEditOffer}/>}
+    {page === "inbox" && <section><div className="mb-2 flex items-center justify-between"><Label>Talent inbox</Label><span className="text-[10px] text-[#98a2b3]">{inboxItems.length} messages · latest 100 available</span></div><div className="max-h-[560px] overflow-y-auto rounded-2xl border border-[#e6e8ec] bg-white">{inboxItems.map(item => <button key={item.id} type="button" disabled={!item.conversationId} onClick={() => item.conversationId && onOpenConversation(item.conversationId)} className="grid w-full gap-1 border-b border-[#f0f2f6] px-3 py-2.5 text-left last:border-b-0 hover:bg-[#faf9fd] sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto]"><div className="min-w-0"><div className="truncate text-[10px] font-bold text-[#2f2b54]">{item.brandName || item.subject || "Talent email"}</div><div className="truncate text-[9px] text-[#64748b]">{item.creatorName}</div></div><div className="min-w-0"><div className="truncate text-[10px] text-[#514a68]">{item.direction === "outbound" ? `To ${item.recipient}` : `From ${item.from || item.recipient}`}</div><div className="truncate text-[9px] text-[#98a2b3]">{item.subject || "(no subject)"}</div></div><div className="flex items-center justify-between gap-3 sm:flex-col sm:items-end"><StatusBadge status={item.status}/><span className="text-[9px] text-[#98a2b3]">{fmt(item.sentAt || "")}</span></div></button>)}{!inboxItems.length && <p className="p-4 text-center text-xs text-[#98a2b3]">No Talent inbox messages found.</p>}</div></section>}
+  </div>
+}
+
+function AdminTalentTemplatesPanel({ templates, managerView = false }: { templates: Array<{ id: string; name: string; type: string; subject: string; body: string; attachments: Array<{ filename: string; contentType: string }>; availableToAll?: boolean; creatorIds?: string[]; updatedAt: string | null }>; managerView?: boolean }) {
+  return <section className="mt-4 border-t border-[#f0f2f6] pt-3"><div className="mb-2 text-[10px] font-bold uppercase tracking-wide text-[#98a2b3]">{managerView ? "Talent templates by creator access" : "Templates assigned to this creator"}</div>{templates.length ? <div className="grid gap-2 lg:grid-cols-2">{templates.map((template) => <article key={template.id} className="min-w-0 rounded-xl border border-[#eee9f5] bg-[#fcfbff] p-3"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="truncate text-[11px] font-bold text-[#2f2b54]">{template.name}</div><div className="mt-0.5 text-[9px] font-semibold uppercase tracking-wide text-[#8173b4]">{template.type.replaceAll("_", " ")}{managerView ? template.availableToAll ? " · all creators" : ` · ${template.creatorIds?.length || 0} assigned` : ""}</div></div><span className="shrink-0 text-[9px] text-[#98a2b3]">{fmt(template.updatedAt || "")}</span></div>{template.subject && <div className="mt-2 truncate text-[10px] font-semibold text-[#514a68]">Subject: {template.subject}</div>}<div className="mt-1 max-h-20 overflow-y-auto whitespace-pre-wrap break-words text-[10px] leading-4 text-[#64748b]">{template.body || "(Empty template)"}</div>{template.attachments.length > 0 && <div className="mt-2 flex flex-wrap gap-1">{template.attachments.map((file, index) => <span key={`${file.filename}:${index}`} className="rounded-full bg-white px-2 py-0.5 text-[9px] text-[#64748b]">{file.filename}</span>)}</div>}</article>)}</div> : <p className="text-[10px] text-[#98a2b3]">No Talent templates are linked.</p>}</section>
+}
+
+function AdminTalentOffersPanel({ offers, creators, onEdit }: { offers: AdminTalentOffer[]; creators: Array<{ id: string; name: string; email: string }>; onEdit: (offer: AdminTalentOffer) => void }) {
+  const nameById = new Map(creators.map((creator) => [creator.id, creator.name]))
+  return <section><div className="mb-2 flex items-center justify-between gap-3"><Label>Campaigns & PRs</Label><span className="text-[10px] text-[#98a2b3]">{offers.length} records · newest first</span></div>{offers.length ? <div className="flex flex-col gap-2">{offers.map((offer) => <article key={offer.id} className="rounded-2xl border border-[#e6e8ec] bg-white p-3"><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><div className="truncate text-xs font-bold text-[#2f2b54]">{offer.title}</div><Badge text={offer.status.toUpperCase()} tone={offer.status === "approved" ? "green" : offer.status === "pending" ? "amber" : offer.status === "declined" ? "gray" : "purple"} /><Badge text={offer.kind === "paid" ? "PAID CAMPAIGN" : "PR / PRODUCT"} tone="purple" /></div><div className="mt-1 text-[10px] text-[#64748b]">{offer.brandName}{creators.length ? ` · ${nameById.get(offer.creatorId) || "Creator"}` : ""} · created {fmt(offer.createdAt || "")}</div><p className="mt-2 line-clamp-3 whitespace-pre-wrap text-[10px] leading-4 text-[#514a68]">{offer.briefing}</p><div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[9px] text-[#817a95]"><span>Creator receives: {offer.creatorNetAmount == null ? "Product / PR" : `${offer.currency} ${offer.creatorNetAmount.toFixed(2)}`}</span><span>Response due: {fmt(offer.responseDueAt || "")}</span><span>Delivery: {fmt(offer.expectedDeliveryAt || "")}</span>{offer.payoutStatus === "paid" && <span className="font-bold text-emerald-700">Paid {fmt(offer.paidAt || "")}</span>}</div></div><button type="button" onClick={() => onEdit(offer)} className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[#e5def7] px-3 text-[10px] font-bold text-[#5e51a8] hover:bg-[#f5f0ff]"><Pencil size={12}/>Edit</button></div><details className="mt-3 border-t border-[#f0f2f6] pt-2"><summary className="cursor-pointer text-[10px] font-bold text-[#6f6aa1]">Activity history ({offer.events.length})</summary><div className="mt-2 flex flex-col gap-1.5">{offer.events.map((event) => <div key={event.id} className="grid gap-1 rounded-lg bg-[#fafbfc] px-2.5 py-2 text-[9px] sm:grid-cols-[130px_1fr_auto]"><span className="font-bold capitalize text-[#514a68]">{event.action.replaceAll("_", " ")}</span><span className="text-[#64748b]">{event.actorName} · {event.actorType}{event.note ? ` · ${event.note}` : ""}{event.changes.length ? ` · changed: ${event.changes.join(", ")}` : ""}</span><span className="text-[#98a2b3]">{event.at ? new Date(event.at).toLocaleString() : "—"}</span></div>)}</div></details></article>)}</div> : <div className="rounded-xl border border-dashed border-[#e6e8ec] p-4 text-center text-[11px] text-[#98a2b3]">No campaigns or PRs linked to this account.</div>}</section>
+}
+
+function AdminTalentOfferEditor({ offer, saving, onClose, onSave }: { offer: AdminTalentOffer; saving: boolean; onClose: () => void; onSave: (update: Partial<AdminTalentOffer>) => void }) {
+  const [draft, setDraft] = useState(() => ({ ...offer, responseDueAt: offer.responseDueAt?.slice(0, 16) || "", expectedDeliveryAt: offer.expectedDeliveryAt?.slice(0, 16) || "", shippedAt: offer.shippedAt?.slice(0, 16) || "" }))
+  const update = (key: string, value: string | number | null) => setDraft((current) => ({ ...current, [key]: value }))
+  const input = (key: "brandName" | "title" | "shippingCarrier" | "trackingNumber" | "trackingUrl", label: string) => <label className="text-[10px] font-bold text-[#64748b]">{label}<input value={draft[key]} onChange={(event) => update(key, event.target.value)} className="mt-1 h-9 w-full rounded-xl border border-[#e6e8ec] px-2.5 text-xs font-normal text-[#2f2b54] outline-none focus:border-[#8b7bc0]" /></label>
+  const area = (key: "briefing" | "deliverables" | "deliveryNotes" | "creatorDecisionNote", label: string) => <label className="text-[10px] font-bold text-[#64748b]">{label}<textarea rows={3} value={draft[key]} onChange={(event) => update(key, event.target.value)} className="mt-1 w-full rounded-xl border border-[#e6e8ec] p-2.5 text-xs font-normal text-[#2f2b54] outline-none focus:border-[#8b7bc0]" /></label>
+  return <Portal><div className="fixed inset-0 z-[1120] flex items-center justify-center bg-black/55 p-3 sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose() }}><form onSubmit={(event) => { event.preventDefault(); onSave({ kind: draft.kind, brandName: draft.brandName, title: draft.title, briefing: draft.briefing, deliverables: draft.deliverables, grossAmount: draft.kind === "paid" ? Number(draft.grossAmount || 0) : null, currency: draft.currency, status: draft.status, payoutStatus: draft.payoutStatus, responseDueAt: draft.responseDueAt || null, expectedDeliveryAt: draft.expectedDeliveryAt || null, shippingCarrier: draft.shippingCarrier, trackingNumber: draft.trackingNumber, trackingUrl: draft.trackingUrl, shippedAt: draft.shippedAt || null, deliveryNotes: draft.deliveryNotes, creatorDecisionNote: draft.creatorDecisionNote }) }} className="flex max-h-[94vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"><header className="flex items-center justify-between border-b border-[#e6e8ec] px-4 py-3"><div><h3 className="text-sm font-bold text-[#2f2b54]">Edit Talent offer</h3><p className="mt-0.5 text-[10px] text-[#64748b]">Changes are recorded in the activity log.</p></div><button type="button" onClick={onClose} disabled={saving} className="grid h-8 w-8 place-items-center rounded-full text-[#64748b] hover:bg-[#f0f2f6]"><X size={16}/></button></header><div className="grid gap-3 overflow-y-auto p-4 sm:grid-cols-2">{input("brandName", "Brand")}{input("title", "Offer title")}<label className="text-[10px] font-bold text-[#64748b]">Offer type<select value={draft.kind} onChange={(event) => update("kind", event.target.value)} className="mt-1 h-9 w-full rounded-xl border border-[#e6e8ec] px-2 text-xs text-[#2f2b54]"><option value="paid">Paid campaign</option><option value="pr">PR / product</option></select></label><label className="text-[10px] font-bold text-[#64748b]">Status<select value={draft.status} onChange={(event) => update("status", event.target.value)} className="mt-1 h-9 w-full rounded-xl border border-[#e6e8ec] px-2 text-xs text-[#2f2b54]">{["pending", "approved", "declined", "cancelled", "expired"].map((status) => <option key={status}>{status}</option>)}</select></label>{draft.kind === "paid" && <><label className="text-[10px] font-bold text-[#64748b]">Brand payment<input type="number" min="0" step="0.01" value={draft.grossAmount ?? ""} onChange={(event) => update("grossAmount", event.target.value === "" ? null : Number(event.target.value))} className="mt-1 h-9 w-full rounded-xl border border-[#e6e8ec] px-2.5 text-xs text-[#2f2b54]" /></label><label className="text-[10px] font-bold text-[#64748b]">Currency<select value={draft.currency} onChange={(event) => update("currency", event.target.value)} className="mt-1 h-9 w-full rounded-xl border border-[#e6e8ec] px-2 text-xs text-[#2f2b54]">{["USD", "EUR", "GBP", "BRL"].map((currency) => <option key={currency}>{currency}</option>)}</select></label></>}<label className="text-[10px] font-bold text-[#64748b]">Response due<input type="datetime-local" value={draft.responseDueAt} onChange={(event) => update("responseDueAt", event.target.value)} className="mt-1 h-9 w-full rounded-xl border border-[#e6e8ec] px-2.5 text-xs text-[#2f2b54]" /></label><label className="text-[10px] font-bold text-[#64748b]">Expected delivery<input type="datetime-local" value={draft.expectedDeliveryAt} onChange={(event) => update("expectedDeliveryAt", event.target.value)} className="mt-1 h-9 w-full rounded-xl border border-[#e6e8ec] px-2.5 text-xs text-[#2f2b54]" /></label>{area("briefing", "Brief")}{area("deliverables", "Deliverables")}{input("shippingCarrier", "Shipping carrier")}{input("trackingNumber", "Tracking number")}{input("trackingUrl", "Tracking link")}<label className="text-[10px] font-bold text-[#64748b]">Shipped date<input type="datetime-local" value={draft.shippedAt} onChange={(event) => update("shippedAt", event.target.value)} className="mt-1 h-9 w-full rounded-xl border border-[#e6e8ec] px-2.5 text-xs text-[#2f2b54]" /></label>{area("deliveryNotes", "Delivery notes")}{area("creatorDecisionNote", "Decision note")}{draft.kind === "paid" && <label className="text-[10px] font-bold text-[#64748b]">Payout status<select value={draft.payoutStatus} onChange={(event) => update("payoutStatus", event.target.value)} className="mt-1 h-9 w-full rounded-xl border border-[#e6e8ec] px-2 text-xs text-[#2f2b54]"><option value="unpaid">Pending payment</option><option value="paid">Paid</option></select></label>}</div><footer className="flex justify-end gap-2 border-t border-[#e6e8ec] px-4 py-3"><button type="button" onClick={onClose} disabled={saving} className="h-9 rounded-full px-4 text-xs font-semibold text-[#64748b] hover:bg-[#f8f9fb]">Cancel</button><button type="submit" disabled={saving} className="h-9 rounded-full bg-[#5e51a8] px-4 text-xs font-bold text-white disabled:opacity-50">{saving ? "Saving…" : "Save changes"}</button></footer></form></div></Portal>
 }
 
 function getAffiliatePreview(
@@ -2646,7 +2732,7 @@ function ordinal(n: number): string {
 }
 
 function ActivitySummary({
-  activity, loading, window, onWindowChange, templates, compact = false,
+  activity, loading, window, onWindowChange, templates, compact = false, workspace = "creator",
 }: {
   activity: AdminUserActivity | null
   loading: boolean
@@ -2654,6 +2740,7 @@ function ActivitySummary({
   onWindowChange: (value: AdminUserActivityWindow) => void
   templates: number
   compact?: boolean
+  workspace?: "creator" | "talent"
 }) {
   const [expanded, setExpanded] = useState(false)
   const value = (key: keyof Pick<AdminUserActivity, "conversations" | "outbound" | "replies" | "followups" | "inbound" | "wecollab">) =>
@@ -2661,7 +2748,7 @@ function ActivitySummary({
   return (
     <div>
       <div className="flex items-center justify-between gap-2 mb-2">
-        <div className="text-[10px] uppercase tracking-wider font-bold text-[#64748b]">Inbox activity</div>
+        <div className="text-[10px] uppercase tracking-wider font-bold text-[#64748b]">{workspace === "talent" ? "Talent inbox activity" : "Creator inbox activity"}</div>
         <div className="flex items-center gap-1.5">
           <select
             value={window}
@@ -2669,6 +2756,8 @@ function ActivitySummary({
             aria-label="Activity date range"
             className="h-8 rounded-lg border border-[#e6e8ec] bg-white px-2 text-[11px] font-semibold text-[#475569] outline-none focus:border-[#8b5cf6]"
           >
+            <option value="24h">Last 24 hours</option>
+            <option value="today">Today · New York</option>
             <option value="7d">Last 7 days</option>
             <option value="30d">Last 30 days</option>
             <option value="60d">Last 60 days</option>
@@ -2682,8 +2771,8 @@ function ActivitySummary({
       </div>
       {expanded && <>
         <div className={`grid ${compact ? "grid-cols-3 xl:grid-cols-7" : "grid-cols-2"} gap-2`}>
-          <StatPill icon={<MessageCircle size={12} />} label="Conversations" value={value("conversations")} />
-          <StatPill icon={<Send size={12} />} label="Sent" value={value("outbound")} />
+          <StatPill icon={<MessageCircle size={12} />} label={workspace === "talent" ? "Talent threads" : "Conversations"} value={value("conversations")} />
+          <StatPill icon={<Send size={12} />} label={workspace === "talent" ? "Talent sent" : "Sent"} value={value("outbound")} />
           <StatPill icon={<ReplyIcon />} label="Replies" value={value("replies")} />
           <StatPill icon={<Repeat size={12} />} label="Follow-ups" value={value("followups")} />
           <StatPill icon={<InboxIcon size={12} />} label="Received" value={value("inbound")} />
