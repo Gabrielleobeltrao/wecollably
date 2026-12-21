@@ -64,6 +64,15 @@ function serializeTalentOffer(offer: any) {
   }
 }
 
+function legacyTalentOfferEvents(offer: any) {
+  if (Array.isArray(offer?.adminEvents) && offer.adminEvents.length) return []
+  return [
+    { action: "created", actorUserId: offer.managerUserId, actorType: "manager", at: offer.createdAt || new Date() },
+    ...(offer.creatorDecisionAt ? [{ action: offer.status, actorUserId: offer.decisionByManagerUserId || offer.creatorUserId, actorType: offer.decisionByManagerUserId ? "manager" : "creator", at: offer.creatorDecisionAt, note: offer.creatorDecisionNote || "" }] : []),
+    ...(offer.paidAt ? [{ action: "paid", actorUserId: offer.paidByManagerUserId || offer.managerUserId, actorType: "manager", at: offer.paidAt }] : []),
+  ]
+}
+
 function parseOptionalDate(value: unknown): Date | null | undefined {
   if (value === undefined) return undefined
   if (value === null || value === "") return null
@@ -1151,6 +1160,7 @@ export async function createTalentOffer(req: Request, res: Response) {
       trackingUrl, shippedAt: shippedAt || null,
       deliveryNotes: String(body.deliveryNotes || "").trim().slice(0, 3000),
       managerUpdateAt: new Date(),
+      adminEvents: [{ action: "created", actorUserId: managerId, actorType: "manager", at: new Date() }],
     })
     void sendPushOnce(creatorId, `talent:offer:new:${idOf(offer._id)}`, "collabs", {
       title: kind === "paid" ? "A paid campaign is ready for your review" : "A PR offer is ready for your review",
@@ -1187,7 +1197,7 @@ export async function decideTalentOffer(req: Request, res: Response) {
     const decisionWindow = existing.status === "pending" ? { $or: [{ responseDueAt: null }, { responseDueAt: { $gt: new Date() } }] } : {}
     const offer: any = await TalentOffer.findOneAndUpdate(
       { ...offerAccess, status: existing.status, ...decisionWindow },
-      { $set: { status: decision, creatorDecisionAt: new Date(), creatorDecisionNote: decisionNote, decisionByManagerUserId: isManager ? actorId : null, managerDecisionSeenAt: isManager ? new Date() : null } },
+      { $set: { status: decision, creatorDecisionAt: new Date(), creatorDecisionNote: decisionNote, decisionByManagerUserId: isManager ? actorId : null, managerDecisionSeenAt: isManager ? new Date() : null }, $push: { adminEvents: { $each: [...legacyTalentOfferEvents(existing), { action: decision, actorUserId: actorId, actorType: isManager ? "manager" : "creator", at: new Date(), note: decisionNote }] } } },
       { new: true, runValidators: true },
     ).populate({ path: "brandId", select: "name imageMime imageUpdatedAt updatedAt createdAt" })
     if (!offer) {
@@ -1359,7 +1369,7 @@ export async function updateTalentOfferDetails(req: Request, res: Response) {
       if (offer.kind === "pr" && fulfillmentUpdate && offer.status !== "approved") return res.status(409).json({ error: "creator_approval_required_before_shipping_update" })
     }
 
-    const updated = await TalentOffer.findOneAndUpdate({ _id: offerId, managerUserId: managerId }, { $set: { ...updates, managerUpdateAt: new Date() } }, { new: true, runValidators: true }).populate({ path: "brandId", select: "name imageMime imageUpdatedAt updatedAt createdAt" }).lean()
+    const updated = await TalentOffer.findOneAndUpdate({ _id: offerId, managerUserId: managerId }, { $set: { ...updates, managerUpdateAt: new Date() }, $push: { adminEvents: { $each: [...legacyTalentOfferEvents(offer), { action: fullEdit && offer.status !== "pending" ? "reopened" : fullEdit ? "updated" : "delivery_updated", actorUserId: managerId, actorType: "manager", at: new Date(), changes: Object.keys(updates) }] } } }, { new: true, runValidators: true }).populate({ path: "brandId", select: "name imageMime imageUpdatedAt updatedAt createdAt" }).lean()
     if (!updated) return res.status(404).json({ error: "talent_offer_not_found" })
     const creatorChanged = idOf(offer.creatorUserId) !== idOf(updated.creatorUserId)
     if (creatorChanged) {
@@ -1394,6 +1404,7 @@ export async function markTalentOfferPaid(req: Request, res: Response) {
     offer.paidAt = new Date()
     offer.paidByManagerUserId = new mongoose.Types.ObjectId(managerId)
     offer.managerUpdateAt = new Date()
+    offer.adminEvents.push(...legacyTalentOfferEvents(offer) as any, { action: "paid", actorUserId: new mongoose.Types.ObjectId(managerId), actorType: "manager", at: new Date() } as any)
     await offer.save()
     void sendPushOnce(idOf(offer.creatorUserId), `talent:offer:paid:${idOf(offer._id)}:${new Date(offer.updatedAt).getTime()}`, "collabs", {
       title: "Your campaign payment was marked as sent",
@@ -1606,7 +1617,7 @@ export async function listTalentManagerInbox(req: Request, res: Response) {
     }
     const [conversations, total, unreadThreads, unreadByCreatorRows] = await Promise.all([
       Conversation.find(filter).sort({ lastMessageAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit)
-        .select({ userId: 1, brandId: 1, brandEmail: 1, subject: 1, status: 1, unreadCount: 1, lastMessageAt: 1, createdAt: 1, talentCategoryId: 1 })
+        .select({ userId: 1, brandId: 1, brandEmail: 1, subject: 1, status: 1, unreadCount: 1, lastMessageAt: 1, createdAt: 1, talentCategoryId: 1, hasAttachments: 1 })
         .lean(),
       Conversation.countDocuments(filter),
       Conversation.countDocuments({ ...filter, unreadCount: { $gt: 0 } }),
@@ -1616,7 +1627,7 @@ export async function listTalentManagerInbox(req: Request, res: Response) {
       ]),
     ])
     const conversationIds = conversations.map((conversation: any) => conversation._id)
-    const [latestMessages, categories] = await Promise.all([
+    const [latestMessages, categories, actionableOpenRows, openSignalRows] = await Promise.all([
       conversationIds.length ? Conversation.aggregate([
         { $match: { _id: { $in: conversationIds } } },
         { $lookup: { from: Message.collection.name, let: { conversationId: "$_id" }, pipeline: [
@@ -1627,8 +1638,20 @@ export async function listTalentManagerInbox(req: Request, res: Response) {
         { $project: { latest: { $arrayElemAt: ["$latest", 0] } } },
       ]) : [],
       TalentInboxCategory.find({ managerUserId: managerId }).select({ creatorUserId: 1, name: 1, color: 1, icon: 1 }).sort({ createdAt: 1, _id: 1 }).lean(),
+      conversationIds.length ? Message.aggregate([
+        { $match: { conversationId: { $in: conversationIds }, direction: "outbound", firstActionableOpenAt: { $ne: null } } },
+        { $sort: { conversationId: 1, firstActionableOpenAt: -1, _id: -1 } },
+        { $group: { _id: "$conversationId", openedAt: { $first: "$firstActionableOpenAt" } } },
+      ]) : [],
+      conversationIds.length ? Message.aggregate([
+        { $match: { conversationId: { $in: conversationIds }, direction: "outbound", $or: [{ firstOpenAt: { $ne: null } }, { "openEvents.0": { $exists: true } }] } },
+        { $sort: { conversationId: 1, firstOpenAt: -1, createdAt: -1, _id: -1 } },
+        { $group: { _id: "$conversationId", firstOpenAt: { $first: "$firstOpenAt" }, openSignalCount: { $first: "$openSignalCount" }, openEvents: { $first: "$openEvents" } } },
+      ]) : [],
     ])
     const latestByConversation = new Map((latestMessages as any[]).map((row) => [idOf(row._id), row.latest]))
+    const actionableOpenedAtByConversation = new Map((actionableOpenRows as any[]).map((row) => [idOf(row._id), row.openedAt]))
+    const openSignalByConversation = new Map((openSignalRows as any[]).map((row) => [idOf(row._id), row]))
     const legacyCategoryUsage = await Conversation.aggregate([
       { $match: { userId: { $in: objectIds }, deletedAt: null, ...talentConversationAccess, talentCategoryId: { $ne: null } } },
       { $group: { _id: { creatorUserId: "$userId", categoryId: "$talentCategoryId" } } },
@@ -1662,10 +1685,19 @@ export async function listTalentManagerInbox(req: Request, res: Response) {
         const creator = userById.get(creatorId)
         const category = conversation.talentCategoryId ? categoryByConversationOwner(idOf(conversation.talentCategoryId), creatorId) : null
         const latest = latestByConversation.get(idOf(conversation._id)) as any
+        const openSignal = openSignalByConversation.get(idOf(conversation._id)) as any
+        const latestOpenEvent = Array.isArray(openSignal?.openEvents) ? openSignal.openEvents[openSignal.openEvents.length - 1] : null
+        const actionableOpenAt = actionableOpenedAtByConversation.get(idOf(conversation._id)) || null
         return {
           id: idOf(conversation._id), creatorId, creator: creator ? safeAccount(creator) : null,
           recipient: String(conversation.brandEmail || ""), subject: String(conversation.subject || ""), status: conversation.status,
           unreadCount: Number(conversation.unreadCount || 0), lastMessageAt: conversation.lastMessageAt, createdAt: conversation.createdAt,
+          lastDirection: latest?.direction || null,
+          hasAttachments: conversation.hasAttachments === true,
+          lastOutboundOpenedAt: actionableOpenAt,
+          lastOutboundOpenSignalAt: openSignal?.firstOpenAt || latestOpenEvent?.at || null,
+          lastOutboundOpenClassification: latestOpenEvent?.classification || (openSignal?.firstOpenAt ? "unverified" : "none"),
+          lastOutboundOpenCount: Number(openSignal?.openSignalCount ?? openSignal?.openEvents?.length ?? 0),
           category: category ? { id: idOf(conversation.talentCategoryId), name: category.name, color: category.color, icon: category.icon } : null,
           latest: latest || null,
         }
