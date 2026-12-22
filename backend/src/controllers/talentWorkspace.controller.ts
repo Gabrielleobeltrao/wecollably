@@ -81,20 +81,30 @@ function parseOptionalDate(value: unknown): Date | null | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date
 }
 
-async function getActivityByCreator(creatorIds: string[], managerId?: string) {
+async function getActivityByCreator(creatorIds: string[], managerId?: string | string[]) {
   const objectIds = creatorIds.filter(mongoose.isValidObjectId).map((id) => new mongoose.Types.ObjectId(id))
   const empty = new Map<string, any>()
   for (const id of creatorIds) empty.set(id, { sent: 0, received: 0, sentByManager: 0, activeConversations: 0, unreadConversations: 0, lastActivityAt: null })
   if (!objectIds.length) return empty
-  const managerObjectId = managerId && mongoose.isValidObjectId(managerId) ? new mongoose.Types.ObjectId(managerId) : null
+  const managerIds = (managerId === undefined ? [] : Array.isArray(managerId) ? managerId : [managerId])
+    .filter(mongoose.isValidObjectId)
+    .map((id) => new mongoose.Types.ObjectId(id))
+  const managerScoped = managerId !== undefined
+  if (managerScoped && !managerIds.length) return empty
   const messagePipeline: any[] = [
     { $match: { userId: { $in: objectIds }, direction: { $in: ["inbound", "outbound"] }, status: { $nin: ["failed", "bounced"] } } },
   ]
-  if (managerObjectId) {
+  if (managerScoped) {
     messagePipeline.push(
       { $lookup: { from: "conversations", localField: "conversationId", foreignField: "_id", as: "conversation" } },
-      { $unwind: "$conversation" },
-      { $match: { "conversation.talentManagerPrivate": true, "conversation.talentManagerUserId": managerObjectId, "conversation.deletedAt": null } },
+      { $unwind: { path: "$conversation", preserveNullAndEmptyArrays: true } },
+      // Talent sends are attributed by stable account IDs. Older delegated
+      // sends may not have the private-thread flag, so include messages
+      // explicitly stamped with the manager ID as well.
+      { $match: { $or: [
+        { "conversation.talentManagerPrivate": true, "conversation.talentManagerUserId": { $in: managerIds }, "conversation.deletedAt": null },
+        { direction: "outbound", sentByTalentManagerUserId: { $in: managerIds } },
+      ] } },
     )
   }
   messagePipeline.push(
@@ -103,14 +113,11 @@ async function getActivityByCreator(creatorIds: string[], managerId?: string) {
   const [messages, conversations, delegatedSends] = await Promise.all([
     Message.aggregate(messagePipeline),
     Conversation.aggregate([
-      { $match: { userId: { $in: objectIds }, deletedAt: null, ...(managerObjectId ? { $or: [
-          { talentManagerPrivate: { $ne: true } },
-          { talentManagerPrivate: true, talentManagerUserId: managerObjectId },
-        ] } : {}) } },
+      { $match: { userId: { $in: objectIds }, deletedAt: null, ...(managerScoped ? { talentManagerPrivate: true, talentManagerUserId: { $in: managerIds } } : {}) } },
       { $group: { _id: "$userId", activeConversations: { $sum: { $cond: [{ $in: ["$status", ["open", "replied"]] }, 1, 0] } }, unreadConversations: { $sum: { $cond: [{ $gt: ["$unreadCount", 0] }, 1, 0] } }, lastAt: { $max: "$lastMessageAt" } } },
     ]),
-    managerObjectId ? Message.aggregate([
-      { $match: { userId: { $in: objectIds }, sentByTalentManagerUserId: managerObjectId, direction: "outbound", status: { $in: ["sent", "delivered"] } } },
+    managerScoped ? Message.aggregate([
+      { $match: { userId: { $in: objectIds }, sentByTalentManagerUserId: { $in: managerIds }, direction: "outbound", status: { $in: ["sent", "delivered"] } } },
       { $group: { _id: "$userId", count: { $sum: 1 } } },
     ]) : Promise.resolve([]),
   ])
@@ -717,7 +724,10 @@ export async function getMyTalentWorkspace(req: Request, res: Response) {
       .map((link: any) => idOf(link.managerUserId)))]
     await TalentOffer.updateMany({ creatorUserId: userId, status: "pending", responseDueAt: { $ne: null, $lte: new Date() } }, { $set: { status: "expired" } })
     const [ownActivity, brandContacts, pendingOffersCount, managerOfferNotificationsCount] = await Promise.all([
-      getActivityByCreator([userId]).then((activity) => activity.get(userId)),
+      // Talent User activity belongs to manager-assigned Talent threads, not
+      // the creator's personal inbox. Use internal account IDs so changing a
+      // platform sender address/username cannot detach the metrics.
+      getActivityByCreator([userId], activeManagerIds).then((activity) => activity.get(userId)),
       getTalentBrandContacts(userId, activeManagerIds),
       TalentOffer.countDocuments({ creatorUserId: userId, status: "pending" }),
       TalentOffer.countDocuments({ managerUserId: userId, status: { $in: ["approved", "declined"] }, decisionByManagerUserId: null, managerDecisionSeenAt: null }),
