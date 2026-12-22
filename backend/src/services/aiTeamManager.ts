@@ -7,6 +7,7 @@ import { InboxCategory } from "../models/inboxCategory.js"
 import { getMailDomain } from "./adminEmail.js"
 import { Brand } from "../models/brand.js"
 import { creatorVisibleBrandFilter } from "../lib/brandVisibility.js"
+import { filterActiveHunterContacts } from "../lib/hunterContacts.js"
 import { EmailDraft } from "../models/emailDraft.js"
 import { isUsernameAvailable, normalizeUsername, validateUsername } from "../lib/username.js"
 import { AiTeamConversation } from "../models/aiTeamConversation.js"
@@ -1336,7 +1337,7 @@ function plainTextEmailHtml(value: unknown) {
 
 function eligibleBrandContacts(brand: any, user: any) {
   const canUsePro = hasProContacts(String(user?.plan || "free"))
-  const eligible: string[] = (Array.isArray(brand?.emailList) ? brand.emailList : []).filter((contact: any) => {
+  const eligible: string[] = filterActiveHunterContacts(Array.isArray(brand?.emailList) ? brand.emailList : []).filter((contact: any) => {
     const email = String(typeof contact === "string" ? contact : contact?.email || "").trim()
     return email.includes("@") && (canUsePro || contact?.pro !== true) && !contact?.bouncedAt
   }).map((contact: any): string => String(typeof contact === "string" ? contact : contact?.email || "").trim().toLowerCase())
@@ -2635,8 +2636,9 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
 
 async function findSelectedBrand(prompt: string, selectedBrandId?: string | null, brandHint?: string | null) {
   if (selectedBrandId && mongoose.isValidObjectId(selectedBrandId)) {
-    return Brand.findOne({ $and: [creatorVisibleBrandFilter(), { _id: selectedBrandId }] })
+    const brand = await Brand.findOne({ $and: [creatorVisibleBrandFilter(), { _id: selectedBrandId }] })
       .select({ name: 1, nameLower: 1, description: 1, tags: 1, emailList: 1, "aiContext.summary": 1, "aiContext.recentItems": 1, "aiContext.sources": 1, "aiContext.source": 1, "aiContext.researchVersion": 1, "aiContext.descriptionNeedsReview": 1 }).lean()
+    return brand ? { ...brand, emailList: filterActiveHunterContacts(brand.emailList || []) } : null
   }
   if (!brandHint && !/\b(pitch|draft|email|proposta|contatar|escrev|write|compose)\b/i.test(prompt)) return null
   const brands: any[] = await Brand.find(creatorVisibleBrandFilter())
@@ -2648,9 +2650,9 @@ async function findSelectedBrand(prompt: string, selectedBrandId?: string | null
       return name.length > 2 && normalizedPrompt.includes(name)
     })
     .sort((a, b) => tokenize(b.name).length - tokenize(a.name).length)[0] || null
-  return match
-    ? Brand.findOne({ $and: [creatorVisibleBrandFilter(), { _id: match._id }] }).select({ name: 1, nameLower: 1, description: 1, tags: 1, emailList: 1, "aiContext.summary": 1, "aiContext.recentItems": 1, "aiContext.sources": 1, "aiContext.source": 1, "aiContext.researchVersion": 1, "aiContext.descriptionNeedsReview": 1 }).lean()
-    : null
+  if (!match) return null
+  const brand = await Brand.findOne({ $and: [creatorVisibleBrandFilter(), { _id: match._id }] }).select({ name: 1, nameLower: 1, description: 1, tags: 1, emailList: 1, "aiContext.summary": 1, "aiContext.recentItems": 1, "aiContext.sources": 1, "aiContext.source": 1, "aiContext.researchVersion": 1, "aiContext.descriptionNeedsReview": 1 }).lean()
+  return brand ? { ...brand, emailList: filterActiveHunterContacts(brand.emailList || []) } : null
 }
 
 async function findSelectedBrands({ prompt, requestedNames = [], selectedIds = [], previousResultIds = [] }: {
@@ -2677,9 +2679,10 @@ async function findSelectedBrands({ prompt, requestedNames = [], selectedIds = [
   })
   const ids = [...new Set([...wantedIds, ...idsFromNames])]
   if (!ids.length) return []
-  return Brand.find({ $and: [creatorVisibleBrandFilter(), { _id: { $in: ids } }] })
+  const brands: any[] = await Brand.find({ $and: [creatorVisibleBrandFilter(), { _id: { $in: ids } }] })
     .select({ name: 1, nameLower: 1, description: 1, tags: 1, emailList: 1, stats: 1, "aiContext.summary": 1, "aiContext.recentItems": 1, "aiContext.sources": 1, "aiContext.source": 1, "aiContext.researchVersion": 1, "aiContext.descriptionNeedsReview": 1 })
     .lean()
+  return brands.map((brand) => ({ ...brand, emailList: filterActiveHunterContacts(brand.emailList || []) }))
 }
 
 function setPendingActionStatus(conversation: any, actionId: string, status: string) {

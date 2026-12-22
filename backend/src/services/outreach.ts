@@ -2,6 +2,7 @@ import crypto from "crypto"
 import mongoose from "mongoose"
 import { Brand, computeBrandScore } from "../models/brand.js"
 import { creatorVisibleBrandFilter } from "../lib/brandVisibility.js"
+import { isExpiredHunterContact } from "../lib/hunterContacts.js"
 import { BusinessMembership } from "../models/businessMembership.js"
 import { BusinessMailbox } from "../models/businessMailbox.js"
 import { BusinessWorkspace } from "../models/businessWorkspace.js"
@@ -497,6 +498,7 @@ export async function startOutreach(input: StartOutreachInput) {
     return addr && String(addr).toLowerCase().trim() === brandEmail
   })
   if (!match) throw new Error("brand_email_not_in_list")
+  if (isExpiredHunterContact(match)) throw Object.assign(new Error("hunter_contact_expired"), { code: "hunter_contact_expired" })
   const internal = isPlatformEmailAddress(brandEmail)
   if (match && typeof match === "object" && match.pro === true && !hasProContacts((user as any).plan)) {
     throw Object.assign(new Error("pro_contact_required"), { code: "pro_contact_required" })

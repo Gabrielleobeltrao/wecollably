@@ -18,6 +18,7 @@ import {
 } from "../lib/api"
 import BrandSignalsModal from "../components/admin/BrandSignalsModal"
 import AdminOverviewListsModal from "../components/admin/AdminOverviewListsModal"
+import AdminHunterOverviewCard from "../components/admin/AdminHunterOverviewCard"
 
 function fmtDate(iso?: string): string {
   if (!iso) return "—"
@@ -404,6 +405,8 @@ export default function AdmDashboard() {
           </SubGrid>
         </GroupPanel>
       </div>
+
+      <AdminHunterOverviewCard />
 
       {/* ===== Email validity panel ===== */}
       <EmailValiditySection data={data} />

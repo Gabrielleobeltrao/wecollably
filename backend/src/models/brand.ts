@@ -15,6 +15,13 @@ export interface BrandEmail {
   // Set when Resend reports email.delivered. This records when the recipient
   // server accepted a message; it is not proof that the person opened it.
   lastDeliveredAt?: Date | null
+  source?: "manual" | "hunter"
+  hunterFetchedAt?: Date | null
+  hunterExpiresAt?: Date | null
+  hunterPosition?: string
+  hunterDepartment?: string
+  hunterVerificationStatus?: string
+  hunterConfidence?: number
 }
 
 /** Durable email state retained while a Business temporarily hides a contact. */
@@ -78,6 +85,13 @@ export interface BrandDocument extends Document {
   description: string
   tags: string[]
   emailList: BrandEmail[]
+  creationSource?: "manual" | "hunter"
+  hunterDomain?: string | null
+  hunterLastSearchedAt?: Date | null
+  /** Domain-level failure only; never stores expired Hunter email addresses. */
+  hunterRefreshError?: string | null
+  hunterRefreshFailedAt?: Date | null
+  hunterRefreshAutoFailedAt?: Date | null
   emailVerificationHistory?: BrandEmailVerificationHistory[]
   /** Set when the record is a synchronized business workspace brand listing. */
   sourceWorkspaceId?: mongoose.Types.ObjectId | null
@@ -126,6 +140,13 @@ const emailSchema = new Schema<BrandEmail>({
   bounceCount:     { type: Number, default: 0 },
   bounceReason:    { type: String, default: null },
   lastDeliveredAt: { type: Date,   default: null },
+  source: { type: String, enum: ["manual", "hunter"], default: "manual" },
+  hunterFetchedAt: { type: Date, default: null },
+  hunterExpiresAt: { type: Date, default: null, index: true },
+  hunterPosition: { type: String, default: "" },
+  hunterDepartment: { type: String, default: "" },
+  hunterVerificationStatus: { type: String, default: "" },
+  hunterConfidence: { type: Number, default: null },
 })
 
 const emailVerificationHistorySchema = new Schema<BrandEmailVerificationHistory>({
@@ -149,6 +170,12 @@ const brandSchema = new Schema<BrandDocument>(
     description: { type: String, required: true, maxlength: BRAND_DESCRIPTION_MAX_LENGTH },
     tags: { type: [String], validate: (v: string[]) => v.length >= 1 && v.length <= 6 },
     emailList: { type: [emailSchema], default: [] },
+    creationSource: { type: String, enum: ["manual", "hunter"], default: "manual", index: true },
+    hunterDomain: { type: String, default: null, index: true },
+    hunterLastSearchedAt: { type: Date, default: null },
+    hunterRefreshError: { type: String, default: null, maxlength: 240, select: false },
+    hunterRefreshFailedAt: { type: Date, default: null, select: false },
+    hunterRefreshAutoFailedAt: { type: Date, default: null, select: false },
     // Separate from the visible contacts so sync/hide actions don't erase the
     // delivery history used by the WeCollab email status badge.
     emailVerificationHistory: { type: [emailVerificationHistorySchema], default: [] },

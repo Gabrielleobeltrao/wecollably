@@ -3,6 +3,7 @@ import { Types } from "mongoose"
 import { Resend } from "resend"
 import { Message } from "../models/message.js"
 import { Brand } from "../models/brand.js"
+import { suppressBouncedHunterEmails } from "./hunter.controller.js"
 import { MarketingSend, MarketingCampaign, EmailTrigger } from "../models/marketing.js"
 import { releaseEmailQuotaAddonReservation } from "../services/emailQuotaUsage.js"
 import { recordAcceptedFollowupUsage } from "../services/followupSendAccounting.js"
@@ -312,6 +313,9 @@ export async function resendEventsWebhook(req: Request, res: Response) {
 
   // ===== Bounce/complaint → mark the address as bounced =====
   if ((type === "email.bounced" || type === "email.complained") && targets.length > 0) {
+    // Preserve a one-way suppression fingerprint for Hunter contacts, so an
+    // expired/bounced address cannot be reintroduced by a future search.
+    await suppressBouncedHunterEmails(targets)
     const reason = evt.data?.bounce?.message || evt.data?.bounce?.subType || type
     const bouncedAt = evt.created_at ? new Date(evt.created_at) : new Date()
     const r = await Brand.updateMany(

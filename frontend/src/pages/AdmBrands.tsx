@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { Plus, Trash2, X, Upload, ImageIcon, Sparkles, ChevronLeft, ChevronRight, LayoutGrid, List, SlidersHorizontal, AlertTriangle, HelpCircle, Loader2, RotateCcw, Send, Reply, Clock3, Check, ChevronDown, Eye, EyeOff, Search as SearchIcon } from "lucide-react"
+import { Plus, Trash2, X, Upload, ImageIcon, Sparkles, ChevronLeft, ChevronRight, LayoutGrid, List, SlidersHorizontal, AlertTriangle, CircleX, HelpCircle, Loader2, RotateCcw, Send, Reply, Clock3, Check, ChevronDown, Eye, EyeOff, Search as SearchIcon, Radar } from "lucide-react"
 import EmailVerifiedBadge from "../components/EmailVerifiedBadge"
+import HunterEmailBadge from "../components/HunterEmailBadge"
 import WeCollabVerifiedBadge from "../components/WeCollabVerifiedBadge"
 import InputText from "../components/InputText"
 import BrandsSearch from "../components/Search"
@@ -12,6 +13,7 @@ import { BRAND_DESCRIPTION_MAX_LENGTH } from "../lib/brandDescription"
 import {
   isAdmin,
   listBrands,
+  getAdminBrand,
   listBrandTags,
   type BrandTagCount,
   type Brand as ApiBrand,
@@ -30,6 +32,18 @@ import {
   toPublicUrl,
   type AdminBrandEmailActivityResponse,
   type AdminBrandEmailActivitySummary,
+  type AdminHunterCompany,
+  type AdminHunterCatalogCategory,
+  type AdminHunterContact,
+  type AdminHunterReview,
+  type AdminHunterStatus,
+  getAdminHunterStatus,
+  getAdminHunterCatalog,
+  getAdminHunterDomainCache,
+  discoverAdminHunterBrands,
+  searchAdminHunterDomain,
+  listAdminHunterReviews,
+  decideAdminHunterReview,
 } from "../lib/api"
 
 type ViewMode = "grid" | "list"
@@ -42,6 +56,29 @@ function isPlatformMailboxAddress(email: unknown) {
 
 function normalizeBrandTagKey(value: unknown) {
   return String(value || "").trim().replace(/\s+/g, " ").toLocaleLowerCase()
+}
+
+function hunterQuotaLabel(status: AdminHunterStatus | null) {
+  if (!status?.provider) return status?.providerError ? "usage unavailable" : "not connected"
+  const requests = status.provider.requests
+  if (requests?.credits) return `${requests.credits.remaining ?? "?"} credits left`
+  if (requests?.searches) return `${requests.searches.remaining ?? "?"} searches left`
+  return status.provider.planName || "connected"
+}
+
+function hunterEmailStatus(emails: Array<BrandEmail | string>) {
+  const rows = emails.filter((email): email is BrandEmail => typeof email !== "string" && email.source === "hunter")
+  if (!rows.length) return null
+  const dates = rows.map(row => row.hunterExpiresAt ? new Date(row.hunterExpiresAt) : null).filter((date): date is Date => !!date && Number.isFinite(date.getTime())).sort((a, b) => a.getTime() - b.getTime())
+  const fetchedAt = rows.map(row => row.hunterFetchedAt ? new Date(row.hunterFetchedAt) : null).filter((date): date is Date => !!date && Number.isFinite(date.getTime())).sort((a, b) => b.getTime() - a.getTime())[0]
+  const expiresAt = dates[0]
+  const daysLeft = expiresAt ? Math.ceil((expiresAt.getTime() - Date.now()) / 86_400_000) : null
+  const fetchedLabel = fetchedAt ? fetchedAt.toLocaleDateString() : "date unavailable"
+  const expiryLabel = expiresAt ? expiresAt.toLocaleDateString() : "date unavailable"
+  return {
+    count: rows.length,
+    title: `Hunter source · ${rows.length} contact${rows.length === 1 ? "" : "s"}. Last searched ${fetchedLabel}. Earliest expiry ${expiryLabel}${daysLeft == null ? "" : daysLeft < 0 ? " (expired)" : ` (${daysLeft} day${daysLeft === 1 ? "" : "s"} left)`}. Expired Hunter contacts are removed automatically; run Domain Search to refresh them.`,
+  }
 }
 
 function canonicalBrandTagOptions(rows: BrandTagCount[]) {
@@ -217,6 +254,9 @@ type BrandForm = {
   tags: [string, string] | string[]
   emailList: BrandEmail[]
   imageUrl?: string
+  hunterDomain?: string | null
+  hunterRefreshError?: string | null
+  hunterRefreshFailedAt?: string | null
   // Mostrado/atualizado só no detalhe (não vai no PUT — backend gerencia).
   aiContext?: BrandAiContext
 }
@@ -248,6 +288,50 @@ export default function AdmBrands() {
   const [brandActivity, setBrandActivity] = useState<AdminBrandEmailActivityResponse | null>(null)
   const [brandActivityLoading, setBrandActivityLoading] = useState(false)
   const [brandActivityError, setBrandActivityError] = useState<string | null>(null)
+  const [hunterStatus, setHunterStatus] = useState<AdminHunterStatus | null>(null)
+  const [hunterOpen, setHunterOpen] = useState(false)
+  const [hunterQuery, setHunterQuery] = useState("")
+  const [hunterCompanies, setHunterCompanies] = useState<AdminHunterCompany[]>([])
+  const [hunterCatalogCategories, setHunterCatalogCategories] = useState<AdminHunterCatalogCategory[]>([])
+  const [hunterCatalogCategory, setHunterCatalogCategory] = useState("all")
+  const [hunterCatalogLoading, setHunterCatalogLoading] = useState(false)
+  const [hunterCatalogAvailable, setHunterCatalogAvailable] = useState(false)
+  const [hunterCatalogUpdatedAt, setHunterCatalogUpdatedAt] = useState<string | null>(null)
+  const [hunterCatalogMode, setHunterCatalogMode] = useState(true)
+  const [hunterCatalogShowAll, setHunterCatalogShowAll] = useState(false)
+  const [hunterSelected, setHunterSelected] = useState<AdminHunterCompany | null>(null)
+  const [hunterContacts, setHunterContacts] = useState<AdminHunterContact[]>([])
+  const [brandHunterReviews, setBrandHunterReviews] = useState<AdminHunterReview[]>([])
+  const [hunterPendingByBrand, setHunterPendingByBrand] = useState<Record<string, number>>({})
+  const [hunterRejectedByBrand, setHunterRejectedByBrand] = useState<Record<string, number>>({})
+  const [hunterDecisionBusyId, setHunterDecisionBusyId] = useState<string | null>(null)
+  const [hunterBusy, setHunterBusy] = useState(false)
+
+  useEffect(() => { getAdminHunterStatus().then(setHunterStatus).catch(() => undefined) }, [])
+
+  useEffect(() => {
+    let alive = true
+    listAdminHunterReviews(undefined, "all").then(result => {
+      if (!alive) return
+      const pendingCounts: Record<string, number> = {}
+      const rejectedCounts: Record<string, number> = {}
+      for (const row of result.data) if (row.brandId) {
+        const counts = row.state === "rejected" ? rejectedCounts : pendingCounts
+        counts[row.brandId] = (counts[row.brandId] || 0) + 1
+      }
+      setHunterPendingByBrand(pendingCounts)
+      setHunterRejectedByBrand(rejectedCounts)
+    }).catch(() => undefined)
+    return () => { alive = false }
+  }, [refreshKey])
+
+  useEffect(() => {
+    const brandId = selectedBrand?._id
+    if (!brandId) { setBrandHunterReviews([]); return }
+    let alive = true
+    listAdminHunterReviews(brandId, "all").then(result => { if (alive) setBrandHunterReviews(result.data) }).catch(() => { if (alive) setBrandHunterReviews([]) })
+    return () => { alive = false }
+  }, [selectedBrand?._id, refreshKey])
 
   useEffect(() => {
     const id = selectedBrand?._id
@@ -273,6 +357,7 @@ export default function AdmBrands() {
   const debouncedQ = useDebounced(q, 300)
   const [selectedTags, setSelectedTags] = useState<string[]>([])
   const [visibilityFilter, setVisibilityFilter] = useState<"all" | "visible" | "hidden">("all")
+  const [emailStatusFilter, setEmailStatusFilter] = useState<"all" | "hunter_pending" | "hunter_approved" | "verified" | "bounced" | "unverified" | "hunter_error">("all")
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const saved = localStorage.getItem(LS_VIEW)
@@ -284,7 +369,7 @@ export default function AdmBrands() {
   })
   useEffect(() => { localStorage.setItem(LS_VIEW, viewMode) }, [viewMode])
   useEffect(() => { localStorage.setItem(LS_PER_PAGE, String(perPage)) }, [perPage])
-  useEffect(() => { setPage(1) }, [perPage, selectedTags, visibilityFilter])
+  useEffect(() => { setPage(1) }, [perPage, selectedTags, visibilityFilter, emailStatusFilter])
 
   // The tag list is derived from saved brands. New tags are added to the
   // current form immediately and become globally available after that brand is saved.
@@ -335,7 +420,7 @@ export default function AdmBrands() {
         setListLoading(true)
         // includeBounced=true → admin vê emails marcados como inválidos
         // (bouncedAt) pra poder corrigir/remover
-        const resp = await listBrands({ page, q: debouncedQ, tags: selectedTags, limit: perPage, includeBounced: true, adminVisibility: visibilityFilter })
+        const resp = await listBrands({ page, q: debouncedQ, tags: selectedTags, limit: perPage, includeBounced: true, adminVisibility: visibilityFilter, emailStatus: emailStatusFilter })
         if (!alive) return
         setPageBrands(resp.data)
         setTotalPages(resp.totalPages)
@@ -347,7 +432,7 @@ export default function AdmBrands() {
       }
     })()
     return () => { alive = false }
-  }, [page, debouncedQ, selectedTags, visibilityFilter, perPage, refreshKey])
+  }, [page, debouncedQ, selectedTags, visibilityFilter, emailStatusFilter, perPage, refreshKey])
 
   // Totais reais (mensagens enviadas e respostas) para as brands da página atual.
   useEffect(() => {
@@ -402,6 +487,13 @@ export default function AdmBrands() {
             bounceCount:     e.bounceCount     ?? 0,
             bounceReason:    e.bounceReason    ?? null,
             lastDeliveredAt: e.lastDeliveredAt ?? null,
+            source: e.source === "hunter" ? "hunter" : "manual",
+            hunterFetchedAt: e.hunterFetchedAt ?? null,
+            hunterExpiresAt: e.hunterExpiresAt ?? null,
+            hunterPosition: e.hunterPosition ?? "",
+            hunterDepartment: e.hunterDepartment ?? "",
+            hunterVerificationStatus: e.hunterVerificationStatus ?? "",
+            hunterConfidence: e.hunterConfidence ?? null,
           }
     )
     setSelectedBrand({
@@ -412,6 +504,9 @@ export default function AdmBrands() {
       tags: [b.tags?.[0] || "", b.tags?.[1] || ""],
       emailList: rows.length ? rows : [{ email: "", firstname: "", pro: false }],
       imageUrl: b.imageUrl,
+      hunterDomain: b.hunterDomain || null,
+      hunterRefreshError: b.hunterRefreshError || null,
+      hunterRefreshFailedAt: b.hunterRefreshFailedAt || null,
       aiContext: b.aiContext,
     })
     setNewTagTarget(null)
@@ -444,6 +539,133 @@ export default function AdmBrands() {
     setEditorTab("details")
     setActivityPage(1)
     setBrandActivity(null)
+  }
+
+  async function refreshHunterStatus() {
+    try { setHunterStatus(await getAdminHunterStatus()) } catch { /* server may not have a Hunter key yet */ }
+  }
+
+  async function runHunterDiscover() {
+    if (!hunterQuery.trim()) return
+    setHunterBusy(true)
+    try {
+      const result = await discoverAdminHunterBrands(hunterQuery.trim())
+      setHunterCompanies(result.data)
+      setHunterCatalogMode(false)
+      setHunterSelected(null)
+      setHunterContacts([])
+      await refreshHunterStatus()
+      if (!result.data.length) setToast({ type: "info", message: "Hunter did not find matching companies." })
+    } catch (error: any) { setToast({ type: "error", message: error?.message || "Hunter Discover failed." }) }
+    finally { setHunterBusy(false) }
+  }
+
+  async function loadHunterCatalog(category = "all") {
+    setHunterCatalogLoading(true)
+    setHunterCatalogCategory(category)
+    setHunterCatalogMode(true)
+    setHunterCatalogShowAll(false)
+    setHunterSelected(null)
+    setHunterContacts([])
+    try {
+      const result = await getAdminHunterCatalog(category)
+      setHunterCompanies(result.data)
+      setHunterCatalogCategories(result.categories)
+      setHunterCatalogAvailable(result.available)
+      setHunterCatalogUpdatedAt(result.updatedAt)
+    } catch (error: any) {
+      setHunterCompanies([])
+      setToast({ type: "error", message: error?.message || "Could not load Hunter suggestions." })
+    } finally { setHunterCatalogLoading(false) }
+  }
+
+  async function runHunterContactSearch(company: AdminHunterCompany) {
+    let cache: Awaited<ReturnType<typeof getAdminHunterDomainCache>>
+    try { cache = await getAdminHunterDomainCache(company.domain) }
+    catch (error: any) { setToast({ type: "error", message: error?.message || "Could not check the Hunter cache." }); return }
+    const confirmed = window.confirm(cache.cached
+      ? `WeCollab has a recent Hunter result for ${company.domain}. Reuse it without another Hunter lookup? The cached data expires ${cache.expiresAt ? new Date(cache.expiresAt).toLocaleDateString() : "within 90 days"}.`
+      : `Hunter will run a paid Domain Search for ${company.domain}. Hunter credits may be used depending on your account plan. Continue?`)
+    if (!confirmed) return
+    setHunterBusy(true)
+    try {
+      const matchedBrand = pageBrands.find(brand => brand.hunterDomain === company.domain || brand.name.trim().toLowerCase() === company.name.trim().toLowerCase() || (Array.isArray(brand.emailList) && brand.emailList.some((row: any) => String(typeof row === "string" ? row : row.email).toLowerCase().endsWith(`@${company.domain}`))))
+      const result = await searchAdminHunterDomain({ domain: company.domain, brandName: company.name, ...(matchedBrand ? { brandId: matchedBrand._id } : {}), confirmCredits: true })
+      if (result.approvalRequired) {
+        let targetBrand: ApiBrand | undefined
+        if (result.brandId) {
+          try { targetBrand = await getAdminBrand(result.brandId, { globalLoading: false }) }
+          catch {
+            const matches = await listBrands({ q: company.name, page: 1, limit: 100, includeBounced: true, adminVisibility: "all", globalLoading: false })
+            targetBrand = matches.data.find(brand => brand._id === result.brandId)
+          }
+        }
+        if (!targetBrand) {
+          setToast({ type: "error", message: `Hunter found pending contacts for ${result.brandName}, but the existing brand card could not be opened. Search for the brand in the list and review its Hunter contacts there.` })
+          await refreshHunterStatus()
+          setRefreshKey(value => value + 1)
+          return
+        }
+        pickBrand(targetBrand)
+        setHunterOpen(false)
+        setHunterSelected(company)
+        setHunterContacts([])
+        setRefreshKey(value => value + 1)
+        setToast({ type: "success", message: `${result.pendingCreated} new contact(s) found for ${result.brandName}. Review them in the brand card that opened.` })
+        await refreshHunterStatus()
+        return
+      }
+      const expiry = result.expiresAt
+      setHunterContacts(result.contacts.map(contact => ({ ...contact, source: "hunter", hunterFetchedAt: new Date().toISOString(), hunterExpiresAt: expiry })))
+      setToast({ type: "success", message: `Found ${result.contacts.length} relevant contact(s). ${result.cached ? "Reused the 90-day cache · 0 Hunter credits used." : `${result.creditsUsed ?? "Hunter-reported"} credit unit(s) used.`}` })
+      await refreshHunterStatus()
+    } catch (error: any) { setToast({ type: "error", message: error?.message || "Hunter Domain Search failed." }) }
+    finally { setHunterBusy(false) }
+  }
+
+  function openHunterPrefilledBrand() {
+    if (!hunterSelected || !hunterContacts.length) return
+    const next = newEmptyBrand()
+    next.name = hunterSelected.name
+    next.hunterDomain = hunterSelected.domain
+    next.emailList = hunterContacts.map(contact => ({ ...contact, pro: false, source: "hunter" }))
+    setSelectedBrand(next)
+    setHunterOpen(false)
+    setEditorTab("details")
+    setToast({ type: "info", message: "Hunter contacts added to the brand draft. Fill the remaining required brand fields, then save to approve them." })
+  }
+
+  async function decideBrandHunterCandidate(candidate: AdminHunterReview, action: "approve" | "reject" | "restore") {
+    setHunterDecisionBusyId(candidate._id)
+    try {
+      await decideAdminHunterReview(candidate._id, action)
+      setBrandHunterReviews(rows => action === "reject"
+        ? rows.map(row => row._id === candidate._id ? { ...row, state: "rejected" } : row)
+        : rows.filter(row => row._id !== candidate._id))
+      if (action !== "reject") {
+        setSelectedBrand(current => {
+          if (!current || current._id !== candidate.brandId) return current
+          return {
+          ...current,
+          emailList: current.emailList.some(row => row.email.trim().toLowerCase() === candidate.email.toLowerCase()) ? current.emailList : [...current.emailList, {
+            email: candidate.email,
+            firstname: candidate.firstname || "",
+            pro: false,
+            source: "hunter",
+            hunterFetchedAt: candidate.fetchedAt,
+            hunterExpiresAt: candidate.expiresAt,
+            hunterPosition: candidate.position || "",
+            hunterDepartment: candidate.department || "",
+            hunterVerificationStatus: candidate.verificationStatus || "",
+            hunterConfidence: candidate.confidence ?? null,
+          }],
+        }})
+      }
+      setRefreshKey(value => value + 1)
+      await refreshHunterStatus()
+      setToast({ type: "success", message: action === "reject" ? `${candidate.email} marked as rejected.` : `${candidate.email} restored and added as unverified.` })
+    } catch (error: any) { setToast({ type: "error", message: error?.message || "Could not update Hunter contact." }) }
+    finally { setHunterDecisionBusyId(null) }
   }
 
   // Setters
@@ -539,6 +761,7 @@ export default function AdmBrands() {
   const activeFilterCount = selectedTags.length
     + (activityFilter !== "all" ? 1 : 0)
     + (visibilityFilter !== "all" ? 1 : 0)
+    + (emailStatusFilter !== "all" ? 1 : 0)
 
   // Map de índice da row → "unbouncing" pra mostrar loader só naquela linha
   const [unbouncing, setUnbouncing] = useState<number | null>(null)
@@ -644,6 +867,7 @@ export default function AdmBrands() {
     try {
       const payload = {
         name: selectedBrand.name,
+        hunterDomain: selectedBrand.hunterDomain || undefined,
         description: selectedBrand.description,
         visibleToCreators: selectedBrand.visibleToCreators,
         tags: [canonicalTagValue(selectedBrand.tags[0]), canonicalTagValue(selectedBrand.tags[1])].filter(Boolean),
@@ -651,6 +875,13 @@ export default function AdmBrands() {
           email: r.email.trim(),
           firstname: r.firstname?.trim() || undefined,
           pro: !!r.pro,
+          source: r.source,
+          hunterFetchedAt: r.hunterFetchedAt,
+          hunterExpiresAt: r.hunterExpiresAt,
+          hunterPosition: r.hunterPosition,
+          hunterDepartment: r.hunterDepartment,
+          hunterVerificationStatus: r.hunterVerificationStatus,
+          hunterConfidence: r.hunterConfidence,
         })),
         // Saving the reviewed form is the admin's explicit approval of its
         // description, even when the suggested copy matches the old text.
@@ -778,13 +1009,17 @@ export default function AdmBrands() {
             {total} total
           </span>
         </div>
-        <button
-          onClick={openNewBrand}
-          className="flex items-center gap-2 h-[40px] px-4 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition"
-        >
-          <Plus size={16} strokeWidth={2.5} />
-          New brand
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {hunterStatus && <span className="hidden xl:inline-flex items-center gap-2 rounded-full bg-[#f5f3ff] px-3 py-2 text-xs font-semibold text-[#51458c]">
+            <Radar size={14} /> Hunter · {hunterQuotaLabel(hunterStatus)}
+          </span>}
+          <button onClick={() => { setHunterOpen(true); void refreshHunterStatus(); void loadHunterCatalog("all") }} className="flex items-center gap-2 h-[40px] px-4 rounded-full border border-[#d8d4ec] bg-white text-[#2f2b54] text-sm font-bold hover:bg-[#f7f6fb] transition">
+            <Radar size={16} /> Find with Hunter
+          </button>
+          <button onClick={openNewBrand} className="flex items-center gap-2 h-[40px] px-4 rounded-full bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white text-sm font-bold hover:opacity-90 transition">
+            <Plus size={16} strokeWidth={2.5} /> New brand
+          </button>
+        </div>
       </div>
 
       {/* ===== Toolbar: search + per-page + view toggle + filters ===== */}
@@ -942,11 +1177,37 @@ export default function AdmBrands() {
                     ))}
                   </div>
                 </div>
+                <div className="mt-6 border-t border-[#e6e8ec] pt-5">
+                  <h3 className="text-sm font-bold text-[#2f2b54]">Contact email status</h3>
+                  <p className="mb-3 mt-1 text-xs text-[#64748b]">Show brands with at least one email in this state.</p>
+                  <div className="flex flex-col gap-2">
+                    {([
+                      ["all", "Any email status"],
+                      ["hunter_pending", "Hunter email needs approval"],
+                      ["hunter_approved", "Hunter email approved"],
+                      ["verified", "Delivery confirmed"],
+                      ["bounced", "Bounced"],
+                      ["unverified", "Not yet delivery confirmed"],
+                      ["hunter_error", "Hunter refresh failed"],
+                    ] as const).map(([value, label]) => (
+                      <label key={value} className="flex cursor-pointer items-center gap-2.5 text-sm text-[#2f2b54]">
+                        <input
+                          type="radio"
+                          name="brand-email-status-filter"
+                          checked={emailStatusFilter === value}
+                          onChange={() => setEmailStatusFilter(value)}
+                          className="h-4 w-4 accent-[#2f2b54]"
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                </div>
               </div>
               <div className="border-t border-[#e6e8ec] px-5 py-3 flex justify-end gap-2">
                 {activeFilterCount > 0 && (
                   <button
-                    onClick={() => { setSelectedTags([]); setActivityFilter("all"); setVisibilityFilter("all") }}
+                    onClick={() => { setSelectedTags([]); setActivityFilter("all"); setVisibilityFilter("all"); setEmailStatusFilter("all") }}
                     className="px-4 py-2 text-sm font-semibold text-[#64748b] hover:text-[#2f2b54] transition"
                   >
                     Clear all
@@ -1006,6 +1267,9 @@ export default function AdmBrands() {
               const verifiedCount = allEmails.filter((e: any) => e?.lastDeliveredAt && !e?.bouncedAt).length
               const bouncedCount  = allEmails.filter((e: any) => e?.bouncedAt).length
               const unknownCount  = allEmails.length - verifiedCount - bouncedCount
+              const hunterStatus = hunterEmailStatus(allEmails)
+              const pendingHunterCount = hunterPendingByBrand[brand._id] || 0
+              const rejectedHunterCount = hunterRejectedByBrand[brand._id] || 0
               const brandVisible = brand.visibleToCreators !== false
               return (
                 <div
@@ -1021,7 +1285,7 @@ export default function AdmBrands() {
                     )}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="text-sm font-bold text-[#2f2b54] truncate">{brand.name}</div>
+                    <div className="min-w-0 text-sm font-bold text-[#2f2b54] truncate">{brand.name}</div>
                     <div className="flex flex-wrap gap-1 mt-1.5">
                       {tags.slice(0, 2).map(t => (
                         <span key={t} className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#f0f2f6] text-[#64748b]">
@@ -1029,7 +1293,7 @@ export default function AdmBrands() {
                         </span>
                       ))}
                     </div>
-                    <div className="text-[11px] mt-1.5 flex items-center gap-2 flex-wrap">
+                    <div className="text-[11px] mt-1.5 flex items-center gap-1.5 flex-wrap">
                       {verifiedCount > 0 && (
                         <span className="inline-flex items-center gap-1 text-[#5e51a8]" title={`${verifiedCount} verified`}>
                           <WeCollabVerifiedBadge iconOnly size={11} title="Email verified by WeCollab" /> {verifiedCount}
@@ -1048,6 +1312,10 @@ export default function AdmBrands() {
                           <AlertTriangle size={11} /> {bouncedCount}
                         </span>
                       )}
+                      {hunterStatus && <span className="inline-flex items-center gap-1 text-[#62558e]" title={`${hunterStatus.title} Hunter-sourced count can overlap with verified, unverified, and bounced counts.`}><Radar size={11} /> {hunterStatus.count}</span>}
+                      {pendingHunterCount > 0 && <span className="inline-flex items-center gap-1 text-[#62558e]" title={`${pendingHunterCount} Hunter contact(s) waiting for approval`}><Clock3 size={11} /> {pendingHunterCount}</span>}
+                      {brand.hunterRefreshError && <span className="inline-flex items-center text-rose-700" title={`${brand.hunterRefreshError}${brand.hunterRefreshFailedAt ? ` · ${new Date(brand.hunterRefreshFailedAt).toLocaleString()}` : ""}`}><CircleX size={12} /></span>}
+                      {rejectedHunterCount > 0 && <span className="inline-flex items-center gap-1 text-red-700" title={`${rejectedHunterCount} Hunter contact(s) rejected`}><X size={11} /> {rejectedHunterCount}</span>}
                     </div>
                     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold text-[#64748b]">
                       <span className="inline-flex items-center gap-1" title="All-time emails sent to this brand">
@@ -1082,6 +1350,9 @@ export default function AdmBrands() {
               const verifiedCount = allEmails.filter((e: any) => e?.lastDeliveredAt && !e?.bouncedAt).length
               const bouncedCount  = allEmails.filter((e: any) => e?.bouncedAt).length
               const unknownCount  = allEmails.length - verifiedCount - bouncedCount
+              const hunterStatus = hunterEmailStatus(allEmails)
+              const pendingHunterCount = hunterPendingByBrand[brand._id] || 0
+              const rejectedHunterCount = hunterRejectedByBrand[brand._id] || 0
               const brandVisible = brand.visibleToCreators !== false
               return (
                 <div
@@ -1098,22 +1369,13 @@ export default function AdmBrands() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-bold text-[#2f2b54] truncate">{brand.name}</span>
+                      <span className="min-w-0 flex-1 text-sm font-bold text-[#2f2b54] truncate">{brand.name}</span>
                       {tags.slice(0, 2).map(t => (
                         <span key={t} className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-[#f0f2f6] text-[#64748b]">{t}</span>
                       ))}
                     </div>
                     <div className="text-xs text-[#64748b] truncate mt-0.5">{brand.description}</div>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold text-[#64748b]">
-                      <span className="inline-flex items-center gap-1" title="All-time emails sent to this brand">
-                        <Send size={11} className="text-[#6f6aa1]" /> {emailActivityLoading && !activity ? "…" : activity?.sentCount ?? 0} sent
-                      </span>
-                      <span className="inline-flex items-center gap-1" title="All-time replies received from this brand">
-                        <Reply size={11} className="text-emerald-700" /> {emailActivityLoading && !activity ? "…" : activity?.replyCount ?? 0} replies
-                      </span>
-                    </div>
-                  </div>
-                  <div className="shrink-0 hidden sm:flex items-center gap-2 text-[11px]">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-[#64748b]">
                     {verifiedCount > 0 && (
                       <span className="inline-flex items-center gap-1 text-[#5e51a8]" title={`${verifiedCount} verified`}>
                         <WeCollabVerifiedBadge iconOnly size={11} title="Email verified by WeCollab" /> {verifiedCount}
@@ -1129,6 +1391,13 @@ export default function AdmBrands() {
                         <AlertTriangle size={11} /> {bouncedCount}
                       </span>
                     )}
+                    {hunterStatus && <span className="inline-flex items-center gap-1 text-[#62558e]" title={`${hunterStatus.title} Hunter-sourced count can overlap with verified, unverified, and bounced counts.`}><Radar size={11} /> {hunterStatus.count}</span>}
+                    {pendingHunterCount > 0 && <span className="inline-flex items-center gap-1 text-[#62558e]" title={`${pendingHunterCount} Hunter contact(s) waiting for approval`}><Clock3 size={11} /> {pendingHunterCount}</span>}
+                    {brand.hunterRefreshError && <span className="inline-flex items-center text-rose-700" title={`${brand.hunterRefreshError}${brand.hunterRefreshFailedAt ? ` · ${new Date(brand.hunterRefreshFailedAt).toLocaleString()}` : ""}`}><CircleX size={12} /></span>}
+                    {rejectedHunterCount > 0 && <span className="inline-flex items-center gap-1 text-red-700" title={`${rejectedHunterCount} Hunter contact(s) rejected`}><X size={11} /> {rejectedHunterCount}</span>}
+                    <span className="inline-flex items-center gap-1" title="All-time emails sent to this brand"><Send size={11} className="text-[#6f6aa1]" /> {emailActivityLoading && !activity ? "…" : activity?.sentCount ?? 0} sent</span>
+                    <span className="inline-flex items-center gap-1" title="All-time replies received from this brand"><Reply size={11} className="text-emerald-700" /> {emailActivityLoading && !activity ? "…" : activity?.replyCount ?? 0} replies</span>
+                    </div>
                   </div>
                   </button>
                   <span
@@ -1167,6 +1436,52 @@ export default function AdmBrands() {
             <ChevronRight size={16} />
           </button>
         </div>
+      )}
+
+      {hunterOpen && (
+        <Portal>
+          <div className="fixed inset-0 z-[1100] bg-black/50 flex items-center justify-center p-3 sm:p-6" onClick={() => setHunterOpen(false)}>
+            <section className="w-full max-w-4xl max-h-[92vh] overflow-hidden rounded-3xl bg-white shadow-2xl flex flex-col" onClick={event => event.stopPropagation()}>
+              <header className="flex items-center justify-between gap-4 border-b border-[#eceaf3] px-5 py-4">
+                <div><h2 className="text-base font-bold text-[#2f2b54] flex items-center gap-2"><Radar size={18} /> Explore brands with Hunter</h2><p className="mt-1 text-xs text-[#64748b]">Browse cached daily suggestions or search a category. Finding email contacts is a separate step.</p></div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="rounded-full border border-[#e6e1f2] bg-[#faf9fd] px-2.5 py-1.5 text-[10px] font-semibold text-[#62558e]">{hunterQuotaLabel(hunterStatus)}</span>
+                  <button onClick={() => setHunterOpen(false)} className="w-9 h-9 rounded-full hover:bg-[#f1f0f5] grid place-items-center" aria-label="Close"><X size={18} /></button>
+                </div>
+              </header>
+              <div className="p-5 border-b border-[#eceaf3]">
+                <form className="flex gap-2" onSubmit={event => { event.preventDefault(); void runHunterDiscover() }}>
+                  <input value={hunterQuery} onChange={event => setHunterQuery(event.target.value)} placeholder="Search brands, e.g. skincare brands in the US" className="min-w-0 flex-1 h-11 rounded-xl border border-[#dedce8] px-3 text-sm text-[#2f2b54] outline-none focus:border-[#8176b8]" />
+                  <button disabled={hunterBusy || !hunterStatus?.configured} className="h-11 rounded-xl px-4 bg-[#2f2b54] text-white text-sm font-bold disabled:opacity-50">{hunterBusy ? "Searching…" : "Search"}</button>
+                </form>
+                <p className="mt-2 text-[11px] text-[#7b7890]">Category suggestions refresh daily using structured filters. Free-text searches use Hunter’s monthly AI Discover allowance. Neither step fetches email addresses.</p>
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto p-5">
+                {hunterCatalogMode && <div className="mb-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[10px] font-bold uppercase tracking-wide text-[#76718a]">Browse categories</p>
+                    <span className="text-[10px] text-[#918ca0]">{hunterCatalogUpdatedAt ? `Catalog updated ${new Date(hunterCatalogUpdatedAt).toLocaleDateString()}` : "Daily catalog"}</span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <button type="button" onClick={() => void loadHunterCatalog("all")} className={`rounded-full border px-3 py-1.5 text-[11px] font-semibold transition ${hunterCatalogCategory === "all" ? "border-[#6d5da6] bg-[#f1eef8] text-[#51458c]" : "border-[#e6e2ed] text-[#716c80] hover:bg-[#faf9fd]"}`}>All suggestions</button>
+                    {hunterCatalogCategories.map(category => <button type="button" key={category.id} onClick={() => void loadHunterCatalog(category.id)} className={`rounded-full border px-3 py-1.5 text-[11px] font-semibold transition ${hunterCatalogCategory === category.id ? "border-[#6d5da6] bg-[#f1eef8] text-[#51458c]" : "border-[#e6e2ed] text-[#716c80] hover:bg-[#faf9fd]"}`}>{category.label}</button>)}
+                  </div>
+                  <p className="mt-2 text-[10px] text-[#918ca0]">Opening the catalog reads saved suggestions. Category browsing does not use the AI prompt allowance.</p>
+                </div>}
+                {hunterContacts.length > 0 && hunterSelected ? <div className="mb-4 rounded-2xl border border-[#dcd8ef] bg-[#faf9fd] p-4">
+                  <div className="flex items-start justify-between gap-3"><div><h3 className="font-bold text-[#2f2b54]">{hunterSelected.name} · {hunterSelected.domain}</h3><p className="mt-1 text-xs text-[#6b6880]">{hunterContacts.length} filtered contacts · Hunter data expires in 90 days</p></div><button onClick={openHunterPrefilledBrand} className="shrink-0 rounded-full bg-[#51458c] px-4 py-2 text-xs font-bold text-white">Use in new brand</button></div>
+                  <div className="mt-3 space-y-1">{hunterContacts.slice(0, 12).map(contact => <div key={contact.email} className="flex flex-wrap justify-between gap-x-4 border-t border-[#e7e4f1] py-2 text-xs"><span className="font-semibold text-[#332d54]">{contact.email}</span><span className="text-[#747087]">{[contact.firstname, contact.position, contact.department].filter(Boolean).join(" · ")}</span></div>)}</div>
+                </div> : null}
+                {hunterCatalogLoading || hunterBusy ? <div className="flex items-center justify-center gap-2 py-12 text-sm text-[#858197]"><Loader2 size={16} className="animate-spin" /> {hunterCatalogLoading ? "Loading daily suggestions…" : "Searching Hunter…"}</div> : !hunterCompanies.length ? <div className="py-10 text-center text-sm text-[#858197]">{hunterCatalogMode ? hunterCatalogAvailable ? "No companies in this category yet. Try another category or search above." : "The daily catalog is preparing. Try a category search above in a moment." : "Hunter did not find matching companies."}</div> : <>
+                  {hunterCatalogMode && hunterCatalogCategory === "all" && !hunterCatalogShowAll && <p className="mb-2 text-[11px] font-semibold text-[#777489]">Today’s suggestions</p>}
+                  <div className="grid gap-2 sm:grid-cols-2">{(hunterCatalogMode && hunterCatalogCategory === "all" && !hunterCatalogShowAll ? hunterCompanies.slice(0, 6) : hunterCompanies).map(company => <button key={company.domain} onClick={() => { setHunterSelected(company); setHunterContacts([]) }} className={`rounded-2xl border p-3 text-left transition ${hunterSelected?.domain === company.domain ? "border-[#7a6bb3] bg-[#f7f5fc]" : "border-[#e8e6ee] hover:border-[#bbb4d9]"}`}><div className="font-bold text-sm text-[#302b4f]">{company.name}</div><div className="mt-1 text-xs text-[#79758c]">{company.domain}{company.industry ? ` · ${company.industry}` : ""}</div>{company.description && <p className="mt-2 line-clamp-2 text-xs text-[#777489]">{company.description}</p>}<div className="mt-3"><span onClick={event => { event.stopPropagation(); setHunterSelected(company); void runHunterContactSearch(company) }} className="inline-flex rounded-full border border-[#d8d4e9] px-3 py-1.5 text-[11px] font-bold text-[#51458c]">Find relevant contacts · paid</span></div></button>)}</div>
+                  {hunterCatalogMode && hunterCatalogCategory === "all" && hunterCompanies.length > 6 && !hunterCatalogShowAll && <button type="button" onClick={() => setHunterCatalogShowAll(true)} className="mt-3 w-full rounded-xl border border-[#e8e6ee] py-2 text-xs font-bold text-[#51458c] hover:bg-[#faf9fd]">See all {hunterCompanies.length} suggestions</button>}
+                </>}
+              </div>
+              <footer className="border-t border-[#eceaf3] px-5 py-3 text-[11px] text-[#777489]">Only marketing, communications, PR, partnerships, creator and relevant public media contacts are kept. New contacts for existing brands go to approval first.</footer>
+            </section>
+          </div>
+        </Portal>
       )}
 
       {/* ===== EDIT MODAL ===== */}
@@ -1512,6 +1827,7 @@ export default function AdmBrands() {
                                 bounceReason={(row as any).bounceReason}
                                 size={26}
                               />}
+                          {row.source === "hunter" && <HunterEmailBadge fetchedAt={row.hunterFetchedAt} expiresAt={row.hunterExpiresAt} refreshError={selectedBrand.hunterRefreshError} refreshFailedAt={selectedBrand.hunterRefreshFailedAt} size={28} />}
                         </div>
                         <input
                           type="email"
@@ -1560,6 +1876,34 @@ export default function AdmBrands() {
                       )
                     })}
                   </div>
+                  {!!selectedBrand._id && selectedBrand.hunterRefreshError && <section role="alert" className="mt-4 rounded-2xl border border-rose-200 bg-rose-50/70 p-3.5">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex min-w-0 flex-1 gap-2.5">
+                        <CircleX size={16} className="mt-0.5 shrink-0 text-rose-700" />
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-rose-800">Hunter refresh failed</div>
+                          <p className="mt-1 break-words text-[10px] leading-relaxed text-rose-800" title={selectedBrand.hunterRefreshError}>{selectedBrand.hunterRefreshError}</p>
+                          {selectedBrand.hunterRefreshFailedAt && <div className="mt-1 text-[9px] text-rose-700">Attempted {new Date(selectedBrand.hunterRefreshFailedAt).toLocaleString()}</div>}
+                        </div>
+                      </div>
+                      <button type="button" disabled={hunterBusy || !selectedBrand.hunterDomain} onClick={() => void runHunterContactSearch({ name: selectedBrand.name, domain: selectedBrand.hunterDomain || "" })} className="h-8 shrink-0 rounded-full bg-[#51458c] px-3 text-[10px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-50">{hunterBusy ? "Searching…" : "Retry Hunter search"}</button>
+                    </div>
+                    <p className="mt-2 text-[9px] leading-relaxed text-rose-800/80">Expired Hunter addresses are removed from creator access. A retry may use Hunter credits; any new contacts for this brand will need approval.</p>
+                  </section>}
+                  {!!selectedBrand._id && (brandHunterReviews.length > 0 || hunterPendingByBrand[selectedBrand._id] || hunterRejectedByBrand[selectedBrand._id]) && <section className="mt-4 rounded-2xl border border-violet-200 bg-violet-50/60 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-bold text-[#514786]"><Radar size={14} /> Hunter contact review</div>
+                      <div className="flex gap-1.5"><span className="rounded-full bg-white px-2.5 py-1 text-[9px] font-bold text-[#62558e]">{brandHunterReviews.filter(row => row.state !== "rejected").length} pending</span>{brandHunterReviews.some(row => row.state === "rejected") && <span className="rounded-full bg-red-50 px-2.5 py-1 text-[9px] font-bold text-red-700">{brandHunterReviews.filter(row => row.state === "rejected").length} rejected</span>}</div>
+                    </div>
+                    {brandHunterReviews.length ? <div className="mt-2 space-y-2">{brandHunterReviews.map(candidate => {
+                      const rejected = candidate.state === "rejected"
+                      const daysLeft = Math.max(0, Math.ceil((new Date(candidate.expiresAt).getTime() - Date.now()) / 86_400_000))
+                      return <div key={candidate._id} className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-white p-2.5 ${rejected ? "border-red-100" : "border-violet-100"}`}>
+                      <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-1.5"><div className="break-all text-[11px] font-bold text-[#2f2b54]">{candidate.email}</div>{rejected && <span className="inline-flex items-center gap-0.5 rounded-full bg-red-50 px-1.5 py-0.5 text-[8px] font-extrabold uppercase text-red-700"><X size={9} /> Rejected</span>}</div><div className="mt-0.5 text-[9px] text-[#7b7890]">{[candidate.firstname, candidate.position, candidate.department, candidate.verificationStatus].filter(Boolean).join(" · ") || "Hunter result · not yet delivered or verified by WeCollab"}</div><div className={`mt-1 text-[9px] ${rejected ? "text-red-600" : "text-[#7b7890]"}`}>{rejected ? `Suppressed · ${daysLeft} day${daysLeft === 1 ? "" : "s"} left to restore without another search` : `Pending · expires in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`}</div></div>
+                      <div className="flex shrink-0 gap-1.5">{rejected ? <button type="button" disabled={hunterDecisionBusyId === candidate._id} onClick={() => void decideBrandHunterCandidate(candidate, "restore")} className="h-8 rounded-full bg-[#51458c] px-3 text-[10px] font-bold text-white disabled:opacity-50">{hunterDecisionBusyId === candidate._id ? "Restoring…" : "Restore"}</button> : <><button type="button" disabled={hunterDecisionBusyId === candidate._id} onClick={() => void decideBrandHunterCandidate(candidate, "reject")} className="h-8 rounded-full border border-[#ddd9e9] px-3 text-[10px] font-bold text-[#625d76] disabled:opacity-50">Reject</button><button type="button" disabled={hunterDecisionBusyId === candidate._id} onClick={() => void decideBrandHunterCandidate(candidate, "approve")} className="h-8 rounded-full bg-[#51458c] px-3 text-[10px] font-bold text-white disabled:opacity-50">{hunterDecisionBusyId === candidate._id ? "Saving…" : "Approve"}</button></>}</div>
+                    </div>})}</div> : <p className="mt-2 text-[10px] text-[#7b7890]">Pending contacts are loading. Refresh the brand if they do not appear.</p>}
+                    <p className="mt-2 text-[9px] leading-relaxed text-[#7b7890]">Approve adds an unverified address. Rejected addresses stay suppressed for their 90-day Hunter retention window; restoring within that window uses the stored result.</p>
+                  </section>}
                 </div>
                   </>
                 )}

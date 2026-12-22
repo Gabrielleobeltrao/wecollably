@@ -23,6 +23,7 @@ import { notifyUsageThresholdAlerts } from "../services/webPush.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
 import { getAvailableEmailSends, getBillableEmailUsage } from "../services/emailQuotaUsage.js"
 import { isPlatformEmailAddress } from "../services/internalEmail.js"
+import { isExpiredHunterContact } from "../lib/hunterContacts.js"
 
 const MAX_ATTACHMENTS = 5
 const MAX_ATTACH_BYTES = 10 * 1024 * 1024 // 10MB binário
@@ -110,7 +111,7 @@ export async function sendOutreachHandler(req: Request, res: Response) {
     if (msg === "business_contact_not_available") {
       return res.status(404).json({ error: "business_contact_not_available" })
     }
-    const knownClient = ["user_not_found", "brand_not_found", "brand_email_not_in_list"]
+    const knownClient = ["user_not_found", "brand_not_found", "brand_email_not_in_list", "hunter_contact_expired"]
     if (knownClient.includes(msg)) return res.status(400).json({ error: msg })
     console.error("[outreach.send] failed:", e)
     return res.status(500).json({ error: "send_failed", detail: msg })
@@ -275,6 +276,20 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
       error: "email_bounced",
       message: "One or more emails are marked invalid (bounced).",
       emails: bouncedRequested,
+    })
+  }
+
+  const expiredHunterSet = new Set(normalizedList
+    .filter((email: any) => email?.email && isExpiredHunterContact(email))
+    .map((email: any) => String(email.email).toLowerCase()))
+  const expiredHunterRequested = brandEmails
+    .map((email: any) => String(email || "").toLowerCase())
+    .filter((email: string) => expiredHunterSet.has(email))
+  if (expiredHunterRequested.length > 0) {
+    return res.status(400).json({
+      error: "hunter_contact_expired",
+      message: "One or more Hunter contacts reached the 90-day retention limit and are no longer available.",
+      emails: expiredHunterRequested,
     })
   }
 

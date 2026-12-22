@@ -37,6 +37,8 @@ import { AiTeamActivityEvent } from "./models/aiTeamActivityEvent.js"
 import { AiEmailAnalysis } from "./models/aiEmailAnalysis.js"
 import { AiInboxCategorizationJob } from "./models/aiInboxCategorizationJob.js"
 import { AiInboxWorkflowEvent } from "./models/aiInboxWorkflowEvent.js"
+import { runHunterRetention, scheduleHunterRetention } from "./scheduler/hunterRetention.js"
+import { scheduleHunterDiscoverCatalog } from "./scheduler/hunterDiscoverCatalog.js"
 // import {
 //   scheduleReplyPoller,
 //   runReplyPollerOnBoot
@@ -45,6 +47,9 @@ import { AiInboxWorkflowEvent } from "./models/aiInboxWorkflowEvent.js"
 ;(async () => {
   try {
     await connectBD()
+    await runHunterRetention()
+    scheduleHunterRetention()
+    scheduleHunterDiscoverCatalog()
 
     // Migrate the old one-chat-per-Collab uniqueness rule before serving
     // requests, then ensure all AI Team idempotency indexes are ready.

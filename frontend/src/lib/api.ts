@@ -925,6 +925,9 @@ export type BusinessWorkspaceProfile = {
   contacts: Array<{ id: string; name: string; email: string; visible: boolean }>
   createdAt?: string
   updatedAt?: string
+  creationSource?: "manual" | "hunter"
+  hunterDomain?: string | null
+  hunterLastSearchedAt?: string | null
 }
 export type BusinessCustomRole = {
   id: string
@@ -3510,7 +3513,54 @@ export type BrandEmail = {
   // Setado pelo webhook quando recebemos email.delivered. UI mostra como
   // "Verified · Last delivered [date]" — aparece pra TODOS (admin + creator).
   lastDeliveredAt?: string | null
+  source?: "manual" | "hunter"
+  hunterFetchedAt?: string | null
+  hunterExpiresAt?: string | null
+  hunterPosition?: string
+  hunterDepartment?: string
+  hunterVerificationStatus?: string
+  hunterConfidence?: number | null
 }
+
+export type AdminHunterCompany = { name: string; domain: string; description?: string; industry?: string; country?: string; website?: string; linkedin?: string }
+export type AdminHunterContact = { email: string; firstname?: string; position?: string; department?: string; verificationStatus?: string; confidence?: number | null }
+export type AdminHunterStatus = { configured: boolean; month: string; discoverSearches: number; emailCreditsUsed: number; requests: number; pendingCount: number; dueCount: number; provider?: { planName?: string | null; resetDate?: string | null; requests?: { credits?: { used?: number; remaining?: number; available?: number }; searches?: { used?: number; remaining?: number; available?: number }; verifications?: { used?: number; remaining?: number; available?: number } } | null } | null; providerError?: string | null }
+export type AdminHunterReview = { _id: string; brandId?: string | null; brandName: string; domain: string; email: string; firstname?: string; position?: string; department?: string; verificationStatus?: string; confidence?: number; fetchedAt: string; expiresAt: string; state?: "pending" | "rejected" }
+export type AdminHunterAuditAction = "discover" | "domain_search" | "domain_refresh" | "contact_approved" | "contact_rejected" | "brand_created"
+export type AdminHunterAuditTrigger = "manual" | "automatic" | "system"
+export type AdminHunterAuditWindow = "lifetime" | "24h" | "7d" | "30d" | "90d"
+export type AdminHunterAuditSummary = { newContacts: number; updatedContacts: number; removedContacts: number; successCount: number; lossCount: number; failureCount: number; creditsUsed: number }
+export type AdminHunterAuditEvent = { _id: string; action: AdminHunterAuditAction; trigger?: AdminHunterAuditTrigger; outcome?: "success" | "partial" | "failed"; query?: string; domain?: string; brandId?: string | null; brandName?: string; resultCount?: number; newContacts?: number; updatedContacts?: number; removedContacts?: number; successCount?: number; lossCount?: number; failureCount?: number; creditsUsed?: number; creditUnit?: string; cached?: boolean; details?: Array<Record<string, unknown>>; actorUserId?: string; createdAt: string }
+
+async function adminHunterRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await apiFetch(`${BASE_URL}/brands/admin/hunter${path}`, { ...init, globalLoading: false, headers: { "Content-Type": "application/json", ...(init.headers || {}) } })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Hunter request failed")
+  return data as T
+}
+export const getAdminHunterStatus = () => adminHunterRequest<AdminHunterStatus>("/status")
+export const getAdminHunterDomainCache = (domain: string) => adminHunterRequest<{ cached: boolean; fetchedAt: string | null; expiresAt: string | null; contacts: number }>(`/cache?domain=${encodeURIComponent(domain)}`)
+export const getAdminHunterLogs = (options: { page?: number; limit?: number; action?: "all" | AdminHunterAuditAction; trigger?: "all" | AdminHunterAuditTrigger; window?: AdminHunterAuditWindow } = {}) => {
+  const params = new URLSearchParams()
+  if (options.page) params.set("page", String(options.page))
+  if (options.limit) params.set("limit", String(options.limit))
+  if (options.action && options.action !== "all") params.set("action", options.action)
+  if (options.trigger && options.trigger !== "all") params.set("trigger", options.trigger)
+  if (options.window) params.set("window", options.window)
+  return adminHunterRequest<{ page: number; limit: number; total: number; events: AdminHunterAuditEvent[]; summary: AdminHunterAuditSummary }>(`/logs${params.size ? `?${params.toString()}` : ""}`)
+}
+export const discoverAdminHunterBrands = (query: string) => adminHunterRequest<{ data: AdminHunterCompany[] }>("/discover", { method: "POST", body: JSON.stringify({ query }) })
+export type AdminHunterCatalogCategory = { id: string; label: string }
+export type AdminHunterCatalogCompany = AdminHunterCompany & { category?: string; categoryLabel?: string }
+export const getAdminHunterCatalog = (category = "all") => adminHunterRequest<{ categories: AdminHunterCatalogCategory[]; data: AdminHunterCatalogCompany[]; updatedAt: string | null; available: boolean; refreshing: boolean; failedCategories: Array<{ category: string; error: string }> }>(`/catalog?category=${encodeURIComponent(category)}`)
+export const searchAdminHunterDomain = (payload: { domain: string; brandName: string; brandId?: string; confirmCredits: true }) => adminHunterRequest<{ brandId?: string | null; brandName: string; contacts: AdminHunterContact[]; totalFound: number; excludedExisting: number; pendingCreated: number; creditsUsed: number; creditUnit: string | null; cached: boolean; expiresAt: string; approvalRequired: boolean }>("/search", { method: "POST", body: JSON.stringify(payload) })
+export const listAdminHunterReviews = (brandId?: string, state: "pending" | "rejected" | "all" = "pending") => {
+  const params = new URLSearchParams()
+  if (brandId) params.set("brandId", brandId)
+  if (state !== "pending") params.set("state", state)
+  return adminHunterRequest<{ data: AdminHunterReview[] }>(`/reviews${params.size ? `?${params.toString()}` : ""}`)
+}
+export const decideAdminHunterReview = (id: string, action: "approve" | "reject" | "restore") => adminHunterRequest<{ ok: true; state: string }>(`/reviews/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ action }) })
 
 export type BrandAiContext = {
   summary?: string
@@ -3546,6 +3596,12 @@ export type Brand = {
   openCampaignCount?: number
   createdAt?: string
   updatedAt?: string
+  creationSource?: "manual" | "hunter"
+  hunterDomain?: string | null
+  hunterLastSearchedAt?: string | null
+  /** Admin-only domain-level Hunter refresh failure (no expired addresses retained). */
+  hunterRefreshError?: string | null
+  hunterRefreshFailedAt?: string | null
   // Stats pré-computadas pra ranking + badges no card/popup.
   // score derivado de conv*0.5 + reply*2 + open*0.3.
   stats?: {
@@ -3572,6 +3628,8 @@ export type ListBrandsParams = {
   includeBounced?: boolean
   /** Admin-only visibility filter; selecting it uses the protected admin listing. */
   adminVisibility?: "all" | "visible" | "hidden"
+  /** Admin-only: filter brands by the verification/approval state of any contact. */
+  emailStatus?: "all" | "hunter_pending" | "hunter_approved" | "verified" | "bounced" | "unverified" | "hunter_error"
   /** Creator directory filter for brands with open campaigns. */
   openCampaignsOnly?: boolean
   /** Evita bloquear a navegação quando a listagem é um dado secundário da página. */
@@ -3658,6 +3716,7 @@ export async function listBrands(params: ListBrandsParams = {}): Promise<ListBra
     tagsMode: params.tagsMode,
     includeBounced: params.includeBounced ? "true" : undefined,
     visibility: params.adminVisibility,
+    emailStatus: params.emailStatus,
     openCampaignsOnly: params.openCampaignsOnly ? "true" : undefined,
   })
 
@@ -3701,12 +3760,20 @@ export async function getBrand(id: string, options: { globalLoading?: boolean } 
   return data as Brand
 }
 
+export async function getAdminBrand(id: string, options: { globalLoading?: boolean } = {}): Promise<Brand> {
+  const res = await apiFetch(`${BASE_URL}/brands/admin/${encodeURIComponent(id)}`, { globalLoading: options.globalLoading ?? false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Failed to get admin brand")
+  return data as Brand
+}
+
 // POST /brands (Admin)
 export async function createBrand(payload: {
   name: string
   description: string
   tags: string[]
   emailList?: BrandEmail[]
+  hunterDomain?: string
   descriptionGeneratedByAi?: boolean
   visibleToCreators?: boolean
 }): Promise<Brand> {
@@ -3719,6 +3786,13 @@ export async function createBrand(payload: {
         email: e.email.trim(),
         firstname: e.firstname?.trim() || undefined,
         pro: !!e.pro,
+        source: e.source,
+        hunterFetchedAt: e.hunterFetchedAt,
+        hunterExpiresAt: e.hunterExpiresAt,
+        hunterPosition: e.hunterPosition,
+        hunterDepartment: e.hunterDepartment,
+        hunterVerificationStatus: e.hunterVerificationStatus,
+        hunterConfidence: e.hunterConfidence,
       })),
     }),
   })
@@ -3743,6 +3817,13 @@ export async function updateBrand(
               email: e.email.trim(),
               firstname: e.firstname?.trim() || undefined,
               pro: !!e.pro,
+              source: e.source,
+              hunterFetchedAt: e.hunterFetchedAt,
+              hunterExpiresAt: e.hunterExpiresAt,
+              hunterPosition: e.hunterPosition,
+              hunterDepartment: e.hunterDepartment,
+              hunterVerificationStatus: e.hunterVerificationStatus,
+              hunterConfidence: e.hunterConfidence,
             })),
           }
         : payload

@@ -1,5 +1,7 @@
 import { Request, Response } from "express"
 import { Brand } from "../models/brand.js"
+import { HunterAudit } from "../models/hunterAudit.js"
+import { HunterReview } from "../models/hunterReview.js"
 import { BusinessCampaign } from "../models/businessCampaign.js"
 import { getBrandAiContext, getCurrentBrandRecentItems, fetchBrandSummary, brandDescriptionNeedsReview, recordBrandResearchExecution } from "../services/brandAiContext.js"
 import { imageUploadMiddleware, processImageUpload } from "../services/imageUpload.js"
@@ -7,6 +9,7 @@ import { syncBusinessBrandListings } from "../services/businessBrandSync.js"
 import { BRAND_DESCRIPTION_MAX_LENGTH } from "../lib/brandDescription.js"
 import { creatorHiddenBrandFilter, creatorVisibleBrandFilter } from "../lib/brandVisibility.js"
 import { openBusinessCampaignFilter } from "../lib/businessCampaigns.js"
+import { filterActiveHunterContacts } from "../lib/hunterContacts.js"
 
 // Shared memory-based image upload handling for both brand and business profile images.
 export const uploadBrandImageMiddleware = imageUploadMiddleware
@@ -24,7 +27,7 @@ function isPlatformEmailAddress(email: unknown) {
   return address.endsWith(`@${domain}`) || address.endsWith("@wecollably.com")
 }
 
-type IncomingEmail = string | { email: string; firstname?: string; pro?: boolean }
+type IncomingEmail = string | { email: string; firstname?: string; pro?: boolean; source?: "manual" | "hunter"; hunterFetchedAt?: string | Date | null; hunterExpiresAt?: string | Date | null; hunterPosition?: string; hunterDepartment?: string; hunterVerificationStatus?: string; hunterConfidence?: number | null }
 
 function normalizeEmailList(input?: IncomingEmail[]) {
   const arr = Array.isArray(input) ? input : []
@@ -34,7 +37,18 @@ function normalizeEmailList(input?: IncomingEmail[]) {
       const email = String(obj.email || "").toLowerCase().trim()
       const firstname = obj.firstname?.trim()
       const pro = Boolean(obj.pro)
-      return email ? { email, firstname, pro } : null
+      const source = obj.source === "hunter" ? "hunter" : "manual"
+      return email ? {
+        email, firstname, pro, source,
+        ...(source === "hunter" ? {
+          hunterFetchedAt: obj.hunterFetchedAt ? new Date(obj.hunterFetchedAt) : new Date(),
+          hunterExpiresAt: obj.hunterExpiresAt ? new Date(obj.hunterExpiresAt) : new Date(Date.now() + 90 * 86_400_000),
+          hunterPosition: String(obj.hunterPosition || "").slice(0, 180),
+          hunterDepartment: String(obj.hunterDepartment || "").slice(0, 100),
+          hunterVerificationStatus: String(obj.hunterVerificationStatus || "").slice(0, 40),
+          hunterConfidence: typeof obj.hunterConfidence === "number" ? obj.hunterConfidence : null,
+        } : {}),
+      } : null
     })
     .filter(Boolean) as { email: string; firstname?: string; pro?: boolean }[]
 
@@ -57,7 +71,7 @@ function brandDescriptionHiddenFromCreators(brand: any) {
 // IMPORTANTE: o binário (imageData / imageMime) NUNCA vai na resposta JSON —
 // o frontend acessa via /brands/:id/image/file. Spreadar o Buffer inteiro aqui
 // causava trafego de ~500KB-2MB por brand desnecessariamente.
-function serializeBrand(doc: any, opts?: { includeBounced?: boolean }) {
+function serializeBrand(doc: any, opts?: { includeBounced?: boolean; includeHunterMetadata?: boolean }) {
   if (!doc) return doc
   // Presence flag: prefere imageData (quando o doc veio sem .select), cai pra imageMime
   // (quando a listagem exclui imageData mas inclui imageMime como indicador leve).
@@ -68,17 +82,31 @@ function serializeBrand(doc: any, opts?: { includeBounced?: boolean }) {
     emailVerificationHistory: _emailVerificationHistory,
     aiContext: _aiContext,
     creatorDirectoryVisibilityOverride: _creatorDirectoryVisibilityOverride,
+    creationSource: _creationSource,
+    hunterDomain: _hunterDomain,
+    hunterLastSearchedAt: _hunterLastSearchedAt,
+    hunterRefreshError: _hunterRefreshError,
+    hunterRefreshFailedAt: _hunterRefreshFailedAt,
     ...rest
   } = doc
   // Filtra emails marcados como inválidos (bounced) — escondidos automaticamente
   // pra UI normal. Admin passa includeBounced=true pra ver o estado completo
   // (e mostrar ícone de "✗ inválido" pros que vieram com bouncedAt).
-  const emailList = Array.isArray(rest.emailList)
-    ? rest.emailList
+  const now = Date.now()
+  const sourceEmailList = Array.isArray(rest.emailList)
+    ? opts?.includeHunterMetadata ? rest.emailList : filterActiveHunterContacts(rest.emailList, now)
+    : rest.emailList
+  const emailList = Array.isArray(sourceEmailList)
+    ? sourceEmailList
       .filter((email: any) => isPlatformEmailAddress(email?.email) || opts?.includeBounced || !email?.bouncedAt)
-      .map((email: any) => isPlatformEmailAddress(email?.email)
-        ? { ...email, lastDeliveredAt: null, bouncedAt: null, bounceCount: 0, bounceReason: null }
-        : email)
+      .map((email: any) => {
+        const visible = isPlatformEmailAddress(email?.email)
+          ? { ...email, lastDeliveredAt: null, bouncedAt: null, bounceCount: 0, bounceReason: null }
+          : email
+        if (opts?.includeHunterMetadata) return visible
+        const { source: _source, hunterFetchedAt: _fetched, hunterExpiresAt: _expires, hunterPosition: _position, hunterDepartment: _department, hunterVerificationStatus: _status, hunterConfidence: _confidence, ...safe } = visible
+        return safe
+      })
     : rest.emailList
   const imageUpdatedAt = doc.imageUpdatedAt || doc.updatedAt || doc.createdAt
   const imageVersion = imageUpdatedAt
@@ -86,6 +114,7 @@ function serializeBrand(doc: any, opts?: { includeBounced?: boolean }) {
     : 0
   return {
     ...rest,
+    ...(opts?.includeHunterMetadata ? { creationSource: doc.creationSource || "manual", hunterDomain: doc.hunterDomain || null, hunterLastSearchedAt: doc.hunterLastSearchedAt || null, hunterRefreshError: doc.hunterRefreshError || null, hunterRefreshFailedAt: doc.hunterRefreshFailedAt || null } : {}),
     // Keep older descriptions visible for continuity, while the AI trust check
     // still excludes them from recommendations until an admin reviews them.
     // New AI-generated drafts are explicitly hidden until reviewed.
@@ -123,6 +152,7 @@ export async function listBrands(req: Request, res: Response) {
       tagsMode,
       visibility: visibilityParam,
       openCampaignsOnly: openCampaignsParam,
+      emailStatus: emailStatusParam,
     } = req.query as Record<string, string>
 
     const pageNum  = Math.max(parseInt(page || "1", 10), 1)
@@ -168,12 +198,26 @@ export async function listBrands(req: Request, res: Response) {
         : { $in: tagPatterns }
     }
 
-    // filtro por email dentro de emailList
-    if (emailFilter && emailFilter.trim()) {
-      filter["emailList.email"] = {
-        $regex: emailFilter.trim(),
-        $options: "i",
-      }
+    // Admin filters by contact state. Pending Hunter reviews live outside the
+    // public emailList, so match their owning brands separately.
+    const emailStatus = isAdminView ? String(emailStatusParam || "all") : "all"
+    const validEmailStatuses = new Set(["all", "hunter_pending", "hunter_approved", "verified", "bounced", "unverified", "hunter_error"])
+    if (!validEmailStatuses.has(emailStatus)) return res.status(400).json({ error: "Invalid email status filter" })
+    if (emailStatus === "hunter_pending") {
+      const pendingReviewFilter: Record<string, unknown> = { state: "pending", expiresAt: { $gt: new Date() } }
+      if (emailFilter?.trim()) pendingReviewFilter.email = { $regex: escapeRegExp(emailFilter.trim()), $options: "i" }
+      const pendingBrandIds = await HunterReview.distinct("brandId", pendingReviewFilter)
+      visibilityClauses.push({ _id: { $in: pendingBrandIds } })
+    } else if (emailStatus === "hunter_error") {
+      visibilityClauses.push({ hunterRefreshError: { $nin: [null, ""] } })
+    } else {
+      const emailConditions: any[] = []
+      if (emailFilter?.trim()) emailConditions.push({ email: { $regex: escapeRegExp(emailFilter.trim()), $options: "i" } })
+      if (emailStatus === "hunter_approved") emailConditions.push({ source: "hunter" })
+      if (emailStatus === "verified") emailConditions.push({ lastDeliveredAt: { $ne: null }, bouncedAt: null })
+      if (emailStatus === "bounced") emailConditions.push({ bouncedAt: { $ne: null } })
+      if (emailStatus === "unverified") emailConditions.push({ lastDeliveredAt: null, bouncedAt: null })
+      if (emailConditions.length) filter.emailList = { $elemMatch: emailConditions.length === 1 ? emailConditions[0] : { $and: emailConditions } }
     }
 
     const onlyOpenCampaigns = String(openCampaignsParam || "") === "true"
@@ -226,7 +270,7 @@ export async function listBrands(req: Request, res: Response) {
       : Brand.find(filter)
           // imageData é um Buffer pesado (centenas de KB a MB) — exclui da listagem;
           // o frontend baixa via /brands/:id/image/file. imageMime fica como flag de presença.
-          .select({ imageData: 0 })
+          .select("-imageData +hunterRefreshError +hunterRefreshFailedAt")
           .sort(
             sortBy === "newest" ? { createdAt: -1 }
               : sortBy === "name" ? { nameLower: 1, name: 1 }
@@ -251,7 +295,7 @@ export async function listBrands(req: Request, res: Response) {
         ])
       : []
     const openCampaignCountByBrand = new Map(countsByBrand.map((row: any) => [String(row._id), Number(row.count || 0)]))
-    const data = rawData.map((d: any) => ({ ...serializeBrand(d, { includeBounced }), openCampaignCount: openCampaignCountByBrand.get(String(d._id)) || 0 }))
+    const data = rawData.map((d: any) => ({ ...serializeBrand(d, { includeBounced, includeHunterMetadata: (req.user as any)?.role === "Adm" }), openCampaignCount: openCampaignCountByBrand.get(String(d._id)) || 0 }))
 
     // popularThreshold: score do brand no 90º percentil entre os ativos
     // (stats.score > 0). Brand com score >= esse threshold ganha badge "Popular".
@@ -289,7 +333,10 @@ export async function listBrands(req: Request, res: Response) {
 // ============================
 export async function getBrand(req: Request, res: Response) {
   try {
-    const brand = await Brand.findById(req.params.id).lean()
+    const admin = (req.user as any)?.role === "Adm"
+    const query = Brand.findById(req.params.id)
+    if (admin) query.select("+hunterRefreshError +hunterRefreshFailedAt")
+    const brand = await query.lean()
     // An admin-hidden brand must stay unavailable even when someone opens a
     // stale direct URL. Workspace owners can still preview their own listing
     // while it is hidden from the directory, as they could before this flag.
@@ -297,7 +344,17 @@ export async function getBrand(req: Request, res: Response) {
       return res.status(404).json({ error: "Brand not found" })
     }
     const includeBounced = String(req.query.includeBounced || "") === "true"
-    return res.json(serializeBrand(brand, { includeBounced }))
+    return res.json(serializeBrand(brand, { includeBounced, includeHunterMetadata: admin }))
+  } catch {
+    return res.status(400).json({ error: "Invalid id" })
+  }
+}
+
+export async function getAdminBrand(req: Request, res: Response) {
+  try {
+    const brand = await Brand.findById(req.params.id).select("+hunterRefreshError +hunterRefreshFailedAt").lean()
+    if (!brand) return res.status(404).json({ error: "Brand not found" })
+    return res.json(serializeBrand(brand, { includeBounced: true, includeHunterMetadata: true }))
   } catch {
     return res.status(400).json({ error: "Invalid id" })
   }
@@ -308,11 +365,12 @@ export async function getBrand(req: Request, res: Response) {
 // ============================
 export async function createBrand(req: Request, res: Response) {
   try {
-    const { name, description, tags, emailList, descriptionGeneratedByAi, visibleToCreators } = req.body as {
+    const { name, description, tags, emailList, descriptionGeneratedByAi, visibleToCreators, hunterDomain } = req.body as {
       name?: string
       description?: string
       tags?: string[]
       emailList?: IncomingEmail[]
+      hunterDomain?: string
       descriptionGeneratedByAi?: boolean
       visibleToCreators?: boolean
     }
@@ -345,13 +403,32 @@ export async function createBrand(req: Request, res: Response) {
       description: description.trim(),
       tags: normalizedTags,
       emailList: emails,
+      creationSource: emails.some((email: any) => email.source === "hunter") ? "hunter" : "manual",
+      ...(emails.some((email: any) => email.source === "hunter") && hunterDomain ? { hunterDomain: String(hunterDomain).toLowerCase().trim() } : {}),
       creatorDirectoryVisibilityOverride: typeof visibleToCreators === "boolean" ? visibleToCreators : null,
       ...(descriptionGeneratedByAi === true ? { aiContext: { descriptionNeedsReview: true, descriptionHiddenFromCreators: true } } : {}),
     })
 
+    if (emails.some((email: any) => email.source === "hunter")) {
+      try {
+        await HunterAudit.create({
+          action: "brand_created",
+          domain: String(hunterDomain || "").trim().toLowerCase(),
+          brandId: createdDoc._id,
+          brandName: name.trim(),
+          resultCount: emails.filter((email: any) => email.source === "hunter").length,
+          newContacts: emails.filter((email: any) => email.source === "hunter").length,
+          successCount: emails.filter((email: any) => email.source === "hunter").length,
+          outcome: "success",
+          trigger: "manual",
+          actorUserId: String((req as any).user?._id || ""),
+        })
+      } catch (error: any) { console.warn("[hunter] brand import audit write failed:", error?.message || error) }
+    }
+
     const created = createdDoc.toObject()
 
-    return res.status(201).json(serializeBrand(created))
+    return res.status(201).json(serializeBrand(created, { includeBounced: true, includeHunterMetadata: true }))
   } catch {
     return res.status(500).json({ error: "Failed to create brand" })
   }
@@ -431,7 +508,16 @@ export async function updateBrand(req: Request, res: Response) {
 
     if (emailList) {
       try {
-        update.emailList = normalizeEmailList(emailList)
+        const normalized = normalizeEmailList(emailList)
+        const previous: any = await Brand.findById(req.params.id).select("emailList").lean()
+        const byEmail = new Map((previous?.emailList || []).map((row: any) => [String(row.email).toLowerCase(), row]))
+        update.emailList = normalized.map((row: any) => {
+          const old: any = byEmail.get(row.email)
+          // A routine edit to the manual form must not erase Hunter provenance
+          // or reset its retention clock; new Hunter metadata is accepted only
+          // when explicitly present in the admin request.
+          return old?.source === "hunter" && row.source !== "hunter" ? { ...row, ...old } : row
+        })
       } catch (e: any) {
         return res
           .status(400)
@@ -449,7 +535,7 @@ export async function updateBrand(req: Request, res: Response) {
       return res.status(404).json({ error: "Brand not found" })
     }
 
-    return res.json(serializeBrand(updated))
+    return res.json(serializeBrand(updated, { includeBounced: true, includeHunterMetadata: true }))
   } catch {
     return res.status(400).json({ error: "Invalid id" })
   }
