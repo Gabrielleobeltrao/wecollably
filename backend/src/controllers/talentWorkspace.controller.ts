@@ -1162,10 +1162,10 @@ export async function createTalentOffer(req: Request, res: Response) {
       managerUpdateAt: new Date(),
       adminEvents: [{ action: "created", actorUserId: managerId, actorType: "manager", at: new Date() }],
     })
-    void sendPushOnce(creatorId, `talent:offer:new:${idOf(offer._id)}`, "collabs", {
+    void sendPushOnce(creatorId, `talent:offer:new:${idOf(offer._id)}`, "talentOfferCreated", {
       title: kind === "paid" ? "A paid campaign is ready for your review" : "A PR offer is ready for your review",
       body: `${brandName}: ${title}`.slice(0, 150), url: "/talent/offers",
-    }, "talentOfferCreated").catch((error) => console.warn("[talent/offers] creator notification failed:", error?.message || error))
+    }).catch((error) => console.warn("[talent/offers] creator notification failed:", error?.message || error))
     return res.status(201).json({ ok: true, offer: serializeTalentOffer({ ...offer.toObject(), brandId: linkedBrand }) })
   } catch (error) {
     console.error("[talent/offers] create failed:", error)
@@ -1205,7 +1205,7 @@ export async function decideTalentOffer(req: Request, res: Response) {
       return res.status(latest ? 409 : 404).json({ error: latest?.status === "expired" ? "offer_expired" : latest ? "offer_already_decided" : "talent_offer_not_found" })
     }
     if (isManager) {
-      void sendPushOnce(idOf(offer.creatorUserId), `talent:offer:manager-decision:${idOf(offer._id)}:${decision}:${Date.now()}`, "collabs", {
+      void sendPushOnce(idOf(offer.creatorUserId), `talent:offer:manager-decision:${idOf(offer._id)}:${decision}:${Date.now()}`, "talentOfferManagerDecision", {
         title: decision === "approved" ? "Your manager accepted an offer for you" : decision === "cancelled" ? "Your manager cancelled an accepted offer" : "Your manager declined an offer for you",
         body: `${offer.brandName}: ${offer.title}`.slice(0, 150), url: "/talent/offers",
       }, "talentOfferManagerDecision").catch((error) => console.warn("[talent/offers] creator notification failed:", error?.message || error))
@@ -1373,11 +1373,11 @@ export async function updateTalentOfferDetails(req: Request, res: Response) {
     if (!updated) return res.status(404).json({ error: "talent_offer_not_found" })
     const creatorChanged = idOf(offer.creatorUserId) !== idOf(updated.creatorUserId)
     if (creatorChanged) {
-      void sendPushOnce(idOf(offer.creatorUserId), `talent:offer:reassigned:${idOf(updated._id)}:${new Date(updated.updatedAt).getTime()}`, "collabs", {
+      void sendPushOnce(idOf(offer.creatorUserId), `talent:offer:reassigned:${idOf(updated._id)}:${new Date(updated.updatedAt).getTime()}`, "talentOfferManagerDecision", {
         title: "An offer was reassigned by your manager", body: `${offer.brandName}: ${offer.title}`.slice(0, 150), url: "/talent/offers",
       }).catch((error) => console.warn("[talent/offers] previous creator notification failed:", error?.message || error))
     }
-    void sendPushOnce(idOf(updated.creatorUserId), `talent:offer:update:${idOf(updated._id)}:${new Date(updated.updatedAt).getTime()}`, "collabs", {
+    void sendPushOnce(idOf(updated.creatorUserId), `talent:offer:update:${idOf(updated._id)}:${new Date(updated.updatedAt).getTime()}`, "talentOfferManagerDecision", {
       title: fullEdit ? "Your offer details were updated" : "Your delivery details were updated",
       body: `${updated.brandName}: ${updated.title}`.slice(0, 150), url: "/talent/offers",
     }).catch((error) => console.warn("[talent/offers] update notification failed:", error?.message || error))
@@ -1406,7 +1406,7 @@ export async function markTalentOfferPaid(req: Request, res: Response) {
     offer.managerUpdateAt = new Date()
     offer.adminEvents.push(...legacyTalentOfferEvents(offer) as any, { action: "paid", actorUserId: new mongoose.Types.ObjectId(managerId), actorType: "manager", at: new Date() } as any)
     await offer.save()
-    void sendPushOnce(idOf(offer.creatorUserId), `talent:offer:paid:${idOf(offer._id)}:${new Date(offer.updatedAt).getTime()}`, "collabs", {
+    void sendPushOnce(idOf(offer.creatorUserId), `talent:offer:paid:${idOf(offer._id)}:${new Date(offer.updatedAt).getTime()}`, "talentOfferManagerDecision", {
       title: "Your campaign payment was marked as sent",
       body: `${offer.brandName}: ${offer.currency} ${Number(offer.creatorNetAmount || 0).toFixed(2)}`.slice(0, 150), url: "/talent/offers",
     }).catch((error) => console.warn("[talent/offers] payout notification failed:", error?.message || error))

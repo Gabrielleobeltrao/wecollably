@@ -3,6 +3,7 @@ import { adminWindowStart } from "../lib/adminDateRange.js"
 import mongoose from "mongoose"
 import { User } from "../models/user.js"
 import { TalentRelationship } from "../models/talentRelationship.js"
+import { parseScheduledPushAudience, resolveScheduledPushAudience } from "../services/scheduledPushAudience.js"
 import { AppNotificationAudit, PwaInstallation, WEB_PUSH_PREFERENCE_DEFAULTS, WebPushNotification, WebPushPreference, WebPushSubscription } from "../models/webPush.js"
 import { deliverPushToSubscriptions, getWebPushConfig } from "../services/webPush.js"
 import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
@@ -195,11 +196,11 @@ export async function getUserPushSettings(req: Request, res: Response) {
     affiliateAccessEnabled: isAffiliateAccessEnabled(user),
     talentUser: Boolean(talentUser),
     preferences: {
-      inbox: Boolean(savedPreferences?.inbox),
+      inbox: talentUser ? false : Boolean(savedPreferences?.inbox),
       collabs: savedPreferences?.collabs ?? WEB_PUSH_PREFERENCE_DEFAULTS.collabs,
-      usage: Boolean(savedPreferences?.usage),
-      billing: Boolean(savedPreferences?.billing),
-      affiliate: savedPreferences?.affiliate ?? WEB_PUSH_PREFERENCE_DEFAULTS.affiliate,
+      usage: talentUser ? false : Boolean(savedPreferences?.usage),
+      billing: talentUser ? false : Boolean(savedPreferences?.billing),
+      affiliate: talentUser ? false : savedPreferences?.affiliate ?? WEB_PUSH_PREFERENCE_DEFAULTS.affiliate,
       productUpdates: Boolean(savedPreferences?.productUpdates),
       talentOfferCreated: savedPreferences?.talentOfferCreated ?? WEB_PUSH_PREFERENCE_DEFAULTS.talentOfferCreated,
       talentOfferManagerDecision: savedPreferences?.talentOfferManagerDecision ?? WEB_PUSH_PREFERENCE_DEFAULTS.talentOfferManagerDecision,
@@ -210,7 +211,11 @@ export async function getUserPushSettings(req: Request, res: Response) {
 export async function updateUserPushPreferences(req: Request, res: Response) {
   const userId = String((req as any).user?._id || "")
   if (!userId) return res.status(401).json({ error: "unauthorized" })
-  const allowedKeys = Object.keys(WEB_PUSH_PREFERENCE_DEFAULTS) as Array<keyof typeof WEB_PUSH_PREFERENCE_DEFAULTS>
+  const talentUser = Boolean(await TalentRelationship.exists({ creatorUserId: userId, status: "active" }))
+  const allKeys = Object.keys(WEB_PUSH_PREFERENCE_DEFAULTS) as Array<keyof typeof WEB_PUSH_PREFERENCE_DEFAULTS>
+  const allowedKeys = talentUser
+    ? allKeys.filter(key => ["collabs", "productUpdates", "talentOfferCreated", "talentOfferManagerDecision"].includes(key))
+    : allKeys
   const updates: Partial<WebPushPreferences> = {}
   for (const key of allowedKeys) {
     if (key === "affiliate" && req.body?.[key] === undefined) continue
@@ -239,11 +244,11 @@ export async function updateUserPushPreferences(req: Request, res: Response) {
   }
   return res.json({
     preferences: {
-      inbox: Boolean(preferences?.inbox),
+      inbox: talentUser ? false : Boolean(preferences?.inbox),
       collabs: preferences?.collabs ?? WEB_PUSH_PREFERENCE_DEFAULTS.collabs,
-      usage: Boolean(preferences?.usage),
-      billing: Boolean(preferences?.billing),
-      affiliate: preferences?.affiliate ?? WEB_PUSH_PREFERENCE_DEFAULTS.affiliate,
+      usage: talentUser ? false : Boolean(preferences?.usage),
+      billing: talentUser ? false : Boolean(preferences?.billing),
+      affiliate: talentUser ? false : preferences?.affiliate ?? WEB_PUSH_PREFERENCE_DEFAULTS.affiliate,
       productUpdates: Boolean(preferences?.productUpdates),
       talentOfferCreated: preferences?.talentOfferCreated ?? WEB_PUSH_PREFERENCE_DEFAULTS.talentOfferCreated,
       talentOfferManagerDecision: preferences?.talentOfferManagerDecision ?? WEB_PUSH_PREFERENCE_DEFAULTS.talentOfferManagerDecision,
@@ -432,8 +437,10 @@ export async function sendAdminPush(req: Request, res: Response) {
   const title = String(req.body?.title || "").trim()
   const body = String(req.body?.body || "").trim()
   const url = String(req.body?.url || "/").trim() || "/"
+  const audience = parseScheduledPushAudience(req.body?.audience ?? {})
   if (!title || title.length > 70) return res.status(400).json({ error: "title_must_be_1_to_70_characters" })
   if (!body || body.length > 180) return res.status(400).json({ error: "body_must_be_1_to_180_characters" })
+  if (!audience) return res.status(400).json({ error: "invalid_push_audience" })
   let internalUrl: string
   try {
     const parsed = new URL(url, "https://wecollably.invalid")
@@ -445,14 +452,11 @@ export async function sendAdminPush(req: Request, res: Response) {
     return res.status(400).json({ error: "url_must_be_an_internal_path" })
   }
 
-  const productUpdatePreferences = await WebPushPreference.find({ productUpdates: true }).distinct("userId")
-  const subscriptions = productUpdatePreferences.length
-    ? await WebPushSubscription.find({ active: true, userId: { $in: productUpdatePreferences } }).lean()
-    : []
+  const { subscriptions } = await resolveScheduledPushAudience(audience)
   if (!subscriptions.length) return res.status(409).json({ error: "no_active_push_subscriptions" })
 
   const notification = await WebPushNotification.create({
-    title, body, url: internalUrl, status: "sending", target: "all_subscribed",
+    title, body, url: internalUrl, status: "sending", target: audience.accountTypes.length || audience.plans.length || audience.emails.length ? "filtered" : "all_subscribed", audience,
     subscriptions: subscriptions.length, createdBy: String((req as any).user?._id || ""),
   })
   try {

@@ -1,6 +1,7 @@
 import crypto from "crypto"
 import { Types } from "mongoose"
 import { User } from "../models/user.js"
+import { TalentRelationship } from "../models/talentRelationship.js"
 import { MarketingCampaign, MarketingSend, EmailTrigger } from "../models/marketing.js"
 import { getMailer } from "./mailer/index.js"
 import { injectOpenPixel, newTrackingId } from "./outreach.js"
@@ -181,6 +182,7 @@ export function validateRecipientFilter(input: unknown): string | null {
   if (filter.plans != null && (!Array.isArray(filter.plans) || filter.plans.some((plan: unknown) => typeof plan !== "string"))) {
     return "invalid_recipient_plans"
   }
+  if (filter.accountTypes != null && (!Array.isArray(filter.accountTypes) || filter.accountTypes.some((type: unknown) => !["talent_user", "talent_manager"].includes(String(type))))) return "invalid_recipient_account_types"
   for (const field of ["minDaysSinceSignup", "maxDaysSinceSignup"] as const) {
     const value = filter[field]
     if (value != null && value !== "" && (!Number.isFinite(Number(value)) || Number(value) < 0)) return "invalid_signup_age"
@@ -202,16 +204,26 @@ export function validateRecipientFilter(input: unknown): string | null {
   return null
 }
 
-export function buildRecipientQuery(filter: {
+export async function buildRecipientQuery(filter: {
   plans?: string[]
+  accountTypes?: Array<"talent_user" | "talent_manager">
   verifiedOnly?: boolean
   minDaysSinceSignup?: number | null
   maxDaysSinceSignup?: number | null
   signupAfter?: string | null
   signupBefore?: string | null
   emails?: string[]
-}): Record<string, any> {
+}): Promise<Record<string, any>> {
   const q: Record<string, any> = {}
+  if (Array.isArray(filter.accountTypes) && filter.accountTypes.length) {
+    const relationships = await TalentRelationship.find({ status: "active" }).select("managerUserId creatorUserId").lean()
+    const ids = new Set<string>()
+    for (const relationship of relationships as any[]) {
+      if (filter.accountTypes.includes("talent_user")) ids.add(String(relationship.creatorUserId))
+      if (filter.accountTypes.includes("talent_manager")) ids.add(String(relationship.managerUserId))
+    }
+    q._id = ids.size ? { $in: [...ids] } : { $exists: false }
+  }
   if (Array.isArray(filter.plans) && filter.plans.length > 0) {
     const selectedPlans = [...new Set(filter.plans)]
     const paidPlans = selectedPlans.filter(plan => plan !== "free")
@@ -318,7 +330,7 @@ export async function countRecipients(
   totalPages: number
   recipients: CampaignPreviewRecipient[]
 }> {
-  const q = buildRecipientQuery(filter)
+  const q = await buildRecipientQuery(filter)
   const domain = String(process.env.MAIL_FROM_DOMAIN || "").trim().toLowerCase().replace(/^@/, "")
   const includeWeCollabInbox = options.includeWeCollabInbox === true
   const excludedIds = [...new Set((options.excludedUserIds || []).filter((id) => Types.ObjectId.isValid(id)))]
@@ -428,7 +440,7 @@ export async function dispatchCampaign(campaignId: Types.ObjectId | string): Pro
     throw new Error(`campaign_status_${campaign.status}_cannot_send`)
   }
 
-  const recipientQuery = buildRecipientQuery(campaign.filter || {})
+  const recipientQuery = await buildRecipientQuery(campaign.filter || {})
   const excludedUserIds = Array.isArray(campaign.excludedUserIds)
     ? [...new Set<string>(campaign.excludedUserIds.map((id: unknown) => String(id)).filter((id: string) => Types.ObjectId.isValid(id)))].map((id: string) => new Types.ObjectId(id))
     : []
@@ -683,7 +695,7 @@ export async function dispatchTrigger(triggerId: Types.ObjectId | string): Promi
   if (!trigger.isActive) throw new Error("trigger_inactive")
 
   const cond = trigger.condition || {}
-  const q = buildRecipientQuery(trigger.filter || {})
+  const q = await buildRecipientQuery(trigger.filter || {})
   const now = Date.now()
   const dayMs = 86_400_000
   const cutoffAt = new Date(now - (cond.daysAfter || 1) * dayMs)

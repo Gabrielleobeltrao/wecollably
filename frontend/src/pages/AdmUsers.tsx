@@ -1231,7 +1231,7 @@ export default function AdmUsers() {
                         ["affiliate", "Creator code activity"],
                         ["productUpdates", "WeCollably™ updates"],
                         ["talentOfferCreated", "Talent offer created"],
-                        ["talentOfferManagerDecision", "Talent offer decision by manager"],
+                        ["talentOfferManagerDecision", "Talent campaign / PR updates"],
                       ]
                       const visiblePreferenceLabels = preferenceLabels.filter(([key]) => key !== "affiliate" || detail.affiliate.enabled)
                       return <><section className="rounded-2xl border border-[#e6e8ec] bg-white p-4 sm:p-5">

@@ -3060,6 +3060,16 @@ function FilterEditor({ filter, onChange, disabled, showSpecificRecipients = fal
         Verified users only
       </label>
 
+      <div className="flex flex-col gap-1.5">
+        <span className="text-[11px] font-semibold text-[#64748b]">Talent account type <span className="font-normal text-[#98a2b3]">(none selected = all account types)</span></span>
+        <div className="flex flex-wrap gap-1.5">
+          {([{ value: "talent_user", label: "Talent User" }, { value: "talent_manager", label: "Talent Manager" }] as const).map(option => {
+            const selected = (filter.accountTypes || []).includes(option.value)
+            return <button key={option.value} type="button" onClick={() => onChange({ ...filter, accountTypes: selected ? (filter.accountTypes || []).filter(item => item !== option.value) : [...(filter.accountTypes || []), option.value] })} disabled={disabled} aria-pressed={selected} className={`h-7 rounded-full border px-2.5 text-[10px] font-bold transition ${selected ? "border-[#5e51a8] bg-[#f7f3ff] text-[#5e51a8]" : "border-[#e6e8ec] bg-white text-[#98a2b3] hover:border-[#5e51a8]/40 hover:text-[#64748b]"}`}>{option.label}</button>
+          })}
+        </div>
+      </div>
+
       <div className="rounded-xl border border-[#e6e8ec] bg-white p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -3459,6 +3469,7 @@ function scheduledPushAudienceLabel(audience?: AdminScheduledPushAudience) {
   if (!audience) return "All opted-in app users"
   const parts: string[] = []
   if (audience.plans?.length) parts.push(audience.plans.map(plan => plan.toUpperCase()).join(", "))
+  if (audience.accountTypes?.length) parts.push(audience.accountTypes.map(type => type === "talent_user" ? "Talent Users" : "Talent Managers").join(", "))
   if (audience.signupWindow && audience.signupWindow !== "all") parts.push(`Joined in last ${audience.signupWindow.slice(0, -1)} days`)
   if (audience.verifiedOnly) parts.push("Verified email")
   if (audience.emails?.length) parts.push(`${audience.emails.length} selected account${audience.emails.length === 1 ? "" : "s"}`)
@@ -3478,7 +3489,7 @@ function AdminPushAutomationTab({ view, onError, onSuccess }: { view: "triggers"
   const [scheduledBody, setScheduledBody] = useState("")
   const [scheduledLocalTime, setScheduledLocalTime] = useState(() => dateTimeLocalInput(new Date(Date.now() + 60 * 60 * 1000)))
   const [scheduledTiming, setScheduledTiming] = useState<"now" | "15m" | "30m" | "40m" | "1h" | "custom">("1h")
-  const [scheduledAudience, setScheduledAudience] = useState<AdminScheduledPushAudience>({ plans: [], signupWindow: "all", verifiedOnly: false, emails: [] })
+  const [scheduledAudience, setScheduledAudience] = useState<AdminScheduledPushAudience>({ plans: [], accountTypes: [], signupWindow: "all", verifiedOnly: false, emails: [] })
   const [audiencePreview, setAudiencePreview] = useState<AdminScheduledPushAudiencePreview | null>(null)
   const [audiencePreviewLoading, setAudiencePreviewLoading] = useState(false)
   const [adminTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")
@@ -3597,7 +3608,7 @@ function AdminPushAutomationTab({ view, onError, onSuccess }: { view: "triggers"
       setScheduledBody("")
       setScheduledLocalTime(dateTimeLocalInput(new Date(Date.now() + 60 * 60 * 1000)))
       setScheduledTiming("1h")
-      setScheduledAudience({ plans: [], signupWindow: "all", verifiedOnly: false, emails: [] })
+      setScheduledAudience({ plans: [], accountTypes: [], signupWindow: "all", verifiedOnly: false, emails: [] })
       setAudiencePreview(null)
       setScheduledFormOpen(false)
       await refreshScheduledAlerts()
@@ -3671,6 +3682,12 @@ function AdminPushAutomationTab({ view, onError, onSuccess }: { view: "triggers"
               <div className="mb-1.5 text-[9px] font-bold uppercase tracking-wider text-[#64748b]">Plan <span className="font-medium normal-case tracking-normal text-[#98a2b3]">(none selected = all)</span></div>
               <div className="flex flex-wrap gap-1.5">
                 {PLAN_OPTIONS.map(plan => <button key={plan} type="button" aria-pressed={scheduledAudience.plans.includes(plan)} onClick={() => toggleScheduledPlan(plan)} className={`h-7 rounded-full border px-2.5 text-[9px] font-bold uppercase tracking-wider transition ${scheduledAudience.plans.includes(plan) ? "border-[#5e51a8] bg-[#f7f3ff] text-[#5e51a8]" : "border-[#e6e8ec] bg-white text-[#98a2b3] hover:border-[#5e51a8]/40 hover:text-[#64748b]"}`}>{plan}</button>)}
+              </div>
+            </div>
+            <div>
+              <div className="mb-1.5 text-[9px] font-bold uppercase tracking-wider text-[#64748b]">Talent account type <span className="font-medium normal-case tracking-normal text-[#98a2b3]">(none = any)</span></div>
+              <div className="flex flex-wrap gap-1.5">
+                {([{ value: "talent_user", label: "Talent User" }, { value: "talent_manager", label: "Talent Manager" }] as const).map(option => <button key={option.value} type="button" aria-pressed={scheduledAudience.accountTypes.includes(option.value)} onClick={() => setScheduledAudience(current => ({ ...current, accountTypes: current.accountTypes.includes(option.value) ? current.accountTypes.filter(item => item !== option.value) : [...current.accountTypes, option.value] }))} className={`h-7 rounded-full border px-2.5 text-[9px] font-bold transition ${scheduledAudience.accountTypes.includes(option.value) ? "border-[#5e51a8] bg-[#f7f3ff] text-[#5e51a8]" : "border-[#e6e8ec] bg-white text-[#98a2b3] hover:border-[#5e51a8]/40"}`}>{option.label}</button>)}
               </div>
             </div>
             <label className="block text-[9px] font-bold uppercase tracking-wider text-[#64748b]">Signup date
@@ -4007,6 +4024,7 @@ function AdminPushTab({ onError, onSuccess }: { onError: (message: string) => vo
   const [title, setTitle] = useState("")
   const [body, setBody] = useState("")
   const [url, setUrl] = useState("/")
+  const [audience, setAudience] = useState<AdminScheduledPushAudience>({ plans: [], accountTypes: [], signupWindow: "all", verifiedOnly: false, emails: [] })
 
   async function refreshPush() {
     setLoading(true)
@@ -4020,14 +4038,19 @@ function AdminPushTab({ onError, onSuccess }: { onError: (message: string) => vo
   async function submit(event: React.FormEvent) {
     event.preventDefault()
     if (!overview?.activeSubscriptions) return
-    const confirmed = window.confirm(`Send this push notification to ${overview.activeSubscriptions} opted-in device${overview.activeSubscriptions === 1 ? "" : "s"}?`)
+    let matched: AdminScheduledPushAudiencePreview
+    try { matched = await previewScheduledPushAudience(audience) }
+    catch (error: any) { onError(error?.message || "Could not check push audience"); return }
+    if (!matched.devices) { onError("No opted-in devices match this audience."); return }
+    const confirmed = window.confirm(`Send this push notification to ${matched.accounts} accounts (${matched.devices} opted-in devices)?`)
     if (!confirmed) return
     setSending(true)
     try {
-      const result = await sendAdminPushNotification({ title, body, url })
+      const result = await sendAdminPushNotification({ title, body, url, audience })
       onSuccess(`Push sent: accepted by ${result.accepted} of ${result.subscriptions} devices${result.failed ? ` · ${result.failed} failed` : ""}.`)
       setTitle("")
       setBody("")
+      setAudience({ plans: [], accountTypes: [], signupWindow: "all", verifiedOnly: false, emails: [] })
       await refreshPush()
     } catch (error: any) { onError(error?.message || "Could not send push notification") }
     finally { setSending(false) }
@@ -4064,7 +4087,17 @@ function AdminPushTab({ onError, onSuccess }: { onError: (message: string) => vo
 
     <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(280px,0.8fr)]">
       <form onSubmit={event => void submit(event)} className="rounded-2xl border border-[#e6e8ec] bg-white p-4 sm:p-5">
-        <div className="mb-4"><h3 className="text-sm font-bold text-[#2f2b54]">Compose a push</h3><p className="mt-1 text-[11px] text-[#64748b]">Audience: devices that opted into WeCollably™ updates ({overview?.activeSubscriptions ?? 0}).</p></div>
+        <div className="mb-4"><h3 className="text-sm font-bold text-[#2f2b54]">Compose a push</h3><p className="mt-1 text-[11px] text-[#64748b]">Only active devices that opted into WeCollably™ updates and match the filters receive it.</p></div>
+        <div className="mb-3 rounded-xl border border-[#e6e8ec] bg-[#fafbfc] p-3">
+          <div className="text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Audience filters</div>
+          <div className="mt-2 text-[9px] font-bold uppercase tracking-wider text-[#64748b]">Plan</div>
+          <div className="mt-1 flex flex-wrap gap-1.5">{PLAN_OPTIONS.map(plan => <button key={plan} type="button" aria-pressed={audience.plans.includes(plan)} onClick={() => setAudience(current => ({ ...current, plans: current.plans.includes(plan) ? current.plans.filter(item => item !== plan) : [...current.plans, plan] }))} className={`h-7 rounded-full border px-2.5 text-[9px] font-bold uppercase ${audience.plans.includes(plan) ? "border-[#5e51a8] bg-[#f7f3ff] text-[#5e51a8]" : "border-[#e6e8ec] bg-white text-[#98a2b3]"}`}>{plan}</button>)}</div>
+          <div className="mt-2 text-[9px] font-bold uppercase tracking-wider text-[#64748b]">Talent account type</div>
+          <div className="mt-1 flex flex-wrap gap-1.5">{([{ value: "talent_user", label: "Talent User" }, { value: "talent_manager", label: "Talent Manager" }] as const).map(option => <button key={option.value} type="button" aria-pressed={audience.accountTypes.includes(option.value)} onClick={() => setAudience(current => ({ ...current, accountTypes: current.accountTypes.includes(option.value) ? current.accountTypes.filter(item => item !== option.value) : [...current.accountTypes, option.value] }))} className={`h-7 rounded-full border px-2.5 text-[9px] font-bold ${audience.accountTypes.includes(option.value) ? "border-[#5e51a8] bg-[#f7f3ff] text-[#5e51a8]" : "border-[#e6e8ec] bg-white text-[#98a2b3]"}`}>{option.label}</button>)}</div>
+          <div className="mt-2 text-[9px] font-bold uppercase tracking-wider text-[#64748b]">Specific accounts <span className="font-medium normal-case text-[#98a2b3]">(optional, up to 100)</span></div>
+          <div className="mt-1"><AccountMultiSelect selectedEmails={audience.emails} onChange={emails => setAudience(current => ({ ...current, emails }))} maxSelected={100} placeholder="Search by account name or email…" /></div>
+          <p className="mt-1 text-[9px] text-[#98a2b3]">Enabled filters combine. Leave them empty to target every opted-in account.</p>
+        </div>
         <label className="mb-3 block text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Title <span className="float-right font-medium normal-case tracking-normal text-[#98a2b3]">{title.length}/70</span><input required maxLength={70} value={title} onChange={event => setTitle(event.target.value)} placeholder="A quick update from WeCollably™" className="mt-1.5 h-10 w-full rounded-xl border border-[#e6e8ec] px-3 text-sm font-medium normal-case tracking-normal text-[#2f2b54] outline-none placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50" /></label>
         <label className="mb-3 block text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Message <span className="float-right font-medium normal-case tracking-normal text-[#98a2b3]">{body.length}/180</span><textarea required maxLength={180} rows={3} value={body} onChange={event => setBody(event.target.value)} placeholder="Tell creators what’s new…" className="mt-1.5 w-full resize-y rounded-xl border border-[#e6e8ec] px-3 py-2.5 text-sm font-medium normal-case tracking-normal text-[#2f2b54] outline-none placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50" /></label>
         <label className="mb-4 block text-[10px] font-bold uppercase tracking-wider text-[#64748b]">Open this page<input value={url} onChange={event => setUrl(event.target.value)} placeholder="/" className="mt-1.5 h-10 w-full rounded-xl border border-[#e6e8ec] px-3 text-sm font-medium normal-case tracking-normal text-[#2f2b54] outline-none placeholder:text-[#98a2b3] focus:border-[#5e51a8]/50" /><span className="mt-1 block font-medium normal-case tracking-normal text-[#98a2b3]">Use an internal path, such as /inbox.</span></label>

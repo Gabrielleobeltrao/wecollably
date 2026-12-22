@@ -66,7 +66,7 @@ const WebPushAlertSchema = new Schema(
   {
     userId: { type: String, required: true },
     eventKey: { type: String, required: true },
-    category: { type: String, enum: ["inbox", "collabs", "usage", "billing", "affiliate", "productUpdates"], required: true },
+    category: { type: String, enum: ["inbox", "collabs", "usage", "billing", "affiliate", "productUpdates", "talentOfferCreated", "talentOfferManagerDecision"], required: true },
   },
   { timestamps: true, collection: "webPushAlerts" },
 )
@@ -81,7 +81,8 @@ const WebPushNotificationSchema = new Schema(
     body: { type: String, required: true, trim: true },
     url: { type: String, default: "/" },
     status: { type: String, enum: ["sending", "sent", "partial", "failed"], default: "sending", index: true },
-    target: { type: String, enum: ["all_subscribed"], default: "all_subscribed" },
+    target: { type: String, enum: ["all_subscribed", "filtered"], default: "all_subscribed" },
+    audience: { type: Schema.Types.Mixed, default: () => ({}) },
     subscriptions: { type: Number, default: 0 },
     accepted: { type: Number, default: 0 },
     failed: { type: Number, default: 0 },
@@ -105,7 +106,7 @@ const AppNotificationAuditSchema = new Schema(
     actorUserId: { type: String, default: "" },
     eventKey: { type: String, default: undefined },
     source: { type: String, enum: ["automatic", "admin_broadcast", "scheduled", "account", "popup", ""], default: "" },
-    category: { type: String, enum: ["inbox", "collabs", "usage", "billing", "affiliate", "productUpdates", ""], default: "" },
+    category: { type: String, enum: ["inbox", "collabs", "usage", "billing", "affiliate", "productUpdates", "talentOfferCreated", "talentOfferManagerDecision", ""], default: "" },
     title: { type: String, default: "", maxlength: 70 },
     body: { type: String, default: "", maxlength: 180 },
     url: { type: String, default: "", maxlength: 500 },

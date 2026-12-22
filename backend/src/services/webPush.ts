@@ -1,12 +1,13 @@
 import webpush from "web-push"
 import { PLAN_LIMITS, User } from "../models/user.js"
+import { TalentRelationship } from "../models/talentRelationship.js"
 import { getQuotaPeriodKey } from "../lib/quotaPeriod.js"
 import { getBillableEmailUsage, hasActiveTalentUserEmailAccess } from "./emailQuotaUsage.js"
 import { AppNotificationAudit, WEB_PUSH_PREFERENCE_DEFAULTS, WebPushAlert, WebPushPreference, WebPushSubscription } from "../models/webPush.js"
 import { SystemPopupConfig } from "../models/systemPopup.js"
 import { getPublicApiBaseUrl } from "./publicApiUrl.js"
 
-export type WebPushCategory = "inbox" | "collabs" | "usage" | "billing" | "affiliate" | "productUpdates"
+export type WebPushCategory = keyof typeof WEB_PUSH_PREFERENCE_DEFAULTS
 export type WebPushPreferences = Record<keyof typeof WEB_PUSH_PREFERENCE_DEFAULTS, boolean>
 
 export const DEFAULT_WEB_PUSH_PREFERENCES: WebPushPreferences = { ...WEB_PUSH_PREFERENCE_DEFAULTS }
@@ -180,6 +181,9 @@ export async function sendPushOnce(
   preferenceKey: keyof typeof WEB_PUSH_PREFERENCE_DEFAULTS = category,
 ) {
   if (!getWebPushConfig().configured) return
+  // Talent Users do not have a creator inbox. Talent-managed brand replies
+  // are routed to the manager, so don't send unrelated inbox pushes to them.
+  if (category === "inbox" && await TalentRelationship.exists({ creatorUserId: userId, status: "active" })) return
   const usageMatch = eventKey.match(/^usage:(email|ai):.*:(70|90|100)$/)
   const notificationControlKey = usageMatch
     ? `${usageMatch[1]}_usage_${usageMatch[2]}`

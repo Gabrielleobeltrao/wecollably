@@ -631,6 +631,7 @@ export type AdminScheduledPushAlert = {
 
 export type AdminScheduledPushAudience = {
   plans: PlanName[]
+  accountTypes: Array<"talent_user" | "talent_manager">
   signupWindow: "all" | "7d" | "30d" | "90d"
   verifiedOnly: boolean
   emails: string[]
@@ -768,7 +769,7 @@ export async function getAdminPushOverview(window?: AdminNotificationWindow): Pr
   return data as AdminPushOverview
 }
 
-export async function sendAdminPushNotification(payload: { title: string; body: string; url?: string }): Promise<{
+export async function sendAdminPushNotification(payload: { title: string; body: string; url?: string; audience: AdminScheduledPushAudience }): Promise<{
   id: string; status: AdminPushLog["status"]; subscriptions: number; accepted: number; failed: number; expired: number
 }> {
   const res = await apiFetch(`${BASE_URL}/admin/push/send`, {
@@ -4943,6 +4944,7 @@ export async function syncSocial(platform: SocialPlatform) {
 // =============================================================
 export type MarketingRecipientFilter = {
   plans?: PlanName[]
+  accountTypes?: Array<"talent_user" | "talent_manager">
   verifiedOnly?: boolean
   minDaysSinceSignup?: number | null
   maxDaysSinceSignup?: number | null

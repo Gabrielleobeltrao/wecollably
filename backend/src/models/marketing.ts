@@ -17,6 +17,7 @@ import { Schema, model, InferSchemaType } from "mongoose"
 const RecipientFilterSchema = new Schema(
   {
     plans:              { type: [String], default: [] },
+    accountTypes:       { type: [String], enum: ["talent_user", "talent_manager"], default: [] },
     verifiedOnly:       { type: Boolean,  default: false },
     minDaysSinceSignup: { type: Number,   default: null },
     maxDaysSinceSignup: { type: Number,   default: null },
