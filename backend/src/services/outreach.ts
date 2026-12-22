@@ -551,13 +551,17 @@ export async function startOutreach(input: StartOutreachInput) {
     userId: input.userId,
     brandEmail,
     deletedAt: null,
+    ...(input.sentByTalentManagerUserId ? {
+      talentManagerPrivate: true,
+      talentManagerUserId: new mongoose.Types.ObjectId(input.sentByTalentManagerUserId),
+    } : {}),
   }
   if (!internal) conversationScope.brandId = input.brandId
   let conv: any = await Conversation.findOne(conversationScope).sort({ lastMessageAt: -1 })
   // Reuse a legacy unassociated thread once, then attach it to the brand. This
   // keeps old conversations intact while preventing two directory brands that
   // share an agency mailbox from overwriting each other's brand association.
-  if (!conv && !internal) {
+  if (!conv && !internal && !input.sentByTalentManagerUserId) {
     conv = await Conversation.findOne({ userId: input.userId, brandEmail, brandId: null, deletedAt: null }).sort({ lastMessageAt: -1 })
   }
   let createdConversation = false
