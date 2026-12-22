@@ -11,6 +11,7 @@ import { buildSocialVars } from "../lib/socialTemplateVars.js"
 import { buildTalentCreatorTemplateVars } from "../lib/talentTemplateVars.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
 import { isPlatformEmailAddress } from "../services/internalEmail.js"
+import { outboundMessageActorFields } from "../services/emailContext.js"
 import { recordAcceptedFollowupUsage } from "../services/followupSendAccounting.js"
 import {
   assertQueuedEmailWithinQuota,
@@ -565,6 +566,7 @@ async function processOneConversation(conv: any) {
   const msg = await getOrCreateFollowupMessage(providerIdempotencyKey, {
     conversationId: conv._id,
     userId:         conv.userId,
+    ...outboundMessageActorFields(conv.userId, lastOutbound.sentByTalentManagerUserId || (conv.talentManagerPrivate ? conv.talentManagerUserId : undefined)),
     direction:      "outbound",
     fromAddress,
     fromName,
@@ -762,6 +764,7 @@ async function processOneOnr(conv: any) {
   const providerIdempotencyKey = `opened-noreply/${String(conv._id)}`
   const msg = await getOrCreateFollowupMessage(providerIdempotencyKey, {
     conversationId: conv._id, userId: conv.userId, direction: "outbound",
+    ...outboundMessageActorFields(conv.userId, lastOutbound.sentByTalentManagerUserId || (conv.talentManagerPrivate ? conv.talentManagerUserId : undefined)),
     fromAddress, fromName, toAddress: conv.brandEmail, subject,
     html: trackedHtml, text: "", provider: "resend",
     providerReplyTo: conv.replyAddress,

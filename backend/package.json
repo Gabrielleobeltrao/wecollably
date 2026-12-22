@@ -10,6 +10,7 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "test": "tsx --test test/*.test.ts",
+    "migrate:email-context": "node dist/scripts/migrateEmailContext.js",
     "migrate:legacy-talent-outreach": "node dist/scripts/migrateLegacyTalentOutreach.js",
     "migrate:affiliate-withdrawals": "tsx src/scripts/migrateAffiliateWithdrawals.ts",
     "migrate:platform-email-handles": "tsx src/scripts/migratePlatformEmailHandles.ts",

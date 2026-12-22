@@ -4,6 +4,9 @@ const MessageSchema = new Schema(
   {
     conversationId: { type: Schema.Types.ObjectId, ref: "Conversation", required: true, index: true },
     userId:         { type: Schema.Types.ObjectId, ref: "User", required: true },
+    // Stable actor ID: owner for Creator sends, manager for delegated Talent
+    // sends, null for inbound messages. Keep the legacy Talent field populated.
+    actorUserId: { type: Schema.Types.ObjectId, ref: "User", default: null, index: true },
     // The creator remains the message owner; this records the manager who sent
     // it through an explicitly authorized Talent relationship.
     sentByTalentManagerUserId: { type: Schema.Types.ObjectId, ref: "User", default: null, index: true },
@@ -109,6 +112,7 @@ MessageSchema.index({ conversationId: 1, direction: 1, firstOpenAt: -1, createdA
 MessageSchema.index({ userId: 1, createdAt: -1 })
 MessageSchema.index({ userId: 1, direction: 1, createdAt: 1 })
 MessageSchema.index({ userId: 1, direction: 1, _id: 1 })
+MessageSchema.index({ sentByTalentManagerUserId: 1, userId: 1, direction: 1, createdAt: -1 })
 MessageSchema.index({ messageId: 1 })
 MessageSchema.index({ toAddress: 1, provider: 1, direction: 1, status: 1, updatedAt: -1 })
 MessageSchema.index({ "openEvents.ip": 1, "openEvents.at": -1 })
