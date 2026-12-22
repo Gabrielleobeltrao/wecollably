@@ -91,29 +91,20 @@ async function getActivityByCreator(creatorIds: string[], managerId?: string | s
     .map((id) => new mongoose.Types.ObjectId(id))
   const managerScoped = managerId !== undefined
   if (managerScoped && !managerIds.length) return empty
+  const talentConversationIds = managerScoped ? [...new Map((await Promise.all([
+    Conversation.distinct("_id", { userId: { $in: objectIds }, talentManagerPrivate: true, talentManagerUserId: { $in: managerIds }, deletedAt: null }),
+    Message.distinct("conversationId", { userId: { $in: objectIds }, sentByTalentManagerUserId: { $in: managerIds }, direction: "outbound" }),
+  ])).flat().map((id: any) => [idOf(id), id])).values()] : []
   const messagePipeline: any[] = [
-    { $match: { userId: { $in: objectIds }, direction: { $in: ["inbound", "outbound"] }, status: { $nin: ["failed", "bounced"] } } },
+    { $match: { userId: { $in: objectIds }, direction: { $in: ["inbound", "outbound"] }, status: { $nin: ["failed", "bounced"] }, ...(managerScoped ? { conversationId: { $in: talentConversationIds } } : {}) } },
   ]
-  if (managerScoped) {
-    messagePipeline.push(
-      { $lookup: { from: "conversations", localField: "conversationId", foreignField: "_id", as: "conversation" } },
-      { $unwind: { path: "$conversation", preserveNullAndEmptyArrays: true } },
-      // Talent sends are attributed by stable account IDs. Older delegated
-      // sends may not have the private-thread flag, so include messages
-      // explicitly stamped with the manager ID as well.
-      { $match: { $or: [
-        { "conversation.talentManagerPrivate": true, "conversation.talentManagerUserId": { $in: managerIds }, "conversation.deletedAt": null },
-        { direction: "outbound", sentByTalentManagerUserId: { $in: managerIds } },
-      ] } },
-    )
-  }
   messagePipeline.push(
     { $group: { _id: { userId: "$userId", direction: "$direction" }, count: { $sum: 1 }, lastAt: { $max: "$createdAt" } } },
   )
   const [messages, conversations, delegatedSends] = await Promise.all([
     Message.aggregate(messagePipeline),
     Conversation.aggregate([
-      { $match: { userId: { $in: objectIds }, deletedAt: null, ...(managerScoped ? { talentManagerPrivate: true, talentManagerUserId: { $in: managerIds } } : {}) } },
+      { $match: { userId: { $in: objectIds }, deletedAt: null, ...(managerScoped ? { _id: { $in: talentConversationIds } } : {}) } },
       { $group: { _id: "$userId", activeConversations: { $sum: { $cond: [{ $in: ["$status", ["open", "replied"]] }, 1, 0] } }, unreadConversations: { $sum: { $cond: [{ $gt: ["$unreadCount", 0] }, 1, 0] } }, lastAt: { $max: "$lastMessageAt" } } },
     ]),
     managerScoped ? Message.aggregate([
@@ -156,7 +147,10 @@ async function getTalentBrandContacts(creatorId: string, managerIds: string[]) {
     } },
     { $lookup: { from: "conversations", localField: "conversationId", foreignField: "_id", as: "conversation" } },
     { $unwind: "$conversation" },
-    { $match: { "conversation.userId": creatorObjectId, "conversation.talentManagerPrivate": true, "conversation.talentManagerUserId": { $in: managerObjectIds }, "conversation.deletedAt": null, "conversation.brandId": { $ne: null } } },
+    { $match: { "conversation.userId": creatorObjectId, "conversation.deletedAt": null, "conversation.brandId": { $ne: null }, $or: [
+      { "conversation.talentManagerPrivate": true, "conversation.talentManagerUserId": { $in: managerObjectIds } },
+      { sentByTalentManagerUserId: { $in: managerObjectIds } },
+    ] } },
     { $group: {
       _id: "$conversation.brandId",
       firstContactAt: { $min: { $ifNull: ["$sentAt", "$createdAt"] } },
