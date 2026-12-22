@@ -14,6 +14,7 @@ import { invalidateInboxSummary } from "./inboxSummary.js"
 import { deliverInternalEmail, isPlatformEmailAddress, stripInternalOpenPixel } from "./internalEmail.js"
 import { uploadAttachment } from "./attachmentStorage.js"
 import { isCreatorWorkspaceAccount } from "./creatorPlanEntitlement.js"
+import { conversationWorkspaceFields, outboundMessageActorFields } from "./emailContext.js"
 import {
   assertEmailQuotaAvailable,
   assertQueuedEmailWithinQuota,
@@ -244,6 +245,7 @@ export async function startCustomEmail(input: {
   const fromAddress = `${localPart}@${MAIL_FROM_DOMAIN}`
   const fromName = [user.firstName, user.lastName].filter(Boolean).join(" ").trim()
   const replyAddress = `creator-${replyToken}@${MAIL_FROM_DOMAIN}`
+  const ownership = conversationWorkspaceFields(input.sentByTalentManagerUserId)
 
   // brandId: null indica conv manual. UI mostra `brandEmail` como display.
   const now = new Date()
@@ -255,7 +257,7 @@ export async function startCustomEmail(input: {
   if (!conv) {
     conv = await Conversation.create({
       userId:        input.userId,
-      ...(input.sentByTalentManagerUserId ? { talentManagerPrivate: true, talentManagerUserId: new mongoose.Types.ObjectId(input.sentByTalentManagerUserId) } : {}),
+      ...ownership,
       brandId:       null,
       brandEmail:    toEmail,
       replyAddress,
@@ -273,7 +275,7 @@ export async function startCustomEmail(input: {
   const msg = await Message.create({
     conversationId: conv._id,
     userId:         input.userId,
-    ...(input.sentByTalentManagerUserId ? { sentByTalentManagerUserId: new mongoose.Types.ObjectId(input.sentByTalentManagerUserId) } : {}),
+    ...outboundMessageActorFields(input.userId, input.sentByTalentManagerUserId),
     direction:      "outbound",
     fromAddress,
     fromName,
@@ -547,14 +549,15 @@ export async function startOutreach(input: StartOutreachInput) {
 
   // Cria a conversation antes do envio pra que mesmo se o provider falhar
   // a thread fique persistida com a Message em status "failed".
+  const ownership = conversationWorkspaceFields(input.sentByTalentManagerUserId)
   const conversationScope: Record<string, unknown> = {
     userId: input.userId,
     brandEmail,
     deletedAt: null,
     ...(input.sentByTalentManagerUserId ? {
       talentManagerPrivate: true,
-      talentManagerUserId: new mongoose.Types.ObjectId(input.sentByTalentManagerUserId),
-    } : {}),
+      talentManagerUserId: ownership.talentManagerUserId,
+    } : { talentManagerPrivate: { $ne: true } }),
   }
   if (!internal) conversationScope.brandId = input.brandId
   let conv: any = await Conversation.findOne(conversationScope).sort({ lastMessageAt: -1 })
@@ -562,12 +565,13 @@ export async function startOutreach(input: StartOutreachInput) {
   // keeps old conversations intact while preventing two directory brands that
   // share an agency mailbox from overwriting each other's brand association.
   if (!conv && !internal && !input.sentByTalentManagerUserId) {
-    conv = await Conversation.findOne({ userId: input.userId, brandEmail, brandId: null, deletedAt: null }).sort({ lastMessageAt: -1 })
+    conv = await Conversation.findOne({ userId: input.userId, brandEmail, brandId: null, deletedAt: null, talentManagerPrivate: { $ne: true } }).sort({ lastMessageAt: -1 })
   }
   let createdConversation = false
   if (!conv) {
     conv = await Conversation.create({
       ...conversationScope,
+      ...ownership,
       brandId:       internal ? null : input.brandId,
       replyAddress,
       replyToken,
@@ -595,7 +599,7 @@ export async function startOutreach(input: StartOutreachInput) {
   const msg = await Message.create({
     conversationId: conv._id,
     userId:         input.userId,
-    ...(input.sentByTalentManagerUserId ? { sentByTalentManagerUserId: new mongoose.Types.ObjectId(input.sentByTalentManagerUserId) } : {}),
+    ...outboundMessageActorFields(input.userId, input.sentByTalentManagerUserId),
     direction:      "outbound",
     fromAddress,
     fromName,

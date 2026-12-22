@@ -20,6 +20,7 @@ import { notifyUsageThresholdAlerts } from "../services/webPush.js"
 import { getPublicApiBaseUrl } from "../services/publicApiUrl.js"
 import { isBusinessFeatureEnabled } from "../middleware/requireBusinessFeature.js"
 import { deliverInternalEmail, isPlatformEmailAddress } from "../services/internalEmail.js"
+import { outboundMessageActorFields } from "../services/emailContext.js"
 import { getAiTeamCollabIdentity } from "../services/aiTeamCatalog.js"
 function getUserId(req: Request): string {
   return String((req as any).user?._id || "")
@@ -1059,7 +1060,7 @@ export async function replyToConversationHandler(req: Request, res: Response) {
     msg = await Message.create({
     conversationId: conv._id,
     userId,
-    ...((req as any).talentActorUserId && mongoose.isValidObjectId(String((req as any).talentActorUserId)) ? { sentByTalentManagerUserId: new mongoose.Types.ObjectId(String((req as any).talentActorUserId)) } : {}),
+    ...outboundMessageActorFields(userId, (req as any).talentActorUserId),
     direction:  "outbound",
     fromAddress,
     fromName,

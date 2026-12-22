@@ -12,6 +12,9 @@ const FollowupStepSchema = new Schema(
 const ConversationSchema = new Schema(
   {
     userId:  { type: Schema.Types.ObjectId, ref: "User",  required: true },
+    // Canonical ownership workspace. Legacy Talent rows are backfilled from
+    // talentManagerPrivate; this is additive during the compatibility period.
+    workspaceType: { type: String, enum: ["creator", "talent"], default: "creator", index: true },
     // Talent sends belong to the creator identity but are private to the
     // assigned manager and must stay out of the creator Inbox and AI context.
     talentManagerPrivate: { type: Boolean, default: false, index: true },
@@ -103,6 +106,7 @@ ConversationSchema.index({ userId: 1, lastMessageAt: -1 })
 ConversationSchema.index({ userId: 1, deletedAt: 1, lastMessageAt: -1, _id: -1 })
 ConversationSchema.index({ userId: 1, brandId: 1 })
 ConversationSchema.index({ userId: 1, status: 1, lastMessageAt: -1 })
+ConversationSchema.index({ userId: 1, talentManagerPrivate: 1, talentManagerUserId: 1, deletedAt: 1, lastMessageAt: -1, _id: -1 })
 
 export type ConversationDoc = InferSchemaType<typeof ConversationSchema> & {
   _id: Types.ObjectId

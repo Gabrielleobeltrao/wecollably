@@ -1,4 +1,6 @@
-// models/emailLog.ts
+// Legacy-only storage for pre-Message email records. New sends must use
+// Conversation/Message (or the dedicated Business/Admin models); this model is
+// retained because replyWebhook/tracking still resolve historical records.
 import { Schema, model, InferSchemaType } from "mongoose"
 
 const EmailLogSchema = new Schema(
