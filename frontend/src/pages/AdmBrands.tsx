@@ -584,8 +584,8 @@ export default function AdmBrands() {
     try { cache = await getAdminHunterDomainCache(company.domain) }
     catch (error: any) { setToast({ type: "error", message: error?.message || "Could not check the Hunter cache." }); return }
     const confirmed = window.confirm(cache.cached
-      ? `WeCollab has a recent Hunter result for ${company.domain}. Reuse it without another Hunter lookup? The cached data expires ${cache.expiresAt ? new Date(cache.expiresAt).toLocaleDateString() : "within 90 days"}.`
-      : `Hunter will run a paid Domain Search for ${company.domain}. Hunter credits may be used depending on your account plan. Continue?`)
+      ? `WeCollab has a recent U.S.-filtered Hunter result for ${company.domain}. Reuse it without another Hunter lookup? The cached data expires ${cache.expiresAt ? new Date(cache.expiresAt).toLocaleDateString() : "within 90 days"}.`
+      : `Hunter will run a paid Domain Search for U.S.-located contacts at ${company.domain}. Hunter credits may be used depending on your account plan. Role-based addresses without U.S. location data may not appear. Continue?`)
     if (!confirmed) return
     setHunterBusy(true)
     try {
@@ -1454,7 +1454,7 @@ export default function AdmBrands() {
                   <input value={hunterQuery} onChange={event => setHunterQuery(event.target.value)} placeholder="Search brands, e.g. skincare brands in the US" className="min-w-0 flex-1 h-11 rounded-xl border border-[#dedce8] px-3 text-sm text-[#2f2b54] outline-none focus:border-[#8176b8]" />
                   <button disabled={hunterBusy || !hunterStatus?.configured} className="h-11 rounded-xl px-4 bg-[#2f2b54] text-white text-sm font-bold disabled:opacity-50">{hunterBusy ? "Searching…" : "Search"}</button>
                 </form>
-                <p className="mt-2 text-[11px] text-[#7b7890]">Category suggestions refresh daily using structured filters. Free-text searches use Hunter’s monthly AI Discover allowance. Neither step fetches email addresses.</p>
+                <p className="mt-2 text-[11px] text-[#7b7890]">Category suggestions refresh daily using structured filters. Free-text searches use Hunter’s monthly AI Discover allowance. Contact searches only return people located in the U.S.</p>
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto p-5">
                 {hunterCatalogMode && <div className="mb-4">
@@ -1478,7 +1478,7 @@ export default function AdmBrands() {
                   {hunterCatalogMode && hunterCatalogCategory === "all" && hunterCompanies.length > 6 && !hunterCatalogShowAll && <button type="button" onClick={() => setHunterCatalogShowAll(true)} className="mt-3 w-full rounded-xl border border-[#e8e6ee] py-2 text-xs font-bold text-[#51458c] hover:bg-[#faf9fd]">See all {hunterCompanies.length} suggestions</button>}
                 </>}
               </div>
-              <footer className="border-t border-[#eceaf3] px-5 py-3 text-[11px] text-[#777489]">Only marketing, communications, PR, partnerships, creator and relevant public media contacts are kept. New contacts for existing brands go to approval first.</footer>
+              <footer className="border-t border-[#eceaf3] px-5 py-3 text-[11px] text-[#777489]">Only verified marketing, communications, PR, partnerships, creator and relevant public media contacts located in the U.S. are kept. Role-based addresses without location data may not appear. New contacts for existing brands go to approval first.</footer>
             </section>
           </div>
         </Portal>

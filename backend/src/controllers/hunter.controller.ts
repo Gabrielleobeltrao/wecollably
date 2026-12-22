@@ -7,6 +7,8 @@ import { HUNTER_CATALOG_CATEGORIES } from "../lib/hunterCatalog.js"
 
 const DAY = 86_400_000
 const retentionDays = 90
+const hunterEmailFilterVersion = 2
+const hunterUsLocationFilter = { include: [{ country: "US" }] }
 const monthKey = () => new Date().toISOString().slice(0, 7)
 const emailHash = (email: string) => createHmac("sha256", process.env.HUNTER_SUPPRESSION_SECRET || process.env.BETTER_AUTH_SECRET || process.env.MONGO_URI || "").update(email.trim().toLowerCase()).digest("hex")
 const cleanDomain = (value: unknown) => String(value || "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split(/[/:?#]/)[0]
@@ -63,7 +65,7 @@ export async function hunterStatus(_req: Request, res: Response) {
 export async function hunterDomainCacheStatus(req: Request, res: Response) {
   const domain = cleanDomain(req.query.domain)
   if (!domain || !domain.includes(".")) return res.status(400).json({ error: "valid_domain_required" })
-  const cached: any = await HunterDomainCache.findOne({ domain, expiresAt: { $gt: new Date() } }).select("fetchedAt expiresAt contacts").lean()
+  const cached: any = await HunterDomainCache.findOne({ domain, filterVersion: hunterEmailFilterVersion, expiresAt: { $gt: new Date() } }).select("fetchedAt expiresAt contacts").lean()
   return res.json({ cached: Boolean(cached), fetchedAt: cached?.fetchedAt || null, expiresAt: cached?.expiresAt || null, contacts: Array.isArray(cached?.contacts) ? cached.contacts.length : 0 })
 }
 
@@ -137,6 +139,8 @@ export async function getHunterDiscoverCatalog(req: Request, res: Response) {
   return res.json({ categories: HUNTER_CATALOG_CATEGORIES.map(({ id, label }) => ({ id, label })), data, updatedAt: cached.length ? new Date(Math.min(...cached.map((row) => new Date(row.refreshedAt).getTime()))).toISOString() : null, available: cached.length > 0, refreshing: cached.length < selectedCategories.length, failedCategories: cached.filter((row) => row.lastError).map((row) => ({ category: row.category, error: row.lastError })) })
 }
 
+type ParsedHunterContact = { email: string; firstname: string; position: string; department: string; verificationStatus: string; confidence: number | null }
+
 function relevantContact(email: string, department: string, position: string, type: string) {
   const text = `${email} ${department} ${position}`.toLowerCase()
   if (/\b(it|support|help.?desk|customer.?service|billing|security|engineering|developer|tech(nical)?)\b/.test(text)) return false
@@ -144,7 +148,7 @@ function relevantContact(email: string, department: string, position: string, ty
   return /marketing|communication|communications|public relations|\bpr\b|influencer|creator|partnership|brand|social media|media relations/i.test(`${department} ${position}`) || /\b(pr|press|media|marketing|partnerships?|influencer|creator|collabs?)\b/i.test(email.split("@")[0])
 }
 
-function parseContacts(data: any) {
+function parseContacts(data: any): ParsedHunterContact[] {
   const seen = new Set<string>()
   return (Array.isArray(data?.emails) ? data.emails : []).flatMap((row: any) => {
     const email = String(row.value || row.email || "").trim().toLowerCase()
@@ -174,7 +178,7 @@ export async function huntDomain(req: Request, res: Response) {
     if (brandId && !existing) return res.status(404).json({ error: "brand_not_found" })
     const now = new Date()
     const expiresAt = new Date(now.getTime() + retentionDays * DAY)
-    const cached: any = await HunterDomainCache.findOne({ domain, expiresAt: { $gt: now } }).lean()
+    const cached: any = await HunterDomainCache.findOne({ domain, filterVersion: hunterEmailFilterVersion, expiresAt: { $gt: now } }).lean()
     let contacts: ReturnType<typeof parseContacts>
     let resultLimit = 0
     let actualUsed = 0
@@ -186,24 +190,36 @@ export async function huntDomain(req: Request, res: Response) {
       const account = await hunterRequest("account")
       const planName = String(account.body?.data?.plan_name || "").toLowerCase()
       resultLimit = planName === "free" ? 10 : 100
-      const { body, credits, unit: responseUnit } = await hunterRequest("domain-search", { domain, department: "marketing,communication", verification_status: "valid,accept_all", limit: resultLimit })
+      const { body, credits, unit: responseUnit } = await hunterRequest("domain-search", {}, { domain, department: "marketing,communication", verification_status: "valid,accept_all", limit: resultLimit, location: hunterUsLocationFilter })
       actualUsed = Number.isFinite(credits) ? credits : 0
       unit = responseUnit
       contacts = parseContacts(body?.data)
       await HunterDomainCache.findOneAndUpdate(
         { domain },
-        { $set: { contacts, fetchedAt: now, expiresAt } },
+        { $set: { contacts, fetchedAt: now, expiresAt, filterVersion: hunterEmailFilterVersion } },
         { upsert: true, new: true, setDefaultsOnInsert: true },
       )
       await accountRequest(0, actualUsed, true)
+    }
+    if (existing) {
+      const foundByEmail = new Map(contacts.map((row) => [row.email, row]))
+      // Legacy Hunter contacts had no country filter. Reconcile them against
+      // this US-only search so a manual refresh removes addresses outside US.
+      existing.emailList = (existing.emailList || []).flatMap((row: any) => {
+        if (row.source !== "hunter") return [row]
+        const found: any = foundByEmail.get(String(row.email || "").toLowerCase())
+        if (!found) return []
+        return [{ ...row, firstname: found.firstname || row.firstname || "", hunterFetchedAt: now, hunterExpiresAt: expiresAt, hunterPosition: found.position, hunterDepartment: found.department, hunterVerificationStatus: found.verificationStatus, hunterConfidence: found.confidence }]
+      })
     }
     const current = new Set((existing?.emailList || []).map((row: any) => String(row.email || "").toLowerCase()))
     const hashes = contacts.map((row: any) => emailHash(row.email))
     const suppressed = new Set((await HunterSuppression.find({ emailHash: { $in: hashes }, $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] }).select("emailHash").lean()).map((row: any) => row.emailHash))
     const fresh = contacts.filter((row: any) => !current.has(row.email) && !suppressed.has(emailHash(row.email)))
     if (existing) {
+      await HunterReview.deleteMany({ domain, state: "pending", email: { $nin: contacts.map((row) => row.email) } })
       for (const row of fresh) await HunterReview.updateOne({ domain, email: row.email, state: "pending" }, { $setOnInsert: { brandId: existing._id, brandName: existing.name, domain, ...row, source: "hunter", state: "pending", fetchedAt: now, expiresAt } }, { upsert: true })
-      await Brand.updateOne({ _id: existing._id }, { $set: { hunterDomain: domain, hunterLastSearchedAt: now, hunterRefreshError: null, hunterRefreshFailedAt: null, hunterRefreshAutoFailedAt: null } })
+      await Brand.updateOne({ _id: existing._id }, { $set: { emailList: existing.emailList, hunterDomain: domain, hunterLastSearchedAt: now, hunterRefreshError: null, hunterRefreshFailedAt: null, hunterRefreshAutoFailedAt: null } })
     }
     await writeHunterAudit({ action: "domain_search", trigger: "manual", domain, brandId: existing?._id || null, brandName: existing?.name || brandName, resultCount: contacts.length, newContacts: fresh.length, successCount: contacts.length - suppressed.size, outcome: "success", creditsUsed: actualUsed, creditUnit: unit || "", cached: Boolean(cached), actorUserId: String((req as any).user?._id || "") })
     return res.json({ brandId: existing?._id || null, brandName: existing?.name || brandName, domain, contacts: fresh, totalFound: contacts.length, resultLimit, excludedExisting: contacts.length - fresh.length, pendingCreated: existing ? fresh.length : 0, creditsUsed: actualUsed, creditUnit: unit, cached: Boolean(cached), expiresAt: cached?.expiresAt || expiresAt, approvalRequired: Boolean(existing) })
@@ -336,16 +352,16 @@ export async function refreshDueHunterBrands(limit = 500) {
       continue
     }
     try {
-      let cached: any = await HunterDomainCache.findOne({ domain, expiresAt: { $gt: now } }).lean()
+      let cached: any = await HunterDomainCache.findOne({ domain, filterVersion: hunterEmailFilterVersion, expiresAt: { $gt: now } }).lean()
       let didSearch = false
       let domainCredits = 0
       let domainCreditUnit = ""
       if (!cached) {
-        const result = await hunterRequest("domain-search", { domain, department: "marketing,communication", verification_status: "valid,accept_all", limit: resultLimit })
+        const result = await hunterRequest("domain-search", {}, { domain, department: "marketing,communication", verification_status: "valid,accept_all", limit: resultLimit, location: hunterUsLocationFilter })
         const contacts = parseContacts(result.body?.data)
         const expiresAt = new Date(now.getTime() + retentionDays * DAY)
         cached = { domain, contacts, fetchedAt: now, expiresAt }
-        await HunterDomainCache.findOneAndUpdate({ domain }, { $set: { contacts, fetchedAt: now, expiresAt } }, { upsert: true, new: true, setDefaultsOnInsert: true })
+        await HunterDomainCache.findOneAndUpdate({ domain }, { $set: { contacts, fetchedAt: now, expiresAt, filterVersion: hunterEmailFilterVersion } }, { upsert: true, new: true, setDefaultsOnInsert: true })
         const credits = Number.isFinite(result.credits) ? result.credits : 0
         didSearch = true
         domainCredits = credits
@@ -358,6 +374,7 @@ export async function refreshDueHunterBrands(limit = 500) {
       const contactHashes = contacts.map((row: ReturnType<typeof parseContacts>[number]) => emailHash(row.email))
       const suppressed = new Set((await HunterSuppression.find({ emailHash: { $in: contactHashes }, $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] }).select("emailHash").lean()).map((row: any) => String(row.emailHash)))
       const acceptedContacts = contacts.filter((row: ReturnType<typeof parseContacts>[number]) => !suppressed.has(emailHash(row.email)))
+      await HunterReview.deleteMany({ domain, state: "pending", email: { $nin: acceptedContacts.map((row) => row.email) } })
       const originalEmails: any[] = Array.isArray(brand.emailList) ? brand.emailList : []
       const originalByEmail = new Map(originalEmails.map((row: any) => [String(row.email || "").trim().toLowerCase(), row]))
       const refreshedAt = new Date(cached.fetchedAt || now)
