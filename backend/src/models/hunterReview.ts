@@ -46,6 +46,7 @@ export const HunterSuppression = mongoose.models.HunterSuppression || mongoose.m
 const hunterDomainCacheSchema = new Schema({
   domain: { type: String, required: true, lowercase: true, trim: true, unique: true, index: true },
   contacts: { type: [Schema.Types.Mixed], default: [] },
+  filterVersion: { type: Number, default: 1, index: true },
   fetchedAt: { type: Date, required: true },
   expiresAt: { type: Date, required: true },
 }, { timestamps: false, collection: "hunterDomainCache" })
