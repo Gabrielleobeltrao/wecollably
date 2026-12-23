@@ -311,6 +311,13 @@ export async function upsertUserFromSubscription(subRaw: Stripe.Subscription) {
     planWelcomeSet["pendingPlanWelcome.source"]      = "stripe"
   }
 
+  // A confirmed paid Stripe subscription takes over a temporary admin grant.
+  // Clear the grant dates so the expiry scheduler cannot later downgrade an
+  // actively paying customer to Free.
+  const grantUnset = effectivePlan !== "free"
+    ? { planExpiresAt: "", planGrantedAt: "" }
+    : undefined
+
   await User.updateOne(
     { _id: user._id },
     {
@@ -328,6 +335,7 @@ export async function upsertUserFromSubscription(subRaw: Stripe.Subscription) {
         ...setOnce,
         ...planWelcomeSet,
       },
+      ...(grantUnset ? { $unset: grantUnset } : {}),
     }
   )
   if (cancelAtPeriodEnd && !previouslySetToCancel && currentPeriodEnd) {
@@ -677,6 +685,10 @@ export async function stripeWebhook(req: Request, res: Response) {
               "[webhook] erro ao buscar sub via checkout.session.completed:",
               e
             )
+            // Do not acknowledge a subscription checkout if its authoritative
+            // subscription state could not be synchronized. Stripe can retry
+            // this event, and invoice.paid provides a second recovery path.
+            throw e
           }
         }
 
@@ -690,6 +702,14 @@ export async function stripeWebhook(req: Request, res: Response) {
 
       case "invoice.paid": {
         const invoice = event.data.object as Stripe.Invoice
+        const subscriptionId = invoiceSubscriptionId(invoice)
+        if (subscriptionId) {
+          // Subscription lifecycle events can be missed or delivered out of
+          // order. A paid invoice is an authoritative recovery signal for the
+          // user's plan and current billing period.
+          const sub = await stripe.subscriptions.retrieve(subscriptionId)
+          await upsertUserFromSubscription(sub)
+        }
         await notifyPaidSubscriptionInvoice(invoice)
         await recordAffiliateInvoicePayment(invoice)
         invalidateStripeLifetimeRevenueCache()
