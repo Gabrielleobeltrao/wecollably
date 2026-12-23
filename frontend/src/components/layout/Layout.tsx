@@ -43,15 +43,24 @@ export default function Layout({ children }: LayoutProps) {
         }
         if (user.pendingEmailAddonNotice?.emailsAdded) {
           setEmailAddonNotice(user.pendingEmailAddonNotice as PendingEmailAddonNotice)
-        } else if (new URLSearchParams(location.search).get("emailAddon") === "1") {
-          // Stripe webhook can arrive just after redirect. Recheck briefly so
-          // the confirmation appears without asking the creator to refresh.
+        }
+
+        const checkoutParams = new URLSearchParams(location.search)
+        const awaitingPlanWelcome = checkoutParams.get("fromCheckout") === "1" && !user.pendingPlanWelcome?.toPlan
+        const awaitingEmailAddon = checkoutParams.get("emailAddon") === "1" && !user.pendingEmailAddonNotice?.emailsAdded
+        if (awaitingPlanWelcome || awaitingEmailAddon) {
+          // Stripe webhook can arrive just after checkout redirects. Recheck
+          // briefly so either confirmation appears without a manual refresh.
           for (let attempt = 0; attempt < 8 && !canceled; attempt++) {
             await new Promise((resolve) => setTimeout(resolve, 900))
             const refreshed: any = await fetchCurrentUser({ globalLoading: false, timeoutMs: 15_000 }).catch(() => null)
+            if (refreshed?.pendingPlanWelcome?.toPlan) {
+              setPlanNotice(refreshed.pendingPlanWelcome as PendingPlanWelcome)
+              if (!awaitingEmailAddon) break
+            }
             if (refreshed?.pendingEmailAddonNotice?.emailsAdded) {
               setEmailAddonNotice(refreshed.pendingEmailAddonNotice as PendingEmailAddonNotice)
-              break
+              if (!awaitingPlanWelcome) break
             }
           }
         }
