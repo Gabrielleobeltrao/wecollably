@@ -48,12 +48,21 @@ function isAdminGiftedPlan(user: any): boolean {
 }
 
 function getCurrentPeriodEnd(sub: SubscriptionCompat): Date | null {
-  const ts = sub.current_period_end ?? sub.current_period?.end ?? null
+  // Stripe API 2025-03-31.basil moved billing periods from Subscription to
+  // SubscriptionItem. Prefer the item-level field for current Basil payloads,
+  // while retaining the legacy fallbacks for older event/API versions.
+  const ts = sub.items?.data?.[0]?.current_period_end
+    ?? sub.current_period_end
+    ?? sub.current_period?.end
+    ?? null
   return ts ? new Date(ts * 1000) : null
 }
 
 function getCurrentPeriodStart(sub: SubscriptionCompat): Date | null {
-  const ts = sub.current_period_start ?? sub.current_period?.start ?? null
+  const ts = sub.items?.data?.[0]?.current_period_start
+    ?? sub.current_period_start
+    ?? sub.current_period?.start
+    ?? null
   return ts ? new Date(ts * 1000) : null
 }
 
@@ -611,7 +620,9 @@ export async function getBillingInfo(req: Request, res: Response) {
     plan: (user as any).plan as "pro" | "free",
     status,
     paidThrough: currentPeriodEnd,
-    nextChargeAt: isGifted ? null : nextPaymentAttempt,
+    // Upcoming invoice previews commonly leave next_payment_attempt null;
+    // the subscription item period end is the next automatic billing date.
+    nextChargeAt: isGifted ? null : nextPaymentAttempt || currentPeriodEnd,
     cancelAtPeriodEnd,
     subscriptionId: isGifted ? null : subscriptionId || null,
     isGifted,
