@@ -1,6 +1,6 @@
 /** Date windows used by the admin dashboards. Calendar-day windows are based
  * on America/New_York; rolling windows remain exact durations. */
-export type AdminDateWindow = "24h" | "today" | "7d" | "30d" | "all"
+export type AdminDateWindow = "24h" | "today" | "7d" | "30d" | "90d" | "all"
 
 const NY_TZ = "America/New_York"
 
@@ -52,5 +52,6 @@ export function adminWindowStart(window: unknown, now = new Date()): Date | null
   if (key === "24h") return new Date(now.getTime() - 24 * 60 * 60 * 1000)
   if (key === "7d") return new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
   if (key === "30d") return new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000)
+  if (key === "90d") return new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000)
   return null
 }

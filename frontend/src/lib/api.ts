@@ -2349,7 +2349,7 @@ export type AffiliateWithdrawalEntry = {
   history?: Array<{ status: string; action: string; note: string | null; at: string }>
 }
 
-export async function fetchAdminOverview(opts?: { days?: number; from?: string; to?: string; window?: "24h" | "today" }): Promise<AdminOverview> {
+export async function fetchAdminOverview(opts?: { days?: number; from?: string; to?: string; window?: "24h" | "today" | "7d" | "30d" | "90d" | "all" }): Promise<AdminOverview> {
   const params = new URLSearchParams()
   if (opts?.window) {
     params.set("window", opts.window)
@@ -2434,6 +2434,26 @@ export type AdminTalentOverview = {
   totals: { managers: number; activeManagers: number; linkedCreators: number; activeCreators: number; sent: number; received: number; unreadConversations: number }
   managers: AdminTalentManagerRow[]
   events: Array<{ id: string; action: string; label: string; note: string; createdAt: string; actor: AdminTalentAccount; manager: AdminTalentAccount; creator: AdminTalentAccount | null }>
+}
+
+export type AdminTalentFinancialSummary = {
+  ok: true
+  managers: number
+  activeManagers: number
+  talentUsers: number
+  emailActivity: { sentAllTime: number; sentLast30Days: number; repliesAllTime: number; repliesLast30Days: number }
+  campaigns: { pending: number; approved: number; declined: number; expired: number; cancelled: number; total: number }
+  prs: { pending: number; approved: number; declined: number; expired: number; cancelled: number; total: number; awaitingShipment: number; shipped: number }
+  finance: {
+    approvedOffers: number
+    pendingOfferGross: Record<string, number>
+    creatorPending: Record<string, number>
+    creatorReceived: Record<string, number>
+    feePending: Record<string, number>
+    feeReceived: Record<string, number>
+  }
+  platformFees: { window: "24h" | "today" | "7d" | "30d" | "90d" | "all" | "custom"; received: Record<string, number>; pending: Record<string, number> }
+  feeReceivedYearToDate: Record<string, number>
 }
 
 export type TalentWorkspaceActivity = { sent: number; received: number; sentByManager: number; activeConversations: number; unreadConversations: number; lastActivityAt: string | null }
@@ -2831,6 +2851,20 @@ export async function getAdminTalentOverview(days: number | "24h" | "today" = 30
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Could not load WeCollably Talents")
   return data as AdminTalentOverview
+}
+
+export async function getAdminTalentFinancialSummary(opts: { window?: "24h" | "today" | "7d" | "30d" | "90d" | "all"; from?: string; to?: string } = {}): Promise<AdminTalentFinancialSummary> {
+  const query = new URLSearchParams()
+  if (opts.from && opts.to) {
+    query.set("from", opts.from)
+    query.set("to", opts.to)
+  } else {
+    query.set("window", opts.window || "all")
+  }
+  const res = await apiFetch(`${BASE_URL}/admin/talents/financial-summary?${query.toString()}`, { method: "GET", globalLoading: false, cache: "no-store" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not load Talent financial summary")
+  return data as AdminTalentFinancialSummary
 }
 
 export async function searchAdminTalentCreators(q: string, purpose: "manager" | "creator" = "creator"): Promise<AdminTalentAccount[]> {

@@ -98,7 +98,10 @@ export async function getOverview(req: Request, res: Response) {
     let rangeEnd:   Date = now
     const requestedWindow = String(req.query.window || "")
     const windowStart = adminWindowStart(requestedWindow, now)
-    if (windowStart) {
+    if (requestedWindow === "all") {
+      rangeStart = new Date(0)
+      rangeDays = Math.max(1, Math.ceil((now.getTime() - rangeStart.getTime()) / 86_400_000))
+    } else if (windowStart) {
       rangeStart = windowStart
       rangeDays = Math.max(1, Math.ceil((now.getTime() - windowStart.getTime()) / 86_400_000))
     } else if (fromStr && toStr && /^\d{4}-\d{2}-\d{2}$/.test(fromStr) && /^\d{4}-\d{2}-\d{2}$/.test(toStr)) {
@@ -118,6 +121,9 @@ export async function getOverview(req: Request, res: Response) {
       rangeDays  = [7, 30, 90].includes(rawDays) ? rawDays : 30
       rangeStart = dayjs(now).subtract(rangeDays, "day").toDate()
     }
+    // Lifetime totals use the full range above; daily chart data stays bounded
+    // to the latest year so the overview does not build an unbounded series.
+    const trendRangeStart = requestedWindow === "all" ? dayjs(now).subtract(364, "day").startOf("day").toDate() : rangeStart
     const monthStart = dayjs().startOf("month").toDate()
     const lastMonthStart = dayjs().subtract(1, "month").startOf("month").toDate()
     const oneHourAgo = dayjs(now).subtract(1, "hour").toDate()
@@ -362,15 +368,15 @@ export async function getOverview(req: Request, res: Response) {
       sessionsModel.countDocuments({ expiresAt: { $gt: now } }).catch(() => 0),
       // Trends — selected range (daily buckets)
       User.aggregate([
-        { $match: { createdAt: { $gte: rangeStart, $lte: rangeEnd } } },
+        { $match: { createdAt: { $gte: trendRangeStart, $lte: rangeEnd } } },
         { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } }, count: { $sum: 1 } } },
       ]),
       Message.aggregate([
-        { $match: { direction: "outbound", createdAt: { $gte: rangeStart, $lte: rangeEnd } } },
+        { $match: { direction: "outbound", createdAt: { $gte: trendRangeStart, $lte: rangeEnd } } },
         { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } }, count: { $sum: 1 } } },
       ]),
       Message.aggregate([
-        { $match: { direction: "inbound", createdAt: { $gte: rangeStart, $lte: rangeEnd } } },
+        { $match: { direction: "inbound", createdAt: { $gte: trendRangeStart, $lte: rangeEnd } } },
         { $group: { _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } }, count: { $sum: 1 } } },
       ]),
       // Subscriptions por { plan, status } — usado pra byStatus, byPlan e mrrByPlan.
@@ -408,7 +414,7 @@ export async function getOverview(req: Request, res: Response) {
       ]).toArray().catch(() => []),
       // Sessions — in-range (mesma janela usada nos trends de signups/messages)
       sessionsModel.aggregate([
-        { $match: { createdAt: { $gte: rangeStart, $lte: rangeEnd } } },
+        { $match: { createdAt: { $gte: trendRangeStart, $lte: rangeEnd } } },
         { $group: {
           _id: null,
           logins:        { $sum: 1 },
@@ -524,10 +530,10 @@ export async function getOverview(req: Request, res: Response) {
       convStatusMap[k] = (convStatusMap[k] || 0) + c.count
     }
 
-    // Build trend arrays — one bucket per day in [rangeStart .. rangeEnd]
+    // Build trend arrays — one bucket per day in [trendRangeStart .. rangeEnd]
     const trendDays: string[] = []
     {
-      let cursor = dayjs(rangeStart).startOf("day")
+      let cursor = dayjs(trendRangeStart).startOf("day")
       const last = dayjs(rangeEnd).startOf("day")
       while (!cursor.isAfter(last)) {
         trendDays.push(cursor.format("YYYY-MM-DD"))

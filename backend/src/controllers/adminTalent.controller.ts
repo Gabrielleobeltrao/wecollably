@@ -1,6 +1,6 @@
 import { Request, Response } from "express"
 import mongoose from "mongoose"
-import { adminWindowStart } from "../lib/adminDateRange.js"
+import { adminWindowStart, newYorkDateEnd, newYorkDateStart } from "../lib/adminDateRange.js"
 import { User } from "../models/user.js"
 import { Message } from "../models/message.js"
 import { Conversation } from "../models/conversation.js"
@@ -290,6 +290,156 @@ export async function getAdminTalentOverview(req: Request, res: Response) {
   } catch (error) {
     console.error("[admin/talents] overview failed:", error)
     return res.status(500).json({ error: "could_not_load_talent_overview" })
+  }
+}
+
+/** GET /admin/talents/financial-summary — compact counts and offer finance for Admin Overview. */
+export async function getAdminTalentFinancialSummary(req: Request, res: Response) {
+  try {
+    const feeWindow = String(req.query.window || "all")
+    const validFeeWindows = new Set(["24h", "today", "7d", "30d", "90d", "all"])
+    const fromStr = String(req.query.from || "").trim()
+    const toStr = String(req.query.to || "").trim()
+    const customStart = fromStr && toStr ? newYorkDateStart(fromStr) : null
+    const customEnd = fromStr && toStr ? newYorkDateEnd(toStr) : null
+    const isCustom = Boolean(customStart && customEnd && customEnd >= customStart)
+    const normalizedFeeWindow = isCustom ? "custom" : validFeeWindows.has(feeWindow) ? feeWindow : "all"
+    const feeWindowStart = isCustom ? customStart : adminWindowStart(normalizedFeeWindow)
+    const feeWindowEnd = isCustom ? customEnd! : new Date()
+    const yearStart = new Date(new Date().getFullYear(), 0, 1)
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+    const [managerCount, activeManagerCount, activeCreatorIds, talentConversationIds] = await Promise.all([
+      TalentManager.countDocuments({}),
+      TalentManager.countDocuments({ status: "active" }),
+      TalentRelationship.distinct("creatorUserId", { status: "active" }),
+      Conversation.distinct("_id", { talentManagerPrivate: true, deletedAt: null }),
+    ])
+    const [financeRows, pendingOfferRows, platformFeeRows, yearRows, emailRows, campaignStatusRows, prStatusRows, prDeliveryRows] = await Promise.all([
+      TalentOffer.aggregate([
+        { $match: { kind: "paid", status: "approved" } },
+        { $group: {
+          _id: { currency: "$currency", payoutStatus: "$payoutStatus" },
+          offers: { $sum: 1 },
+          grossAmount: { $sum: { $ifNull: ["$grossAmount", 0] } },
+          creatorAmount: { $sum: { $ifNull: ["$creatorNetAmount", 0] } },
+          feeAmount: { $sum: { $ifNull: ["$managerCommissionAmount", 0] } },
+        } },
+      ]),
+      TalentOffer.aggregate([
+        { $match: { kind: "paid", status: "pending" } },
+        { $group: { _id: "$currency", grossAmount: { $sum: { $ifNull: ["$grossAmount", 0] } } } },
+      ]),
+      TalentOffer.aggregate([
+        { $match: { kind: "paid", status: "approved" } },
+        { $group: { _id: "$currency",
+          received: { $sum: { $cond: [{ $and: [
+            { $eq: ["$payoutStatus", "paid"] },
+            ...(feeWindowStart ? [{ $gte: ["$paidAt", feeWindowStart] }, { $lte: ["$paidAt", feeWindowEnd] }] : []),
+          ] }, { $ifNull: ["$managerCommissionAmount", 0] }, 0] } },
+          pending: { $sum: { $cond: [{ $and: [
+            { $ne: ["$payoutStatus", "paid"] },
+            ...(feeWindowStart ? [{ $gte: ["$updatedAt", feeWindowStart] }, { $lte: ["$updatedAt", feeWindowEnd] }] : []),
+          ] }, { $ifNull: ["$managerCommissionAmount", 0] }, 0] } },
+        } },
+      ]),
+      TalentOffer.aggregate([
+        { $match: { kind: "paid", status: "approved", payoutStatus: "paid", paidAt: { $gte: yearStart } } },
+        { $group: { _id: "$currency", feeAmount: { $sum: { $ifNull: ["$managerCommissionAmount", 0] } } } },
+      ]),
+      Message.aggregate([
+        { $match: { $or: [
+          { direction: "outbound", sentByTalentManagerUserId: { $ne: null } },
+          ...(talentConversationIds.length ? [{ direction: "inbound", conversationId: { $in: talentConversationIds } }] : []),
+        ] } },
+        { $group: {
+          _id: null,
+          sentAllTime: { $sum: { $cond: [{ $and: [{ $eq: ["$direction", "outbound"] }, { $ne: ["$sentByTalentManagerUserId", null] }, { $ne: ["$status", "failed"] }] }, 1, 0] } },
+          sentLast30Days: { $sum: { $cond: [{ $and: [{ $eq: ["$direction", "outbound"] }, { $ne: ["$sentByTalentManagerUserId", null] }, { $ne: ["$status", "failed"] }, { $gte: ["$createdAt", thirtyDaysAgo] }] }, 1, 0] } },
+          repliesAllTime: { $sum: { $cond: [{ $and: [{ $eq: ["$direction", "inbound"] }, { $in: ["$conversationId", talentConversationIds] }] }, 1, 0] } },
+          repliesLast30Days: { $sum: { $cond: [{ $and: [{ $eq: ["$direction", "inbound"] }, { $in: ["$conversationId", talentConversationIds] }, { $gte: ["$createdAt", thirtyDaysAgo] }] }, 1, 0] } },
+        } },
+      ]),
+      TalentOffer.aggregate([
+        { $match: { kind: "paid" } },
+        { $group: { _id: "$status", count: { $sum: 1 } } },
+      ]),
+      TalentOffer.aggregate([
+        { $match: { kind: "pr" } },
+        { $group: { _id: "$status", count: { $sum: 1 } } },
+      ]),
+      TalentOffer.aggregate([
+        { $match: { kind: "pr", status: "approved" } },
+        { $group: {
+          _id: { $cond: [{ $ne: [{ $ifNull: ["$shippedAt", null] }, null] }, "shipped", "awaitingShipment"] },
+          count: { $sum: 1 },
+        } },
+      ]),
+    ])
+    const finance = {
+      pendingOfferGross: {} as Record<string, number>,
+      creatorPending: {} as Record<string, number>,
+      creatorReceived: {} as Record<string, number>,
+      feePending: {} as Record<string, number>,
+      feeReceived: {} as Record<string, number>,
+      approvedOffers: 0,
+    }
+    const platformFees = { received: {} as Record<string, number>, pending: {} as Record<string, number> }
+    for (const row of platformFeeRows as any[]) {
+      const currency = String(row._id || "USD").toUpperCase()
+      platformFees.received[currency] = Number(row.received || 0)
+      platformFees.pending[currency] = Number(row.pending || 0)
+    }
+    for (const row of pendingOfferRows as any[]) {
+      finance.pendingOfferGross[String(row._id || "USD").toUpperCase()] = Number(row.grossAmount || 0)
+    }
+    for (const row of financeRows as any[]) {
+      const currency = String(row._id.currency || "USD").toUpperCase()
+      const isPaid = row._id.payoutStatus === "paid"
+      finance.approvedOffers += Number(row.offers || 0)
+      finance[isPaid ? "creatorReceived" : "creatorPending"][currency] = Number(row.creatorAmount || 0)
+      finance[isPaid ? "feeReceived" : "feePending"][currency] = Number(row.feeAmount || 0)
+    }
+    const feeReceivedYearToDate: Record<string, number> = {}
+    for (const row of yearRows as any[]) {
+      feeReceivedYearToDate[String(row._id || "USD").toUpperCase()] = Number(row.feeAmount || 0)
+    }
+    const campaigns = { pending: 0, approved: 0, declined: 0, expired: 0, cancelled: 0, total: 0 }
+    for (const row of campaignStatusRows as any[]) {
+      const key = String(row._id || "") as keyof typeof campaigns
+      if (key in campaigns) campaigns[key] = Number(row.count || 0)
+      campaigns.total += Number(row.count || 0)
+    }
+    const prs = { pending: 0, approved: 0, declined: 0, expired: 0, cancelled: 0, total: 0, awaitingShipment: 0, shipped: 0 }
+    for (const row of prStatusRows as any[]) {
+      const key = String(row._id || "") as keyof typeof prs
+      if (["pending", "approved", "declined", "expired", "cancelled"].includes(key)) prs[key] = Number(row.count || 0)
+      prs.total += Number(row.count || 0)
+    }
+    for (const row of prDeliveryRows as any[]) {
+      const key = String(row._id || "") as "awaitingShipment" | "shipped"
+      if (key === "awaitingShipment" || key === "shipped") prs[key] = Number(row.count || 0)
+    }
+    const emailActivity = (emailRows as any[])[0] || {}
+    return res.json({
+      ok: true,
+      managers: Number(managerCount || 0),
+      activeManagers: Number(activeManagerCount || 0),
+      talentUsers: activeCreatorIds.length,
+      emailActivity: {
+        sentAllTime: Number(emailActivity.sentAllTime || 0),
+        sentLast30Days: Number(emailActivity.sentLast30Days || 0),
+        repliesAllTime: Number(emailActivity.repliesAllTime || 0),
+        repliesLast30Days: Number(emailActivity.repliesLast30Days || 0),
+      },
+      campaigns,
+      prs,
+      finance,
+      platformFees: { window: normalizedFeeWindow, ...platformFees },
+      feeReceivedYearToDate,
+    })
+  } catch (error) {
+    console.error("[admin/talents] financial summary failed:", error)
+    return res.status(500).json({ error: "could_not_load_talent_financial_summary" })
   }
 }
 

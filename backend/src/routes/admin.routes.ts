@@ -9,7 +9,7 @@ import { adminAffiliateWithdrawalDecision, adminRetryAffiliateWithdrawalNotifica
 import { listAdminInAppInboxNotifications } from "../controllers/adminEmail.controller.js"
 import { grantAdminEmailQuotaAddon } from "../controllers/emailQuotaAddon.controller.js"
 import { adminUpdateUserCreatorMemory, getAdminUserAiContext } from "../controllers/adminCreatorMemory.controller.js"
-import { enableAdminTalentManager, getAdminTalentOverview, linkAdminTalentCreator, searchAdminTalentCreators, updateAdminTalentManager, updateAdminTalentRelationship } from "../controllers/adminTalent.controller.js"
+import { enableAdminTalentManager, getAdminTalentFinancialSummary, getAdminTalentOverview, linkAdminTalentCreator, searchAdminTalentCreators, updateAdminTalentManager, updateAdminTalentRelationship } from "../controllers/adminTalent.controller.js"
 
 const router = Router()
 const pushSendLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: "draft-8", legacyHeaders: false })
@@ -26,6 +26,7 @@ router.post("/admin/notifications/scheduled/:id/cancel", requireAuth, requireAdm
 router.get("/admin/overview",   requireAuth, requireAdm, getOverview)
 router.get("/admin/overview/top-creators", requireAuth, requireAdm, listAdminTopCreators)
 router.get("/admin/talents", requireAuth, requireAdm, getAdminTalentOverview)
+router.get("/admin/talents/financial-summary", requireAuth, requireAdm, getAdminTalentFinancialSummary)
 router.get("/admin/talents/creators", requireAuth, requireAdm, searchAdminTalentCreators)
 router.post("/admin/talents/managers", requireAuth, requireAdm, enableAdminTalentManager)
 router.patch("/admin/talents/managers/:managerId", requireAuth, requireAdm, updateAdminTalentManager)

@@ -8,17 +8,19 @@ import {
 } from "lucide-react"
 import {
   fetchAdminOverview, getAdminPushOverview, getAdminSystemPopups,
+  getAdminTalentFinancialSummary,
   getMarketingStats, isAdmin, toPublicUrl,
   getAdminAffiliateWithdrawals, updateAffiliateWithdrawalSettings, adminDecideAffiliateWithdrawal, adminRetryAffiliateWithdrawalNotification,
   getAdminAiTeamUsage, getAdminAiTeamPlatformControl, updateAdminAiTeamPlatformControl, getAdminAiTeamBrandIntelligence,
   type AdminNotificationWindow, type AdminOverview, type AdminPushOverview, type AdminSystemPopupsOverview,
   type MarketingStatsResponse,
-  type AffiliateWithdrawalSettings, type AdminAffiliateWithdrawal,
+  type AffiliateWithdrawalSettings, type AdminAffiliateWithdrawal, type AdminTalentFinancialSummary,
   type AiTeamUsage, type AdminAiTeamPlatformControl, type AdminBrandIntelligenceRow,
 } from "../lib/api"
 import BrandSignalsModal from "../components/admin/BrandSignalsModal"
 import AdminOverviewListsModal from "../components/admin/AdminOverviewListsModal"
 import AdminHunterOverviewCard from "../components/admin/AdminHunterOverviewCard"
+import AdminTalentOverviewCard from "../components/admin/AdminTalentOverviewCard"
 
 function fmtDate(iso?: string): string {
   if (!iso) return "—"
@@ -43,9 +45,9 @@ function pctChange(current: number, prev: number): { value: number; up: boolean 
   return { value: Math.abs(Math.round(diff)), up: diff >= 0 }
 }
 
-type RangeKey = "24h" | "today" | "7d" | "30d" | "90d" | "custom"
-const RANGE_LABELS: Record<RangeKey, string> = { "24h": "Last 24 hours", today: "Today", "7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days", custom: "Custom range" }
-const RANGE_DAYS:   Record<Exclude<RangeKey, "custom" | "24h" | "today">, number> = { "7d": 7, "30d": 30, "90d": 90 }
+type RangeKey = "today" | "24h" | "7d" | "30d" | "90d" | "all" | "custom"
+const RANGE_LABELS: Record<RangeKey, string> = { today: "Today", "24h": "Last 24 hours", "7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days", all: "All time", custom: "Custom range" }
+const RANGE_DAYS:   Record<Exclude<RangeKey, "custom" | "24h" | "today" | "all">, number> = { "7d": 7, "30d": 30, "90d": 90 }
 
 function todayISO()      { return new Date().toISOString().slice(0, 10) }
 function daysAgoISO(n: number) { const d = new Date(); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10) }
@@ -57,7 +59,7 @@ export default function AdmDashboard() {
   const [loading, setLoading] = useState(true)
   const [range, setRange] = useState<RangeKey>(() => {
     const saved = localStorage.getItem("admOverview.range") as RangeKey | null
-    return saved && ["24h", "today", "7d", "30d", "90d", "custom"].includes(saved) ? saved : "30d"
+    return saved && ["today", "24h", "7d", "30d", "90d", "all", "custom"].includes(saved) ? saved : "30d"
   })
   const [customFrom, setCustomFrom] = useState<string>(() => localStorage.getItem("admOverview.from") || daysAgoISO(30))
   const [customTo, setCustomTo]     = useState<string>(() => localStorage.getItem("admOverview.to")   || todayISO())
@@ -73,12 +75,14 @@ export default function AdmDashboard() {
   const [notificationMetricsLoading, setNotificationMetricsLoading] = useState(true)
   const [notificationMetricsError, setNotificationMetricsError] = useState(false)
   const [affiliateRefreshToken, setAffiliateRefreshToken] = useState(0)
+  const [talentFinancial, setTalentFinancial] = useState<AdminTalentFinancialSummary | null>(null)
+  const [talentFinancialLoading, setTalentFinancialLoading] = useState(true)
   const [brandSignalHighlights, setBrandSignalHighlights] = useState<AdminBrandIntelligenceRow[]>([])
   const [brandSignalHighlightsLoading, setBrandSignalHighlightsLoading] = useState(true)
   const [brandSignalsOpen, setBrandSignalsOpen] = useState(false)
   const [overviewListOpen, setOverviewListOpen] = useState<"signups" | "brands" | "topCreators" | null>(null)
 
-  const rangeDays = range === "custom" || range === "24h" || range === "today" ? null : RANGE_DAYS[range]
+  const rangeDays = range === "custom" || range === "24h" || range === "today" || range === "all" ? null : RANGE_DAYS[range]
 
   // Gate admin
   useEffect(() => {
@@ -107,7 +111,7 @@ export default function AdmDashboard() {
         else      setLoading(true)
         const d = range === "custom"
           ? await fetchAdminOverview({ from: customFrom, to: customTo })
-          : range === "24h" || range === "today"
+          : range === "24h" || range === "today" || range === "all"
             ? await fetchAdminOverview({ window: range })
             : await fetchAdminOverview({ days: rangeDays! })
         if (alive) setData(d)
@@ -146,6 +150,16 @@ export default function AdmDashboard() {
       .finally(() => { if (alive) setBrandSignalHighlightsLoading(false) })
     return () => { alive = false }
   }, [])
+
+  useEffect(() => {
+    let alive = true
+    setTalentFinancialLoading(true)
+    getAdminTalentFinancialSummary(range === "custom" ? { from: customFrom, to: customTo } : { window: range })
+      .then(summary => { if (alive) setTalentFinancial(summary) })
+      .catch(() => { if (alive) setTalentFinancial(null) })
+      .finally(() => { if (alive) setTalentFinancialLoading(false) })
+    return () => { alive = false }
+  }, [data?.generatedAt, range, customFrom, customTo])
 
   // Notification activity has its own rolling window, independent of the
   // main Admin Overview date range.
@@ -199,7 +213,7 @@ export default function AdmDashboard() {
         <div className="flex items-center gap-2 flex-wrap">
           <div className="relative inline-flex items-center rounded-full bg-[#f0f2f6] p-1 border border-[#e6e8ec]">
             <Calendar size={12} className="text-[#98a2b3] ml-2 mr-1" />
-            {(["24h", "today", "7d", "30d", "90d"] as RangeKey[]).map((k) => (
+            {(["today", "24h", "7d", "30d", "90d", "all"] as RangeKey[]).map((k) => (
               <button
                 key={k}
                 onClick={() => { setRange(k); setPickerOpen(false) }}
@@ -209,7 +223,7 @@ export default function AdmDashboard() {
                     : "text-[#64748b] hover:text-[#2f2b54]"
                 }`}
               >
-                {k === "24h" ? "24h" : k === "today" ? "Today" : k}
+                {k === "24h" ? "24h" : k === "today" ? "Today" : k === "all" ? "All time" : k}
               </button>
             ))}
             <button
@@ -310,7 +324,7 @@ export default function AdmDashboard() {
       </section>
 
       {/* ===== Revenue ===== */}
-      <RevenueSection data={data} onRefresh={() => setAffiliateRefreshToken(value => value + 1)} />
+      <RevenueSection data={data} talent={talentFinancial} talentLoading={talentFinancialLoading} onRefresh={() => setAffiliateRefreshToken(value => value + 1)} />
 
       {/* ===== AI Team operations + emergency visibility control ===== */}
       <AiTeamAdminSection
@@ -406,6 +420,7 @@ export default function AdmDashboard() {
         </GroupPanel>
       </div>
 
+      <AdminTalentOverviewCard summary={talentFinancial} loading={talentFinancialLoading} />
       <AdminHunterOverviewCard />
 
       {/* ===== Email validity panel ===== */}
@@ -989,7 +1004,7 @@ function UsageMiniStat({
   )
 }
 
-function RevenueSection({ data, onRefresh }: { data: AdminOverview; onRefresh: () => void }) {
+function RevenueSection({ data, talent, talentLoading, onRefresh }: { data: AdminOverview; talent: AdminTalentFinancialSummary | null; talentLoading: boolean; onRefresh: () => void }) {
   const r = data.revenue
   const payoutSummary = data.affiliateFinance?.withdrawals || null
   const [payoutSettings, setPayoutSettings] = useState<AffiliateWithdrawalSettings>(payoutSummary?.settings || {
@@ -1070,18 +1085,17 @@ function RevenueSection({ data, onRefresh }: { data: AdminOverview; onRefresh: (
   const churnRate = (r.activeSubscriptions + r.canceled) > 0
     ? Math.round((r.canceled / (r.activeSubscriptions + r.canceled)) * 100)
     : 0
-  const totalActivePaid = (r.activeByPlan?.pro || 0) + (r.activeByPlan?.plus || 0) + (r.activeByPlan?.max || 0)
-  const totalMrrByPlan  = (r.mrrByPlan?.pro || 0) + (r.mrrByPlan?.plus || 0) + (r.mrrByPlan?.max || 0)
-  const avgPaidPrice = totalActivePaid > 0
-    ? totalMrrByPlan / totalActivePaid
-    : (r.prices?.plus ?? r.proPrice)
-  const arpu = data.users.total > 0 ? Math.round((r.mrr / data.users.total) * 100) / 100 : 0
+  const talentMoney = (amounts: Record<string, number> | undefined) => {
+    const rows = Object.entries(amounts || {}).filter(([, amount]) => Number.isFinite(amount) && amount !== 0)
+    return rows.length ? rows.map(([currency, amount]) => fmtMoney(amount, currency)).join(" · ") : fmtMoney(0, r.currency)
+  }
+  const talentMoneyLabel = (amounts: Record<string, number> | undefined) => talentLoading ? "Loading…" : talent ? talentMoney(amounts) : "Unavailable"
   return (
     <section className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white overflow-hidden">
       {/* Top: big MRR + ARR */}
-      <div className="grid grid-cols-1 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-y-3 lg:grid-cols-3 lg:gap-x-4">
         {/* MRR hero (left) */}
-        <div className="lg:col-span-1 bg-gradient-to-br from-emerald-50 to-white p-5 lg:p-6 border-b lg:border-b-0 lg:border-r border-[#e6e8ec]">
+        <div className="lg:col-span-1 bg-gradient-to-br from-emerald-50 to-white p-5 lg:p-6 border-b lg:border-b-0 border-[#e6e8ec]">
           <div className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">
             <span className="flex items-center gap-2"><DollarSign size={12} /> Monthly recurring revenue</span>
             {r.source === "stripe" ? (
@@ -1111,29 +1125,37 @@ function RevenueSection({ data, onRefresh }: { data: AdminOverview; onRefresh: (
             <PlanMixChip label="Plus" count={r.activeByPlan.plus || 0} mrr={r.mrrByPlan.plus || 0} currency={r.currency} color="#f59e0b" />
             <PlanMixChip label="Max"  count={r.activeByPlan.max || 0}  mrr={r.mrrByPlan.max || 0}  currency={r.currency} color="#2f2b54" />
           </div>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <TalentCountTile label="Talent managers" value={talent?.managers ?? 0} />
+            <TalentCountTile label="Talent users" value={talent?.talentUsers ?? 0} />
+          </div>
           <div className="mt-3 inline-flex items-center gap-1.5 text-[11px] font-bold rounded-full px-2.5 py-1 bg-emerald-100 text-emerald-700">
             <TrendingUp size={11} /> ARR {fmtMoney(r.arr, r.currency)}
           </div>
-          <div className="mt-3 rounded-xl border border-emerald-100 bg-white/85 px-3 py-2.5">
-            <div className="flex items-center justify-between gap-2 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">
-              <span className="inline-flex items-center gap-1.5"><Wallet size={11} /> Total collected · all time</span>
-              {r.lifetimeCollectedFetchedAt && <span title={`Updated ${new Date(r.lifetimeCollectedFetchedAt).toLocaleString()}`} className="text-[8px] font-semibold text-emerald-700">Stripe</span>}
+          <div className="mt-2 inline-flex items-center gap-1.5 text-[10px] font-bold rounded-full border border-violet-100 bg-violet-50 px-2.5 py-1 text-violet-700" title="One-time Talent fees are tracked separately from recurring subscription ARR.">
+            <Wallet size={10} /> Talent fees · YTD {talentMoneyLabel(talent?.feeReceivedYearToDate)}
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <div className="min-w-0 rounded-xl border border-emerald-100 bg-white/85 px-3 py-2.5">
+              <div title={r.lifetimeCollectedFetchedAt ? `Updated ${new Date(r.lifetimeCollectedFetchedAt).toLocaleString()}` : undefined} className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">
+                <Wallet size={11} /> <span className="truncate">Total collected · Stripe</span>
+              </div>
+              <div className="mt-1 truncate text-sm font-extrabold leading-tight tabular-nums text-[#2f2b54]" title={lifetimeCurrencies.map(item => fmtMoney(item.amountCents / 100, item.currency)).join(" · ") || "Unavailable"}>
+                {lifetimeCurrencies.length ? lifetimeCurrencies.map(item => fmtMoney(item.amountCents / 100, item.currency)).join(" · ") : r.lifetimeCollectedByCurrency ? fmtMoney(0, r.currency) : "Unavailable"}
+              </div>
+              <div className="mt-1 truncate text-[9px] text-[#98a2b3]">{lifetimeCurrencies.reduce((total, item) => total + item.paidInvoices, 0)} paid invoices · gross</div>
             </div>
-            {lifetimeCurrencies.length ? (
-              <>
-                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-lg font-extrabold leading-tight tabular-nums text-[#2f2b54]">
-                  {lifetimeCurrencies.map((item) => <span key={item.currency}>{fmtMoney(item.amountCents / 100, item.currency)}</span>)}
-                </div>
-                <div className="mt-1 text-[9px] leading-relaxed text-[#98a2b3]">{lifetimeCurrencies.reduce((total, item) => total + item.paidInvoices, 0)} paid subscription invoices · gross, before refunds and Stripe fees</div>
-              </>
-            ) : (
-              <div className="mt-1 text-xs font-bold text-[#64748b]">{r.lifetimeCollectedByCurrency ? fmtMoney(0, r.currency) : "Unavailable"}</div>
-            )}
+            <div className="min-w-0 rounded-xl border border-[#e6e8ec] bg-white/85 px-3 py-2.5">
+              <div className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]"><Wallet size={11} /> <span className="truncate">Talent fees · received</span></div>
+              <div className="mt-1 truncate text-sm font-extrabold leading-tight tabular-nums text-[#2f2b54]" title={talentMoneyLabel(talent?.finance.feeReceived)}>{talentMoneyLabel(talent?.finance.feeReceived)}</div>
+              <div className="mt-1 truncate text-[9px] text-[#98a2b3]">one-time offer commissions</div>
+            </div>
           </div>
         </div>
 
         {/* KPIs (right 2/3) */}
-        <div className="lg:col-span-2 grid grid-cols-2 lg:grid-cols-4">
+        <div className="flex flex-col lg:col-span-2 lg:border-l lg:border-[#e6e8ec] lg:pl-4">
+          <div className="grid min-h-0 flex-[2] basis-0 auto-rows-fr grid-cols-2 lg:grid-cols-4">
           <RevTile
             icon={<Crown size={12} />}
             label="Active subs"
@@ -1151,38 +1173,34 @@ function RevenueSection({ data, onRefresh }: { data: AdminOverview; onRefresh: (
             icon={<AlertCircle size={12} />}
             label="Past due"
             value={r.pastDue}
-            hint={r.pastDue > 0 ? `~${fmtMoney(r.pastDue * avgPaidPrice, r.currency)} at risk` : "all paid"}
+            hint="subscription payment overdue"
             tone={r.pastDue > 0 ? "danger" : undefined}
           />
           <RevTile
-            icon={<Clock size={12} />}
-            label="Renewing in 7d"
-            value={r.endingSoon}
-            hint="any tier"
-          />
-          <RevTile
             icon={<TrendingDown size={12} />}
-            label="Canceled (all-time)"
+            label="Canceled"
             value={r.canceled}
-            hint={`${churnRate}% churn`}
+            hint={`All-time · ${churnRate}% churn`}
           />
           <PlanPricesTile prices={r.prices} currency={r.currency} />
+          <GiftPlansTile plans={data.users.byPlanGifted} />
           <RevTile
-            icon={<MessageCircle size={12} />}
-            label="Avg revenue / user"
-            value={arpu}
-            hint="ARPU"
-            formatAsMoney
-            currency={r.currency}
+            icon={<CheckCircle2 size={12} />}
+            label="PRs"
+            value={talent?.prs.approved || 0}
+            hint="confirmed"
           />
           <RevTile
-            icon={<TrendingUp size={12} />}
-            label="ARR"
-            value={r.arr}
-            hint="12 × MRR"
-            formatAsMoney
-            currency={r.currency}
+            icon={<Wallet size={12} />}
+            label="Campaigns"
+            value={talent?.campaigns.approved || 0}
+            hint="paid offers confirmed"
           />
+          </div>
+          <div className="grid min-h-0 flex-1 basis-0 auto-rows-fr grid-cols-1 border-t border-[#e6e8ec] sm:grid-cols-2">
+            <TalentMoneyTile icon={<CheckCircle2 size={12} />} label="Platform fees received" value={talentMoneyLabel(talent?.platformFees.received)} hint="Paid campaign commissions" tone="neutral" />
+            <TalentMoneyTile icon={<Clock size={12} />} label="Platform fees pending" value={talentMoneyLabel(talent?.platformFees.pending)} hint="Approved campaigns awaiting payout" tone="pending" />
+          </div>
         </div>
       </div>
 
@@ -1360,7 +1378,7 @@ function PlanMixChip({
 
 function PlanPricesTile({ prices, currency }: { prices: { pro: number; plus: number; max: number }; currency: string }) {
   return (
-    <div className="p-4 border-b border-r border-[#f0f2f6] last:border-r-0 lg:[&:nth-child(4n)]:border-r-0 lg:[&:nth-last-child(-n+4)]:border-b-0">
+    <div className="flex flex-col justify-center px-4 py-7 border-b border-r border-[#f0f2f6] last:border-r-0 lg:[&:nth-child(4n)]:border-r-0 lg:[&:nth-last-child(-n+4)]:border-b-0">
       <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">
         <ShieldCheck size={12} /> Plan prices
       </div>
@@ -1374,30 +1392,71 @@ function PlanPricesTile({ prices, currency }: { prices: { pro: number; plus: num
   )
 }
 
+function GiftPlansTile({ plans }: { plans?: { pro: number; plus: number; max: number } }) {
+  const counts = plans || { pro: 0, plus: 0, max: 0 }
+  const total = counts.pro + counts.plus + counts.max
+  return (
+    <div className="flex flex-col justify-center px-4 py-7 border-b border-r border-[#f0f2f6] last:border-r-0 lg:[&:nth-child(4n)]:border-r-0 lg:[&:nth-last-child(-n+4)]:border-b-0">
+      <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">
+        <Gift size={12} /> Gift plans
+      </div>
+      <div className="mt-1.5 flex flex-col gap-0.5 text-[11px]">
+        <div className="flex justify-between"><span className="text-[#64748b] font-semibold">Pro</span><span className="font-bold text-[#2f2b54] tabular-nums">{counts.pro.toLocaleString()}</span></div>
+        <div className="flex justify-between"><span className="text-[#64748b] font-semibold">Plus</span><span className="font-bold text-[#2f2b54] tabular-nums">{counts.plus.toLocaleString()}</span></div>
+        <div className="flex justify-between"><span className="text-[#64748b] font-semibold">Max</span><span className="font-bold text-[#2f2b54] tabular-nums">{counts.max.toLocaleString()}</span></div>
+      </div>
+      <div className="text-[9px] text-[#98a2b3] mt-1 truncate">{total.toLocaleString()} active gifted plans</div>
+    </div>
+  )
+}
+
 function RevTile({
   icon, label, value, hint, tone, formatAsMoney, currency,
 }: {
   icon: React.ReactNode
   label: string
-  value: number
+  value: number | string
   hint?: string
   tone?: "positive" | "danger"
   formatAsMoney?: boolean
   currency?: string
 }) {
+  const numericValue = typeof value === "number" ? value : 0
   return (
-    <div className="p-4 border-b border-r border-[#f0f2f6] last:border-r-0 lg:[&:nth-child(4n)]:border-r-0 lg:[&:nth-last-child(-n+4)]:border-b-0">
-      <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">
-        {icon} {label}
+    <div className="flex flex-col justify-center px-4 py-7 border-b border-r border-[#f0f2f6] last:border-r-0 lg:[&:nth-child(4n)]:border-r-0 lg:[&:nth-last-child(-n+4)]:border-b-0">
+      <div className="flex min-w-0 items-center gap-1.5 text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]">
+        <span className="shrink-0">{icon}</span><span className="min-w-0 truncate whitespace-nowrap" title={label}>{label}</span>
       </div>
       <div className={`mt-1 text-lg font-bold tabular-nums ${
-        tone === "danger"   && value > 0 ? "text-red-500"
-        : tone === "positive" && value > 0 ? "text-emerald-600"
+        tone === "danger"   && numericValue > 0 ? "text-red-500"
+        : tone === "positive" && numericValue > 0 ? "text-emerald-600"
         : "text-[#2f2b54]"
       }`}>
-        {formatAsMoney ? fmtMoney(value, currency) : value.toLocaleString()}
+        {formatAsMoney && typeof value === "number" ? fmtMoney(value, currency) : typeof value === "number" ? value.toLocaleString() : value}
       </div>
       {hint && <div className="text-[10px] text-[#98a2b3] truncate">{hint}</div>}
+    </div>
+  )
+}
+
+function TalentCountTile({ label, value, hint }: { label: string; value: number; hint?: string }) {
+  return (
+    <div className="min-w-0 rounded-xl border border-violet-100 bg-white/85 px-3 py-2">
+      <div className="truncate text-[9px] font-bold uppercase tracking-wider text-[#8170b3]">{label}</div>
+      <div className="mt-0.5 text-lg font-extrabold leading-tight tabular-nums text-[#2f2b54]">{value.toLocaleString()}</div>
+      {hint && <div className="truncate text-[9px] text-[#98a2b3]">{hint}</div>}
+    </div>
+  )
+}
+
+function TalentMoneyTile({ icon, label, value, hint, tone }: { icon: ReactNode; label: string; value: string; hint?: string; tone: "pending" | "positive" | "neutral" }) {
+  return (
+    <div className="min-w-0 flex flex-col justify-center border-b border-[#f0f2f6] px-4 py-4 last:border-b-0 sm:border-b-0 sm:border-r sm:last:border-r-0">
+      <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#8170b3]">
+        {icon} <span className="truncate">{label}</span>
+      </div>
+      <div className={`mt-1 truncate text-lg font-bold tabular-nums ${tone === "positive" ? "text-emerald-700" : "text-[#2f2b54]"}`} title={value}>{value}</div>
+      {hint && <div className="truncate text-[10px] text-[#98a2b3]" title={hint}>{hint}</div>}
     </div>
   )
 }
