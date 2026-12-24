@@ -946,7 +946,7 @@ export type BusinessWorkspaceOverview = {
   teamPagination: { page: number; pageSize: number; total: number; totalPages: number }
   invitations: Array<{ id: string; firstName: string; lastName: string; email: string; recoveryEmail: string; role: Exclude<BusinessRole, "owner">; customRoleId?: string | null; permissions: BusinessAccessPermissions; showEmailToCreators: boolean; expiresAt: string; createdAt: string }>
   roles: BusinessCustomRole[]
-  mailboxes: Array<{ id: string; localPart: string; address: string; displayName: string; mailboxType?: "workspace" | "member" | "custom"; isPrimary: boolean; isActive: boolean; createdAt?: string }>
+  mailboxes: Array<{ id: string; localPart: string; address: string; displayName: string; mailboxType?: "workspace" | "member" | "custom"; isPrimary: boolean; isActive: boolean; isVisible: boolean; createdAt?: string }>
   platformEmail: string
   mailDomain: string
 }
@@ -1275,6 +1275,10 @@ export async function createBusinessMailbox(payload: { localPart: string; displa
 
 export function deleteBusinessMailbox(mailboxId: string): Promise<{ ok: true }> {
   return businessRequest(`/business/me/mailboxes/${encodeURIComponent(mailboxId)}`, "DELETE")
+}
+
+export function updateBusinessMailboxVisibility(mailboxId: string, isVisible: boolean) {
+  return businessRequest<{ mailbox: BusinessWorkspaceOverview["mailboxes"][number] }>(`/business/me/mailboxes/${encodeURIComponent(mailboxId)}/visibility`, "PATCH", { isVisible })
 }
 
 export function getBusinessTeamLoginOptions(payload: { firstName: string; lastName: string }): Promise<{ options: string[] }> {
@@ -2349,6 +2353,22 @@ export type AffiliateWithdrawalEntry = {
   history?: Array<{ status: string; action: string; note: string | null; at: string }>
 }
 
+export type AdminEmailAddonOverview = {
+  currency: string
+  packs: Array<{ key: string; label: string; emails: number; priceCents: number; purchases: number; emailsGranted: number; revenueCents: number }>
+  purchases: number
+  emailsGranted: number
+  revenueCents: number
+  generatedAt: string
+}
+
+export async function getAdminEmailAddonOverview(opts: { window?: "24h" | "today" | "7d" | "30d" | "90d" | "all" | "custom"; from?: string; to?: string } = {}): Promise<AdminEmailAddonOverview> {
+  const query = new URLSearchParams(Object.entries(opts).filter(([, value]) => !!value) as [string, string][])
+  const response = await apiFetch(`${BASE_URL}/admin/email-addons/overview?${query}`, { method: "GET", globalLoading: false, cache: "no-store" })
+  if (!response.ok) throw new Error("Failed to load ADD1 sales")
+  return await response.json() as AdminEmailAddonOverview
+}
+
 export async function fetchAdminOverview(opts?: { days?: number; from?: string; to?: string; window?: "24h" | "today" | "7d" | "30d" | "90d" | "all" }): Promise<AdminOverview> {
   const params = new URLSearchParams()
   if (opts?.window) {
@@ -2853,6 +2873,42 @@ export async function getAdminTalentOverview(days: number | "24h" | "today" = 30
   return data as AdminTalentOverview
 }
 
+export type AdminBusinessWorkspaceRow = {
+  _id: string; name: string; slug: string; status: "active" | "suspended"; ownerUserId: string; logoUrl?: string
+  owner: { name?: string; email?: string } | null
+  stats: { members: number; mailboxes: number; activeMailboxes: number; campaigns: number; openCampaigns: number; openConversations: number; unread: number }
+}
+export type AdminBusinessWorkspaceDetail = {
+  workspace: any; owner: any; members: any[]; roles: BusinessCustomRole[]; mailboxes: any[]; campaigns: any[]; applicationForms: any[]; stats: { memberCount: number; mailboxCount: number; sent: number; received: number; openConversations: number; unread: number; campaigns: number; applications: number }; audit: any[]
+}
+async function adminBusinessRequest<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+  const res = await apiFetch(`${BASE_URL}${path}`, { method, headers: body === undefined ? undefined : { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body), globalLoading: false, cache: "no-store" })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Business admin request failed")
+  return data as T
+}
+export function listAdminBusinessWorkspaces(params: { search?: string; status?: string; page?: number; limit?: number } = {}) {
+  const query = new URLSearchParams()
+  Object.entries(params).forEach(([key, value]) => { if (value !== undefined && value !== "") query.set(key, String(value)) })
+  return adminBusinessRequest<{ workspaces: AdminBusinessWorkspaceRow[]; total: number; page: number; limit: number }>(`/admin/businesses?${query}`)
+}
+export function getAdminBusinessWorkspace(workspaceId: string) { return adminBusinessRequest<AdminBusinessWorkspaceDetail>(`/admin/businesses/${encodeURIComponent(workspaceId)}`) }
+export function createAdminBusinessEmailForm(workspaceId: string, payload: { name: string; description: string; fields: EmailFormField[] }) { return adminBusinessRequest<{ form: EmailForm }>(`/admin/businesses/${encodeURIComponent(workspaceId)}/forms`, "POST", payload) }
+export function updateAdminBusinessEmailForm(workspaceId: string, formId: string, payload: { name?: string; description?: string; fields?: EmailFormField[]; isActive?: boolean }) { return adminBusinessRequest<{ form: EmailForm }>(`/admin/businesses/${encodeURIComponent(workspaceId)}/forms/${encodeURIComponent(formId)}`, "PATCH", payload) }
+export function listAdminBusinessMailboxConversations(workspaceId: string, mailboxId: string) { return adminBusinessRequest<{ mailbox: any; conversations: any[] }>(`/admin/businesses/${encodeURIComponent(workspaceId)}/mailboxes/${encodeURIComponent(mailboxId)}/conversations`) }
+export function getAdminBusinessConversation(workspaceId: string, mailboxId: string, conversationId: string) { return adminBusinessRequest<{ conversation: any; messages: any[] }>(`/admin/businesses/${encodeURIComponent(workspaceId)}/mailboxes/${encodeURIComponent(mailboxId)}/conversations/${encodeURIComponent(conversationId)}`) }
+export function updateAdminBusinessWorkspace(workspaceId: string, body: Record<string, unknown>) { return adminBusinessRequest<{ workspace: any }>(`/admin/businesses/${encodeURIComponent(workspaceId)}`, "PATCH", body) }
+export function createAdminBusinessMember(workspaceId: string, body: { email: string; role: "admin" | "sender" | "viewer" | "custom"; customRoleId?: string }) { return adminBusinessRequest<{ member: any }>(`/admin/businesses/${encodeURIComponent(workspaceId)}/members`, "POST", body) }
+export function createAdminBusinessCustomRole(workspaceId: string, body: { name: string; description: string; permissions: Partial<BusinessAccessPermissions> }) { return adminBusinessRequest<{ role: BusinessCustomRole }>(`/admin/businesses/${encodeURIComponent(workspaceId)}/roles`, "POST", body) }
+export function updateAdminBusinessCustomRole(workspaceId: string, roleId: string, body: { name?: string; description?: string; permissions?: Partial<BusinessAccessPermissions> }) { return adminBusinessRequest<{ role: BusinessCustomRole }>(`/admin/businesses/${encodeURIComponent(workspaceId)}/roles/${encodeURIComponent(roleId)}`, "PATCH", body) }
+export function deleteAdminBusinessCustomRole(workspaceId: string, roleId: string) { return adminBusinessRequest<{ ok: true }>(`/admin/businesses/${encodeURIComponent(workspaceId)}/roles/${encodeURIComponent(roleId)}`, "DELETE") }
+export function transferAdminBusinessOwnership(workspaceId: string, body: { membershipId: string; formerOwnerAccess: "admin" | "sender" | "viewer" | "suspended" | "removed" }) { return adminBusinessRequest(`/admin/businesses/${encodeURIComponent(workspaceId)}/owner`, "PATCH", body) }
+export function updateAdminBusinessMembership(workspaceId: string, membershipId: string, body: { role?: string; customRoleId?: string; status?: string; permissions?: BusinessAccessPermissions }) { return adminBusinessRequest(`/admin/businesses/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(membershipId)}`, "PATCH", body) }
+export function updateAdminBusinessMailbox(workspaceId: string, mailboxId: string, body: { isActive?: boolean; isVisible?: boolean; displayName?: string }) { return adminBusinessRequest(`/admin/businesses/${encodeURIComponent(workspaceId)}/mailboxes/${encodeURIComponent(mailboxId)}`, "PATCH", body) }
+export function updateAdminBusinessCampaign(workspaceId: string, campaignId: string, body: Record<string, unknown>) { return adminBusinessRequest(`/admin/businesses/${encodeURIComponent(workspaceId)}/campaigns/${encodeURIComponent(campaignId)}`, "PATCH", body) }
+export function createAdminBusinessCampaign(workspaceId: string, body: Record<string, unknown>) { return adminBusinessRequest(`/admin/businesses/${encodeURIComponent(workspaceId)}/campaigns`, "POST", body) }
+export function decideAdminBusinessApplication(workspaceId: string, applicationId: string, body: { status: string; note?: string }) { return adminBusinessRequest(`/admin/businesses/${encodeURIComponent(workspaceId)}/applications/${encodeURIComponent(applicationId)}`, "PATCH", body) }
+
 export async function getAdminTalentFinancialSummary(opts: { window?: "24h" | "today" | "7d" | "30d" | "90d" | "all"; from?: string; to?: string } = {}): Promise<AdminTalentFinancialSummary> {
   const query = new URLSearchParams()
   if (opts.from && opts.to) {
@@ -2913,8 +2969,8 @@ export async function listAdminTopCreators(params: { page?: number; limit?: numb
 
 export async function listAdminUsers(params: {
   q?: string
-  role?: "Creator" | "Adm" | "Business" | ""
-  accountType?: "" | "creator" | "talentUser" | "talentManager" | "business"
+  role?: "Creator" | "Adm" | ""
+  accountType?: "" | "creator" | "talentUser" | "talentManager"
   // "gifted" é filtro sintético — equivale a planGrantedAt!=null AND plan!=free.
   plan?: PlanName | "gifted" | "talent" | ""
   page?: number

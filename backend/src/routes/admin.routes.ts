@@ -1,7 +1,7 @@
 import { Router } from "express"
 import rateLimit from "express-rate-limit"
 import { requireAuth, requireAdm } from "../middleware/requireAuth.js"
-import { getOverview, listAllUsers, listAdminTopCreators, getUserDetail, getAdminUserProfilePhoto, getAdminUserActivity, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail, adminClearBrandEmailBounce, getAdminBrandEmailActivitySummary, getAdminBrandEmailActivity, adminUpdateAffiliateReferral, adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode, adminUpdateTalentOffer } from "../controllers/admin.controller.js"
+import { getOverview, getAdminEmailAddonOverview, listAllUsers, listAdminTopCreators, getUserDetail, getAdminUserProfilePhoto, getAdminUserActivity, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail, adminClearBrandEmailBounce, getAdminBrandEmailActivitySummary, getAdminBrandEmailActivity, adminUpdateAffiliateReferral, adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode, adminUpdateTalentOffer } from "../controllers/admin.controller.js"
 import { adminUpdateUserPushPreferences, getAdminNotificationAudit, getAdminPushOverview, getAdminUserNotificationAudit, sendAdminPush } from "../controllers/webPush.controller.js"
 import { getAdminSystemPopups, setAdminSystemPopup } from "../controllers/systemPopup.controller.js"
 import { cancelScheduledPushAlert, createScheduledPushAlert, listScheduledPushAlerts, previewScheduledPushAudience } from "../controllers/scheduledPush.controller.js"
@@ -10,6 +10,8 @@ import { listAdminInAppInboxNotifications } from "../controllers/adminEmail.cont
 import { grantAdminEmailQuotaAddon } from "../controllers/emailQuotaAddon.controller.js"
 import { adminUpdateUserCreatorMemory, getAdminUserAiContext } from "../controllers/adminCreatorMemory.controller.js"
 import { enableAdminTalentManager, getAdminTalentFinancialSummary, getAdminTalentOverview, linkAdminTalentCreator, searchAdminTalentCreators, updateAdminTalentManager, updateAdminTalentRelationship } from "../controllers/adminTalent.controller.js"
+import { createAdminBusinessCampaign, createAdminBusinessCustomRole, createAdminBusinessMember, decideAdminBusinessCampaignApplication, deleteAdminBusinessCustomRole, getAdminBusinessConversation, getAdminBusinessWorkspace, listAdminBusinessMailboxConversations, listAdminBusinessWorkspaces, transferAdminBusinessOwnership, updateAdminBusinessCampaign, updateAdminBusinessCustomRole, updateAdminBusinessMailbox, updateAdminBusinessMembership, updateAdminBusinessWorkspace } from "../controllers/adminBusiness.controller.js"
+import { createAdminBusinessEmailForm, listAdminBusinessEmailForms, updateAdminBusinessEmailForm } from "../controllers/emailForms.controller.js"
 
 const router = Router()
 const pushSendLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: "draft-8", legacyHeaders: false })
@@ -24,10 +26,29 @@ router.post("/admin/notifications/scheduled/preview", requireAuth, requireAdm, p
 router.post("/admin/notifications/scheduled", requireAuth, requireAdm, createScheduledPushAlert)
 router.post("/admin/notifications/scheduled/:id/cancel", requireAuth, requireAdm, cancelScheduledPushAlert)
 router.get("/admin/overview",   requireAuth, requireAdm, getOverview)
+router.get("/admin/email-addons/overview", requireAuth, requireAdm, getAdminEmailAddonOverview)
 router.get("/admin/overview/top-creators", requireAuth, requireAdm, listAdminTopCreators)
 router.get("/admin/talents", requireAuth, requireAdm, getAdminTalentOverview)
 router.get("/admin/talents/financial-summary", requireAuth, requireAdm, getAdminTalentFinancialSummary)
 router.get("/admin/talents/creators", requireAuth, requireAdm, searchAdminTalentCreators)
+router.get("/admin/businesses", requireAuth, requireAdm, listAdminBusinessWorkspaces)
+router.get("/admin/businesses/:workspaceId", requireAuth, requireAdm, getAdminBusinessWorkspace)
+router.get("/admin/businesses/:workspaceId/forms", requireAuth, requireAdm, listAdminBusinessEmailForms)
+router.post("/admin/businesses/:workspaceId/forms", requireAuth, requireAdm, createAdminBusinessEmailForm)
+router.patch("/admin/businesses/:workspaceId/forms/:formId", requireAuth, requireAdm, updateAdminBusinessEmailForm)
+router.get("/admin/businesses/:workspaceId/mailboxes/:mailboxId/conversations", requireAuth, requireAdm, listAdminBusinessMailboxConversations)
+router.get("/admin/businesses/:workspaceId/mailboxes/:mailboxId/conversations/:conversationId", requireAuth, requireAdm, getAdminBusinessConversation)
+router.patch("/admin/businesses/:workspaceId", requireAuth, requireAdm, updateAdminBusinessWorkspace)
+router.post("/admin/businesses/:workspaceId/members", requireAuth, requireAdm, createAdminBusinessMember)
+router.post("/admin/businesses/:workspaceId/roles", requireAuth, requireAdm, createAdminBusinessCustomRole)
+router.patch("/admin/businesses/:workspaceId/roles/:roleId", requireAuth, requireAdm, updateAdminBusinessCustomRole)
+router.delete("/admin/businesses/:workspaceId/roles/:roleId", requireAuth, requireAdm, deleteAdminBusinessCustomRole)
+router.patch("/admin/businesses/:workspaceId/owner", requireAuth, requireAdm, transferAdminBusinessOwnership)
+router.patch("/admin/businesses/:workspaceId/members/:membershipId", requireAuth, requireAdm, updateAdminBusinessMembership)
+router.patch("/admin/businesses/:workspaceId/mailboxes/:mailboxId", requireAuth, requireAdm, updateAdminBusinessMailbox)
+router.patch("/admin/businesses/:workspaceId/campaigns/:campaignId", requireAuth, requireAdm, updateAdminBusinessCampaign)
+router.post("/admin/businesses/:workspaceId/campaigns", requireAuth, requireAdm, createAdminBusinessCampaign)
+router.patch("/admin/businesses/:workspaceId/applications/:applicationId", requireAuth, requireAdm, decideAdminBusinessCampaignApplication)
 router.post("/admin/talents/managers", requireAuth, requireAdm, enableAdminTalentManager)
 router.patch("/admin/talents/managers/:managerId", requireAuth, requireAdm, updateAdminTalentManager)
 router.post("/admin/talents/managers/:managerId/creators", requireAuth, requireAdm, linkAdminTalentCreator)

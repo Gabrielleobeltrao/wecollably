@@ -4,9 +4,35 @@ import { EmailForm, EmailFormResponse, type EmailFormField } from "../models/ema
 import { BusinessCampaign } from "../models/businessCampaign.js"
 import { BusinessCampaignApplication } from "../models/businessCampaignApplication.js"
 import { User } from "../models/user.js"
+import { BusinessWorkspace } from "../models/businessWorkspace.js"
 import { hashEmailFormToken, issueEmailFormLink } from "../services/emailForms.js"
 
 type Scope = "admin" | "business"
+
+async function resolveAdminBusinessFormScope(req: Request, res: Response) {
+  const workspaceId = String(req.params.workspaceId || "")
+  if (!mongoose.isValidObjectId(workspaceId)) {
+    res.status(400).json({ error: "invalid_workspace_id" })
+    return false
+  }
+  const workspace = await BusinessWorkspace.findById(workspaceId).select("_id").lean()
+  if (!workspace) {
+    res.status(404).json({ error: "business_workspace_not_found" })
+    return false
+  }
+  ;(req as any).businessWorkspace = workspace
+  return true
+}
+
+export async function listAdminBusinessEmailForms(req: Request, res: Response) {
+  if (await resolveAdminBusinessFormScope(req, res)) return listEmailForms(req, res, "business")
+}
+export async function createAdminBusinessEmailForm(req: Request, res: Response) {
+  if (await resolveAdminBusinessFormScope(req, res)) return createEmailForm(req, res, "business")
+}
+export async function updateAdminBusinessEmailForm(req: Request, res: Response) {
+  if (await resolveAdminBusinessFormScope(req, res)) return updateEmailForm(req, res, "business")
+}
 const serializeForm = (form: any) => ({ id: String(form._id), scope: form.scope, name: form.name, description: form.description || "", fields: form.fields || [], isActive: form.isActive !== false, isDeleted: form.isDeleted === true, metrics: form.metrics || { sent: 0, viewed: 0, visits: 0, submitted: 0 }, createdAt: form.createdAt, updatedAt: form.updatedAt })
 
 function ownerFilter(req: Request, scope: Scope) {

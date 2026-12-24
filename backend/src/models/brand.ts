@@ -5,6 +5,8 @@ export interface BrandEmail {
   email: string
   firstname?: string
   pro?: boolean
+  /** Internal Business workspace addresses are unbillable, but still obey outreach cooldowns. */
+  antiSpamExempt?: boolean
   // Email delivery tracking — populated by Resend delivery events.
   // When bouncedAt is set, the address is hidden from creator send options
   // (filtered by serializeBrand). bounceCount can support future policies.
@@ -136,6 +138,7 @@ const emailSchema = new Schema<BrandEmail>({
   email: { type: String, required: true, trim: true },
   firstname: { type: String, required: false, trim: true },
   pro: { type: Boolean, required: false, default: false },
+  antiSpamExempt: { type: Boolean, required: false, default: true },
   bouncedAt:       { type: Date,   default: null, index: true },
   bounceCount:     { type: Number, default: 0 },
   bounceReason:    { type: String, default: null },

@@ -1344,6 +1344,13 @@ function eligibleBrandContacts(brand: any, user: any) {
   return [...new Set<string>(eligible)]
 }
 
+function brandContactNeedsCooldown(brand: any, email: string) {
+  if (!isPlatformEmailAddress(email)) return true
+  const match = (Array.isArray(brand?.emailList) ? brand.emailList : []).find((entry: any) =>
+    String(typeof entry === "string" ? entry : entry?.email || "").trim().toLowerCase() === String(email).trim().toLowerCase())
+  return match?.antiSpamExempt === false
+}
+
 function parseBrandContactSelectionReply(value: unknown) {
   const raw = String(value || "").trim()
   const emails = raw.match(/[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+/gi) || []
@@ -1389,7 +1396,9 @@ async function sendManagerBrandEmail({
   userId: string; brandId: string; brandName: string; recipient: string; subject: string; body: string; language: "pt" | "en"; execution: any; startedAt: Date
 }) {
   const internal = isPlatformEmailAddress(recipient)
-  if (!internal) {
+  const brandForCooldown: any = await Brand.findById(brandId).select("emailList").lean()
+  const requiresCooldown = brandContactNeedsCooldown(brandForCooldown, recipient)
+  if (requiresCooldown) {
     const cooldown = await checkCooldown(userId, recipient)
     if (!cooldown.allowed) {
       execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "check_outreach_cooldown", status: "failed", promptSummary: "Check the existing manual outreach anti-spam window for the selected contact.", outputSummary: "The contact is still inside the cooldown window; the email was not sent.", durationMs: 0 })
@@ -1405,7 +1414,7 @@ async function sendManagerBrandEmail({
     }
   }
 
-  execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "check_outreach_cooldown", status: "succeeded", promptSummary: "Check the existing manual outreach anti-spam window for the selected contact.", outputSummary: internal ? "This is a verified internal WeCollab contact; external email cooldown and provider delivery are not used." : "The selected contact passed the existing outreach cooldown check.", durationMs: 0 })
+  execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "check_outreach_cooldown", status: "succeeded", promptSummary: "Check the existing manual outreach anti-spam window for the selected contact.", outputSummary: internal ? "This is an internal WeCollab contact; no external provider or creator email credit is used." : "The selected contact passed the existing outreach cooldown check.", durationMs: 0 })
   const trackingId = internal ? undefined : newTrackingId()
   const html = plainTextEmailHtml(body)
   const trackedHtml = internal ? html : injectOpenPixel(html, getPublicApiBaseUrl(), trackingId!)
@@ -1460,10 +1469,11 @@ async function sendManagerBrandEmailBatch({
   language: "pt" | "en"; execution: any; startedAt: Date
 }) {
   const selectedRecipients = [...new Set(recipients.map((email) => String(email || "").trim().toLowerCase()).filter(Boolean))]
-  const externalRecipients = selectedRecipients.filter((email) => !isPlatformEmailAddress(email))
-  const cooldownResults = await Promise.all(externalRecipients.map(async (email) => [email, await checkCooldown(userId, email)] as const))
+  const brandForCooldown: any = await Brand.findById(brandId).select("emailList").lean()
+  const cooldownRecipients = selectedRecipients.filter((email) => brandContactNeedsCooldown(brandForCooldown, email))
+  const cooldownResults = await Promise.all(cooldownRecipients.map(async (email) => [email, await checkCooldown(userId, email)] as const))
   const cooldownBlocked = new Set(cooldownResults.filter(([, result]) => !result.allowed).map(([email]) => email))
-  const sendableRecipients = selectedRecipients.filter((email) => isPlatformEmailAddress(email) || !cooldownBlocked.has(email))
+  const sendableRecipients = selectedRecipients.filter((email) => !cooldownBlocked.has(email))
   const billableRecipients = sendableRecipients.filter((email) => !isPlatformEmailAddress(email))
   const remaining = await getAvailableEmailSends(userId, user)
   if (billableRecipients.length > remaining) {
@@ -1730,16 +1740,19 @@ async function sendManagerBrandMultiBrandBatch({ userId, user, items, language, 
     }
   }
   const cooldownByEmail = new Map<string, any>()
-  const externalChosen = chosen.filter((item) => !isPlatformEmailAddress(item.recipient))
-  for (let offset = 0; offset < externalChosen.length; offset += 50) {
-    await Promise.all(externalChosen.slice(offset, offset + 50).map(async (item) => {
+  const chosenBrandIds = [...new Set(chosen.map((item) => String(item.brandId)))]
+  const cooldownBrands = await Brand.find({ _id: { $in: chosenBrandIds } }).select("_id emailList").lean() as any[]
+  const cooldownBrandById = new Map(cooldownBrands.map((brand) => [String(brand._id), brand]))
+  const cooldownChosen = chosen.filter((item) => brandContactNeedsCooldown(cooldownBrandById.get(String(item.brandId)), item.recipient))
+  for (let offset = 0; offset < cooldownChosen.length; offset += 50) {
+    await Promise.all(cooldownChosen.slice(offset, offset + 50).map(async (item) => {
       try { cooldownByEmail.set(item.recipient, await checkCooldown(userId, item.recipient)) }
       catch { cooldownByEmail.set(item.recipient, { allowed: false, nextAllowedAt: null }) }
     }))
   }
-  const sendable = chosen.filter((item) => isPlatformEmailAddress(item.recipient) || cooldownByEmail.get(item.recipient)?.allowed === true)
+  const sendable = chosen.filter((item) => !brandContactNeedsCooldown(cooldownBrandById.get(String(item.brandId)), item.recipient) || cooldownByEmail.get(item.recipient)?.allowed === true)
   for (const item of chosen) {
-    if (!isPlatformEmailAddress(item.recipient) && cooldownByEmail.get(item.recipient)?.allowed !== true) rows.get(item.brandId)!.skippedCount += 1
+    if (brandContactNeedsCooldown(cooldownBrandById.get(String(item.brandId)), item.recipient) && cooldownByEmail.get(item.recipient)?.allowed !== true) rows.get(item.brandId)!.skippedCount += 1
   }
   const billableCount = sendable.filter((item) => !isPlatformEmailAddress(item.recipient)).length
   const remaining = await getAvailableEmailSends(userId, user)

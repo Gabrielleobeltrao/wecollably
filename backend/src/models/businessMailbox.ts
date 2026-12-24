@@ -8,6 +8,8 @@ const BusinessMailboxSchema = new Schema({
   mailboxType: { type: String, enum: ["workspace", "member", "custom"], default: "custom", index: true },
   isPrimary: { type: Boolean, default: false },
   isActive: { type: Boolean, default: true, index: true },
+  // Public directory visibility is independent from mailbox activation.
+  isVisible: { type: Boolean, default: true, index: true },
   createdByUserId: { type: String, required: true },
 }, { timestamps: true })
 
@@ -22,6 +24,7 @@ export type BusinessMailboxDoc = {
   mailboxType: "workspace" | "member" | "custom"
   isPrimary: boolean
   isActive: boolean
+  isVisible: boolean
   createdByUserId: string
   createdAt: Date
 }
