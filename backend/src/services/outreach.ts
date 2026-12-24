@@ -550,6 +550,9 @@ export async function startOutreach(input: StartOutreachInput) {
   // Cria a conversation antes do envio pra que mesmo se o provider falhar
   // a thread fique persistida com a Message em status "failed".
   const ownership = conversationWorkspaceFields(input.sentByTalentManagerUserId)
+  // Keep query operators in the lookup only. `{$ne: true}` is valid in a
+  // Mongo filter but cannot be assigned to the Boolean schema field when a
+  // new Conversation document is created for the Creator workspace.
   const conversationScope: Record<string, unknown> = {
     userId: input.userId,
     brandEmail,
@@ -570,7 +573,8 @@ export async function startOutreach(input: StartOutreachInput) {
   let createdConversation = false
   if (!conv) {
     conv = await Conversation.create({
-      ...conversationScope,
+      userId:        input.userId,
+      brandEmail,
       ...ownership,
       brandId:       internal ? null : input.brandId,
       replyAddress,
