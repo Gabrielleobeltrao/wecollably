@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link, useLocation } from "react-router-dom"
-import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, MailCheck, Bell, BrainCircuit, UsersRound } from "lucide-react"
+import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, MailCheck, Bell, BrainCircuit, UsersRound, Building2 } from "lucide-react"
 import { useSession } from "../../lib/authClient"
 import { fetchCurrentUser, getInboxSummary, getMyTalentWorkspace, listAdminEmailMailboxes } from "../../lib/api"
 import { BrandLogoMark } from "../BrandIdentity"
@@ -224,6 +224,13 @@ export default function Menu() {
     icon: <UsersRound {...ICON_PROPS} />,
   }
 
+  const pageAdmBusinesses = {
+    key: "admBusinesses",
+    label: "Business",
+    path: "/adm/businesses",
+    icon: <Building2 {...ICON_PROPS} />,
+  }
+
   const pageAdmInbox = {
     key: "admInbox",
     label: "Inbox",
@@ -276,7 +283,7 @@ export default function Menu() {
   function SidebarDesktop() {
     const creatorWorkspaceLink = { ...pageHome, key: "creatorHome", label: "Creator" }
     const pages = isAdminRoute
-      ? [creatorWorkspaceLink, pageAdmDashboard, pageAdmTalents, pageAdmManageBrands, pageAdmInbox, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
+      ? [creatorWorkspaceLink, pageAdmDashboard, pageAdmTalents, pageAdmBusinesses, pageAdmManageBrands, pageAdmInbox, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
       : [pageHome, pageInbox, pageBrands, pageTemplate, pageCollabs]
 
     return (
@@ -340,7 +347,7 @@ export default function Menu() {
     const adminMode = isAdm && isAdminRoute
     const creatorWorkspaceLink = { ...pageHome, key: "creatorHome", label: "Creator" }
     const navPages = adminMode
-      ? [creatorWorkspaceLink, pageAdmDashboard, pageAdmTalents, pageAdmManageBrands, pageAdmInbox, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
+      ? [creatorWorkspaceLink, pageAdmDashboard, pageAdmTalents, pageAdmBusinesses, pageAdmManageBrands, pageAdmInbox, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
       : [pageInbox, pageBrands, pageTemplate, pageCollabs]
     const navItemSize = adminMode ? "h-[34px] w-[34px]" : "h-[40px] w-[40px]"
     const navIconClass = adminMode ? "[&_svg]:h-5 [&_svg]:w-5" : "[&_svg]:h-6 [&_svg]:w-6"

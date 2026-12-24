@@ -50,13 +50,18 @@ function businessBrandEmailList(
   sharedMailboxEmail = "",
 ): BrandEmail[] {
   const primaryEmail = normalizeEmail(workspace.contactEmail)
-  const rows: Array<{ email: string; firstname?: string; pro: boolean }> = []
-  if (workspace.contactEmailVisible !== false && EMAIL_PATTERN.test(primaryEmail)) rows.push({ email: primaryEmail, pro: false })
-  const seen = new Set(rows.map((row) => row.email))
+  const rows: Array<{ email: string; firstname?: string; pro: boolean; antiSpamExempt?: boolean }> = []
+  const seen = new Set<string>()
   const sharedEmail = normalizeEmail(sharedMailboxEmail)
   if (EMAIL_PATTERN.test(sharedEmail) && !seen.has(sharedEmail)) {
-    rows.push({ email: sharedEmail, firstname: String(workspace.name || "").trim().split(/\s+/)[0] || "", pro: false })
+    // The Business workspace address is the permanent, free brand contact.
+    // It is first in the directory and never charged, while outreach cooldowns still apply.
+    rows.push({ email: sharedEmail, firstname: String(workspace.name || "").trim().split(/\s+/)[0] || "", pro: false, antiSpamExempt: false })
     seen.add(sharedEmail)
+  }
+  if (workspace.contactEmailVisible !== false && EMAIL_PATTERN.test(primaryEmail) && !seen.has(primaryEmail)) {
+    rows.push({ email: primaryEmail, pro: true })
+    seen.add(primaryEmail)
   }
   for (const contact of workspace.contacts || []) {
     if (contact.visible === false) continue
@@ -204,7 +209,7 @@ async function getVisibleTeamContacts(workspace: any) {
     .select("email firstName username")
     .lean() as any[]
   const domain = normalizeEmail(process.env.MAIL_FROM_DOMAIN || "wecollably.com").replace(/^@/, "")
-  const mailboxes = await BusinessMailbox.find({ _id: { $in: memberships.map((member) => member.ownMailboxId).filter(Boolean) } })
+  const mailboxes = await BusinessMailbox.find({ _id: { $in: memberships.map((member) => member.ownMailboxId).filter(Boolean) }, isActive: { $ne: false }, isVisible: { $ne: false } })
     .select("_id address")
     .lean() as any[]
   const mailboxById = new Map(mailboxes.map((mailbox) => [String(mailbox._id), mailbox]))

@@ -5,6 +5,8 @@ import { adminWindowStart, newYorkDateEnd, newYorkDateStart } from "../lib/admin
 import { randomBytes } from "node:crypto"
 import { User, isPlanUpgrade, PLAN_LIMITS } from "../models/user.js"
 import { Brand } from "../models/brand.js"
+import { EmailQuotaAddon } from "../models/emailQuotaAddon.js"
+import { EMAIL_QUOTA_ADDON_PACKS } from "../config/emailQuotaAddons.js"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
 import { TalentManager } from "../models/talentManager.js"
@@ -849,6 +851,36 @@ export async function getOverview(req: Request, res: Response) {
   }
 }
 
+/** GET /admin/email-addons/overview — paid ADD1 pack sales for the selected dashboard window. */
+export async function getAdminEmailAddonOverview(req: Request, res: Response) {
+  const now = new Date()
+  const match: Record<string, unknown> = { source: "stripe_purchase" }
+  const from = String(req.query.from || "").trim()
+  const to = String(req.query.to || "").trim()
+  const window = String(req.query.window || "")
+  if (window === "all") {
+    // No date bound.
+  } else if (window === "custom" && /^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to)) {
+    const start = newYorkDateStart(from)
+    const end = newYorkDateEnd(to)
+    if (start && end && end >= start) match.createdAt = { $gte: start, $lte: end }
+  } else {
+    const start = adminWindowStart(window || "30d", now) || dayjs(now).subtract(30, "day").toDate()
+    match.createdAt = { $gte: start, $lte: now }
+  }
+  const grouped = await EmailQuotaAddon.aggregate([
+    { $match: match },
+    { $group: { _id: "$packKey", purchases: { $sum: 1 }, emailsGranted: { $sum: "$emailsGranted" } } },
+  ])
+  const byKey = new Map(grouped.map((row: any) => [String(row._id), row]))
+  const packs = EMAIL_QUOTA_ADDON_PACKS.map((pack) => {
+    const row: any = byKey.get(pack.key)
+    const purchases = Number(row?.purchases || 0)
+    return { key: pack.key, label: pack.label, emails: pack.emails, priceCents: pack.priceCents, purchases, emailsGranted: Number(row?.emailsGranted || 0), revenueCents: purchases * pack.priceCents }
+  })
+  return res.json({ currency: "USD", packs, purchases: packs.reduce((sum, pack) => sum + pack.purchases, 0), emailsGranted: packs.reduce((sum, pack) => sum + pack.emailsGranted, 0), revenueCents: packs.reduce((sum, pack) => sum + pack.revenueCents, 0), generatedAt: now.toISOString() })
+}
+
 /** Aggregate Creator inbox traffic in one pass. Internal WeCollab messages
  * remain part of the overall volume but are reported separately from Resend. */
 function buildInboxEmailTrafficPipeline(windows: {
@@ -992,7 +1024,9 @@ export async function listAllUsers(req: Request, res: Response) {
     const page    = Math.max(parseInt(String(req.query.page  || "1"), 10) || 1, 1)
     const limit   = Math.min(Math.max(parseInt(String(req.query.limit || "20"), 10) || 20, 1), 100)
 
-    const filter: any = {}
+    // Business workspace owners and teammates are administered from the
+    // Business Manager area, not mixed into Creator/Talent user management.
+    const filter: any = { role: { $ne: "Business" } }
     if (q) {
       const rx = new RegExp(escapeRegex(q), "i")
       const domain = getMailDomain() || "wecollably.com"
@@ -1007,8 +1041,8 @@ export async function listAllUsers(req: Request, res: Response) {
         ] : []),
       ]
     }
-    if (role) filter.role = role
-    if (accountType === "business") filter.$and = [...(filter.$and || []), { role: "Business" }]
+    if (role && role !== "Business") filter.$and = [...(filter.$and || []), { role }]
+    if (accountType === "business") return res.json({ users: [], total: 0, page, limit, totalPages: 1 })
     else if (accountType === "talentUser" || accountType === "talentManager" || accountType === "creator") {
       const [creatorLinks, managers] = await Promise.all([
       TalentRelationship.find({ status: { $in: ["active", "paused"] } }).select({ creatorUserId: 1 }).lean(),

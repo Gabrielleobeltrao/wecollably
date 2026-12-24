@@ -12,6 +12,7 @@ import {
   removeBusinessMember,
   resendBusinessTeamSetupEmail,
   updateBusinessCustomRole,
+  updateBusinessMailboxVisibility,
   updateBusinessMemberPermissions,
   updateBusinessMemberRole,
   type BusinessAccessPermissions,
@@ -406,6 +407,18 @@ export default function BusinessManage() {
     finally { setBusyId("") }
   }
 
+  async function toggleMailboxVisibility(mailbox: BusinessWorkspaceOverview["mailboxes"][number]) {
+    if (!isAdmin || busyId || mailbox.mailboxType === "workspace") return
+    const next = mailbox.isVisible === false
+    setBusyId(`visibility-${mailbox.id}`); setError(""); setNotice("")
+    try {
+      await updateBusinessMailboxVisibility(mailbox.id, next)
+      await refresh()
+      setNotice(next ? `${mailbox.address} is visible in the Creator Brands directory.` : `${mailbox.address} is hidden from the Creator Brands directory.`)
+    } catch (cause: any) { setError(String(cause?.message || "Could not update inbox visibility.")) }
+    finally { setBusyId("") }
+  }
+
   if (!canManage && !canManageRoles) return <section className="mx-auto max-w-4xl py-5"><section className="rounded-3xl border border-[#ece7f2] bg-white p-7 text-center"><ShieldCheck className="mx-auto text-[#8274af]" /><h1 className="mt-3 text-lg font-black text-[#302b4e]">Manage workspace access</h1><p className="mt-2 text-sm text-[#89839a]">Your Business role does not include team or role management.</p></section></section>
 
   return <section className="min-h-full">
@@ -436,11 +449,11 @@ export default function BusinessManage() {
         <button type="button" onClick={() => setMailboxesExpanded(false)} aria-label="Close workspace inboxes" className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#89839a] transition hover:bg-[#f5f2fa] hover:text-[#514575]"><X size={15} /></button>
       </div>
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3 sm:px-5">
-        <p className="mb-3 text-[10px] leading-5 text-[#9690a4]">These are workspace inbox addresses. Archived inboxes keep their conversation history. The primary address cannot be archived.</p>
+        <p className="mb-3 text-[10px] leading-5 text-[#9690a4]">Choose which inbox addresses creators can see on your Brand profile. This does not change inbox access or sending. Archived inboxes keep their conversation history.</p>
         {overview.mailboxes.map((mailbox) => <div key={mailbox.id} className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#eeeaf5] px-3 py-3 sm:px-4">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#f4effb] text-[#6d5da2]"><Mail size={14} /></span>
           <div className="min-w-0 flex-1"><div className="break-all text-xs font-bold text-[#3b3655]">{mailbox.address}</div><div className="mt-0.5 text-[10px] text-[#928ba1]">{mailbox.displayName}{mailbox.isPrimary ? " · Primary" : " · Team inbox"}</div></div>
-          {!mailbox.isActive ? <span className="rounded-full bg-[#f5f3f8] px-2.5 py-1 text-[9px] font-bold text-[#82799a]">Archived · history kept</span> : mailbox.isPrimary ? <span className="rounded-full bg-[#f3effb] px-2.5 py-1 text-[9px] font-bold text-[#6c5d9e]">Primary</span> : isAdmin && <button type="button" disabled={busyId === mailbox.id} onClick={() => void archiveMailbox(mailbox)} className="inline-flex h-8 items-center gap-1 rounded-full px-3 text-[10px] font-bold text-[#8d6677] hover:bg-red-50 disabled:opacity-50"><Trash2 size={12} /> Archive</button>}
+          <div className="flex flex-wrap items-center gap-1.5">{mailbox.mailboxType === "workspace" ? <span className="inline-flex h-8 items-center rounded-full bg-[#f3effb] px-3 text-[10px] font-bold text-[#6c5d9e]">Free · Always visible</span> : isAdmin && <button type="button" disabled={Boolean(busyId)} onClick={() => void toggleMailboxVisibility(mailbox)} className={`inline-flex h-8 items-center gap-1 rounded-full px-3 text-[10px] font-bold disabled:opacity-50 ${mailbox.isVisible === false ? "bg-[#f5f3f8] text-[#82799a]" : "bg-[#f3effb] text-[#6c5d9e]"}`}>{mailbox.isVisible === false ? <><EyeOff size={12} /> Hidden on Brands</> : <><Eye size={12} /> Visible on Brands</>}</button>}{!mailbox.isActive ? <span className="rounded-full bg-[#f5f3f8] px-2.5 py-1 text-[9px] font-bold text-[#82799a]">Archived · history kept</span> : mailbox.isPrimary ? <span className="rounded-full bg-[#f3effb] px-2.5 py-1 text-[9px] font-bold text-[#6c5d9e]">Primary</span> : isAdmin && <button type="button" disabled={busyId === mailbox.id} onClick={() => void archiveMailbox(mailbox)} className="inline-flex h-8 items-center gap-1 rounded-full px-3 text-[10px] font-bold text-[#8d6677] hover:bg-red-50 disabled:opacity-50"><Trash2 size={12} /> Archive</button>}</div>
         </div>)}
       </div>
     </div></Portal>}
@@ -551,7 +564,7 @@ export default function BusinessManage() {
   </section>
 }
 
-function PermissionEditor({ permissions, mailboxes, ownMailboxId, onChange, onSave, showEmailToCreators, onShowEmailToCreatorsChange, disabled = false, lockAccessControls = false, basePermissions, includeCreatorVisibilitySetting = true, canToggleCreatorVisibility = true }: {
+export function PermissionEditor({ permissions, mailboxes, ownMailboxId, onChange, onSave, showEmailToCreators, onShowEmailToCreatorsChange, disabled = false, lockAccessControls = false, basePermissions, includeCreatorVisibilitySetting = true, canToggleCreatorVisibility = true }: {
   permissions: BusinessAccessPermissions
   mailboxes: BusinessWorkspaceOverview["mailboxes"]
   ownMailboxId?: string

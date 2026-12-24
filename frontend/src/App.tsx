@@ -17,6 +17,7 @@ import AdmBrands from './pages/AdmBrands'
 import AdmDashboard from './pages/AdmDashboard'
 import AdmUsers from './pages/AdmUsers'
 import AdmTalents from './pages/AdmTalents'
+import AdmBusinesses from './pages/AdmBusinesses'
 import TalentWorkspaceLayout from './components/talent/TalentWorkspaceLayout'
 import TalentManagerWorkspace from './pages/TalentManagerWorkspace'
 import TalentCreatorProfilesPage from './pages/TalentCreatorProfilesPage'
@@ -309,6 +310,7 @@ function App() {
             <Route path="/adm/brands" element={<Layout><AdmBrands /></Layout>} />
             <Route path="/adm/users" element={<Layout><AdmUsers /></Layout>} />
             <Route path="/adm/talents" element={<Layout><AdmTalents /></Layout>} />
+            <Route path="/adm/businesses" element={<Layout><AdmBusinesses /></Layout>} />
             <Route path="/adm/emails" element={<Layout><AdmEmails /></Layout>} />
             <Route path="/adm/inbox" element={<Layout><AdmMarketing inboxOnly /></Layout>} />
             <Route path="/adm/marketing" element={<Layout><AdmMarketing /></Layout>} />

@@ -22,6 +22,7 @@ import {
   listBusinessTeamLoginOptions,
   createBusinessWorkspace,
   deleteBusinessMailbox,
+  updateBusinessMailboxVisibility,
   getBusinessInvitation,
   getBusinessFirstAccessStatus,
   completeBusinessFirstAccess,
@@ -112,6 +113,7 @@ router.post("/business/me/logo", requireBusinessPermission("canEditBusinessProfi
 router.post("/business/me/banner", requireBusinessPermission("canEditBusinessProfile"), imageUploadMiddleware, uploadBusinessWorkspaceBanner)
 router.post("/business/me/card-banner", requireBusinessPermission("canEditBusinessProfile"), imageUploadMiddleware, uploadBusinessWorkspaceCardBanner)
 router.post("/business/me/mailboxes", requireBusinessManager, createBusinessMailbox)
+router.patch("/business/me/mailboxes/:mailboxId/visibility", requireBusinessManager, updateBusinessMailboxVisibility)
 router.delete("/business/me/mailboxes/:mailboxId", requireBusinessManager, deleteBusinessMailbox)
 router.post("/business/me/team", requireBusinessTeamManager, createBusinessTeamMember)
 router.post("/business/me/team/login-options", requireBusinessTeamManager, listBusinessTeamLoginOptions)

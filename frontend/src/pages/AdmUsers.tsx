@@ -71,8 +71,8 @@ export default function AdmUsers() {
   // List state
   const [q, setQ] = useState("")
   const debouncedQ = useDebounced(q, 300)
-  const [role, setRole] = useState<"" | "Creator" | "Adm" | "Business">("")
-  const [accountType, setAccountType] = useState<"" | "creator" | "talentUser" | "talentManager" | "business">("")
+  const [role, setRole] = useState<"" | "Creator" | "Adm">("")
+  const [accountType, setAccountType] = useState<"" | "creator" | "talentUser" | "talentManager">("")
   // "gifted" é filtro sintético: planGrantedAt != null AND plan != free
   const [plan, setPlan] = useState<"" | "free" | "pro" | "plus" | "max" | "gifted" | "talent">("")
   const [page, setPage] = useState(1)
@@ -436,7 +436,6 @@ export default function AdmUsers() {
             <option value="creator">Standard Creator</option>
             <option value="talentUser">Talent User</option>
             <option value="talentManager">Talent Manager</option>
-            <option value="business">Business</option>
           </select>
           <select
             value={role}
@@ -446,7 +445,6 @@ export default function AdmUsers() {
             <option value="">All roles</option>
             <option value="Creator">Creator</option>
             <option value="Adm">Admin</option>
-            <option value="Business">Business</option>
           </select>
           <select
             value={plan}

@@ -335,7 +335,7 @@ function serializeMailbox(mailbox: any) {
   return {
     id: String(mailbox._id), localPart: mailbox.localPart, address: mailbox.address,
     displayName: mailbox.displayName || "", mailboxType: mailbox.mailboxType || "custom", isPrimary: mailbox.isPrimary === true,
-    isActive: mailbox.isActive !== false, createdAt: mailbox.createdAt,
+    isActive: mailbox.isActive !== false, isVisible: mailbox.isVisible !== false, createdAt: mailbox.createdAt,
   }
 }
 
@@ -546,6 +546,12 @@ async function businessOverview(req: Request) {
 
   // Keep archived addresses visible so their inbox history is still reachable.
   const mailboxes = await BusinessMailbox.find({ workspaceId: workspace._id }).sort({ isActive: -1, isPrimary: -1, createdAt: 1 }).lean()
+  // Keep existing Brand Directory records aligned with the current tier rules:
+  // only the shared workspace mailbox is Free; primary, member, and custom
+  // contact addresses are Pro, regardless of their email domain.
+  await syncWorkspaceBrand(workspace).catch((error) => {
+    console.error("[businessOverview] could not sync Business contact tiers:", (error as any)?.message || error)
+  })
   const currentPlatformEmail = String(fromUser?.role === "Business" && domain && normalizeEmail(fromUser?.email).endsWith(`@${domain.toLowerCase()}`)
     ? normalizeEmail(fromUser.email)
     : fromUser?.username && domain ? `${String(fromUser.username).trim().toLowerCase()}@${domain.toLowerCase()}` : "")
@@ -870,14 +876,14 @@ async function ensureBusinessWorkspaceMailbox(workspace: any, ownerUserId: strin
       if (!mailbox) throw new Error("business_workspace_email_unavailable")
     }
   }
-  const wasReady = mailbox.mailboxType === "workspace" && mailbox.isPrimary === true && mailbox.isActive !== false
+  const wasReady = mailbox.mailboxType === "workspace" && mailbox.isPrimary === true && mailbox.isActive !== false && mailbox.isVisible !== false
   await BusinessMailbox.updateMany(
     { workspaceId: workspace._id, isPrimary: true, _id: { $ne: mailbox._id } },
     { $set: { isPrimary: false } },
   )
   const updated = await BusinessMailbox.findOneAndUpdate(
     { _id: mailbox._id, workspaceId: workspace._id },
-    { $set: { mailboxType: "workspace", displayName: workspace.name, isPrimary: true, isActive: true } },
+    { $set: { mailboxType: "workspace", displayName: workspace.name, isPrimary: true, isActive: true, isVisible: true } },
     { new: true },
   )
   return { mailbox: updated || mailbox, created: !wasReady }
@@ -1968,6 +1974,24 @@ export async function deleteBusinessMailbox(req: Request, res: Response) {
   mailbox.isActive = false
   await mailbox.save()
   return res.json({ ok: true })
+}
+
+export async function updateBusinessMailboxVisibility(req: Request, res: Response) {
+  const workspace: any = req.businessWorkspace
+  const isVisible = req.body?.isVisible
+  if (typeof isVisible !== "boolean") return res.status(400).json({ error: "business_mailbox_visibility_invalid" })
+  const mailbox: any = await BusinessMailbox.findOneAndUpdate(
+    { _id: req.params.mailboxId, workspaceId: workspace?._id, mailboxType: { $ne: "workspace" } },
+    { $set: { isVisible } },
+    { new: true, runValidators: true },
+  )
+  if (!mailbox) {
+    const existing = await BusinessMailbox.exists({ _id: req.params.mailboxId, workspaceId: workspace?._id, mailboxType: "workspace" })
+    if (existing) return res.status(400).json({ error: "business_workspace_contact_visibility_locked" })
+    return res.status(404).json({ error: "business_email_address_not_found" })
+  }
+  await syncWorkspaceBrand(workspace)
+  return res.json({ mailbox: serializeMailbox(mailbox) })
 }
 
 export async function inviteBusinessMember(req: Request, res: Response) {

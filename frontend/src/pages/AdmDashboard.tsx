@@ -7,12 +7,12 @@ import {
   LogIn, Activity, Timer, Gift, RefreshCw, Smartphone, Bell, Copy, ChevronDown,
 } from "lucide-react"
 import {
-  fetchAdminOverview, getAdminPushOverview, getAdminSystemPopups,
+  fetchAdminOverview, getAdminEmailAddonOverview, getAdminPushOverview, getAdminSystemPopups,
   getAdminTalentFinancialSummary,
   getMarketingStats, isAdmin, toPublicUrl,
   getAdminAffiliateWithdrawals, updateAffiliateWithdrawalSettings, adminDecideAffiliateWithdrawal, adminRetryAffiliateWithdrawalNotification,
   getAdminAiTeamUsage, getAdminAiTeamPlatformControl, updateAdminAiTeamPlatformControl, getAdminAiTeamBrandIntelligence,
-  type AdminNotificationWindow, type AdminOverview, type AdminPushOverview, type AdminSystemPopupsOverview,
+  type AdminNotificationWindow, type AdminOverview, type AdminEmailAddonOverview, type AdminPushOverview, type AdminSystemPopupsOverview,
   type MarketingStatsResponse,
   type AffiliateWithdrawalSettings, type AdminAffiliateWithdrawal, type AdminTalentFinancialSummary,
   type AiTeamUsage, type AdminAiTeamPlatformControl, type AdminBrandIntelligenceRow,
@@ -51,6 +51,12 @@ const RANGE_DAYS:   Record<Exclude<RangeKey, "custom" | "24h" | "today" | "all">
 
 function todayISO()      { return new Date().toISOString().slice(0, 10) }
 function daysAgoISO(n: number) { const d = new Date(); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10) }
+function newYorkDateParts(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(date)
+  return Object.fromEntries(parts.map(part => [part.type, part.value])) as Record<string, string>
+}
 
 export default function AdmDashboard() {
   const navigate = useNavigate()
@@ -77,6 +83,10 @@ export default function AdmDashboard() {
   const [affiliateRefreshToken, setAffiliateRefreshToken] = useState(0)
   const [talentFinancial, setTalentFinancial] = useState<AdminTalentFinancialSummary | null>(null)
   const [talentFinancialLoading, setTalentFinancialLoading] = useState(true)
+  const [emailAddonOverview, setEmailAddonOverview] = useState<AdminEmailAddonOverview | null>(null)
+  const [emailAddonLoading, setEmailAddonLoading] = useState(true)
+  const [emailAddonYtd, setEmailAddonYtd] = useState<AdminEmailAddonOverview | null>(null)
+  const [emailAddonYtdLoading, setEmailAddonYtdLoading] = useState(true)
   const [brandSignalHighlights, setBrandSignalHighlights] = useState<AdminBrandIntelligenceRow[]>([])
   const [brandSignalHighlightsLoading, setBrandSignalHighlightsLoading] = useState(true)
   const [brandSignalsOpen, setBrandSignalsOpen] = useState(false)
@@ -150,6 +160,27 @@ export default function AdmDashboard() {
       .finally(() => { if (alive) setBrandSignalHighlightsLoading(false) })
     return () => { alive = false }
   }, [])
+
+  useEffect(() => {
+    let alive = true
+    setEmailAddonLoading(true)
+    getAdminEmailAddonOverview(range === "custom" ? { window: "custom", from: customFrom, to: customTo } : { window: range })
+      .then(summary => { if (alive) setEmailAddonOverview(summary) })
+      .catch(() => { if (alive) setEmailAddonOverview(null) })
+      .finally(() => { if (alive) setEmailAddonLoading(false) })
+    return () => { alive = false }
+  }, [range, customFrom, customTo, data?.generatedAt])
+
+  useEffect(() => {
+    let alive = true
+    const today = newYorkDateParts()
+    setEmailAddonYtdLoading(true)
+    getAdminEmailAddonOverview({ window: "custom", from: `${today.year}-01-01`, to: `${today.year}-${today.month}-${today.day}` })
+      .then(summary => { if (alive) setEmailAddonYtd(summary) })
+      .catch(() => { if (alive) setEmailAddonYtd(null) })
+      .finally(() => { if (alive) setEmailAddonYtdLoading(false) })
+    return () => { alive = false }
+  }, [data?.generatedAt])
 
   useEffect(() => {
     let alive = true
@@ -324,7 +355,8 @@ export default function AdmDashboard() {
       </section>
 
       {/* ===== Revenue ===== */}
-      <RevenueSection data={data} talent={talentFinancial} talentLoading={talentFinancialLoading} onRefresh={() => setAffiliateRefreshToken(value => value + 1)} />
+      <RevenueSection data={data} talent={talentFinancial} talentLoading={talentFinancialLoading} emailAddons={emailAddonOverview} emailAddonsLoading={emailAddonLoading} emailAddonsYtd={emailAddonYtd} emailAddonsYtdLoading={emailAddonYtdLoading} onRefresh={() => setAffiliateRefreshToken(value => value + 1)} />
+      <EmailAddonOverviewCard summary={emailAddonOverview} loading={emailAddonLoading} />
 
       {/* ===== AI Team operations + emergency visibility control ===== */}
       <AiTeamAdminSection
@@ -1004,7 +1036,18 @@ function UsageMiniStat({
   )
 }
 
-function RevenueSection({ data, talent, talentLoading, onRefresh }: { data: AdminOverview; talent: AdminTalentFinancialSummary | null; talentLoading: boolean; onRefresh: () => void }) {
+function EmailAddonOverviewCard({ summary, loading }: { summary: AdminEmailAddonOverview | null; loading: boolean }) {
+  return <section className="mt-4 rounded-2xl border border-[#e6e8ec] bg-white p-5 lg:p-6">
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="flex items-center gap-2 text-sm font-bold text-[#2f2b54]"><Mail size={15} /> ADD1 · Email add-on sales</h2><p className="mt-1 text-[10px] text-[#98a2b3]">Paid Stripe purchases in the selected Admin Overview date range. Admin grants are excluded from sales.</p></div><div className="rounded-xl border border-violet-100 bg-violet-50 px-4 py-2"><div className="text-[9px] font-bold uppercase tracking-wider text-violet-700">ADD1 revenue</div><div className="mt-0.5 text-lg font-extrabold tabular-nums text-[#342e53]">{loading ? "Loading…" : fmtMoney((summary?.revenueCents || 0) / 100, summary?.currency || "USD")}</div><div className="text-[9px] text-[#817991]">{summary?.purchases || 0} purchases · {summary?.emailsGranted || 0} emails added</div></div></div>
+    <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">{(summary?.packs || [20, 50, 100, 200].map((emails) => ({ key: String(emails), label: "Email pack", emails, priceCents: 0, purchases: 0, emailsGranted: 0, revenueCents: 0 }))).map((pack) => <div key={pack.key} className="rounded-xl border border-[#eee9f4] bg-[#fcfbfe] p-3"><div className="flex items-center justify-between gap-2"><span className="text-[10px] font-extrabold text-[#514786]">{pack.emails} emails</span><span className="text-[9px] font-bold text-[#817991]">{loading ? "—" : `${pack.purchases} sold`}</span></div><div className="mt-2 flex items-baseline justify-between gap-2"><span className="text-[9px] text-[#98a2b3]">Pack price</span><strong className="text-xs tabular-nums text-[#342e53]">{fmtMoney(pack.priceCents / 100, summary?.currency || "USD")}</strong></div><div className="mt-1 flex items-baseline justify-between gap-2"><span className="text-[9px] text-[#98a2b3]">Revenue</span><strong className="text-xs tabular-nums text-[#342e53]">{loading ? "—" : fmtMoney(pack.revenueCents / 100, summary?.currency || "USD")}</strong></div></div>)}</div>
+  </section>
+}
+
+function AddonPackSalesTile({ summary, loading }: { summary: AdminEmailAddonOverview | null; loading: boolean }) {
+  return <div className="flex flex-col justify-center border-b border-r border-[#f0f2f6] px-4 py-5 lg:[&:nth-child(4n)]:border-r-0"><div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-bold text-[#98a2b3]"><Mail size={12} /> ADD1 pack sales</div><div className="mt-1.5 flex flex-col gap-0.5 text-[10px]">{(summary?.packs || [20, 50, 100, 200].map((emails) => ({ key: String(emails), emails, purchases: 0 }))).map((pack) => <div key={pack.key} className="flex justify-between gap-2"><span className="text-[#64748b] font-semibold">{pack.emails} emails</span><span className="font-bold tabular-nums text-[#2f2b54]">{loading ? "—" : pack.purchases}</span></div>)}</div><div className="mt-1 truncate text-[9px] text-[#98a2b3]">paid packs · selected range</div></div>
+}
+
+function RevenueSection({ data, talent, talentLoading, emailAddons, emailAddonsLoading, emailAddonsYtd, emailAddonsYtdLoading, onRefresh }: { data: AdminOverview; talent: AdminTalentFinancialSummary | null; talentLoading: boolean; emailAddons: AdminEmailAddonOverview | null; emailAddonsLoading: boolean; emailAddonsYtd: AdminEmailAddonOverview | null; emailAddonsYtdLoading: boolean; onRefresh: () => void }) {
   const r = data.revenue
   const payoutSummary = data.affiliateFinance?.withdrawals || null
   const [payoutSettings, setPayoutSettings] = useState<AffiliateWithdrawalSettings>(payoutSummary?.settings || {
@@ -1129,13 +1172,12 @@ function RevenueSection({ data, talent, talentLoading, onRefresh }: { data: Admi
             <TalentCountTile label="Talent managers" value={talent?.managers ?? 0} />
             <TalentCountTile label="Talent users" value={talent?.talentUsers ?? 0} />
           </div>
-          <div className="mt-3 inline-flex items-center gap-1.5 text-[11px] font-bold rounded-full px-2.5 py-1 bg-emerald-100 text-emerald-700">
-            <TrendingUp size={11} /> ARR {fmtMoney(r.arr, r.currency)}
+          <div className="mt-2 flex flex-nowrap items-center gap-1.5 overflow-x-auto">
+            <div className="inline-flex shrink-0 items-center gap-1 text-[9px] font-bold rounded-full border border-emerald-100 bg-emerald-50 px-2 py-1 text-emerald-700" title="Annual recurring subscription revenue."><TrendingUp size={9} /> ARR {fmtMoney(r.arr, r.currency)}</div>
+            <div className="inline-flex shrink-0 items-center gap-1 text-[9px] font-bold rounded-full border border-violet-100 bg-violet-50 px-2 py-1 text-violet-700" title="One-time Talent fees received year to date; tracked separately from recurring subscription ARR."><Wallet size={9} /> Talent · YTD {talentMoneyLabel(talent?.feeReceivedYearToDate)}</div>
+            <div className="inline-flex shrink-0 items-center gap-1 text-[9px] font-bold rounded-full border border-[#e6e8ec] bg-white px-2 py-1 text-[#514786]" title="ADD1 one-time email-pack purchases year to date."><Mail size={9} /> ADD1 · YTD {emailAddonsYtdLoading ? "Loading…" : fmtMoney((emailAddonsYtd?.revenueCents || 0) / 100, emailAddonsYtd?.currency || "USD")}</div>
           </div>
-          <div className="mt-2 inline-flex items-center gap-1.5 text-[10px] font-bold rounded-full border border-violet-100 bg-violet-50 px-2.5 py-1 text-violet-700" title="One-time Talent fees are tracked separately from recurring subscription ARR.">
-            <Wallet size={10} /> Talent fees · YTD {talentMoneyLabel(talent?.feeReceivedYearToDate)}
-          </div>
-          <div className="mt-3 grid grid-cols-2 gap-2">
+          <div className="mt-3 grid grid-cols-1 gap-2">
             <div className="min-w-0 rounded-xl border border-emerald-100 bg-white/85 px-3 py-2.5">
               <div title={r.lifetimeCollectedFetchedAt ? `Updated ${new Date(r.lifetimeCollectedFetchedAt).toLocaleString()}` : undefined} className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]">
                 <Wallet size={11} /> <span className="truncate">Total collected · Stripe</span>
@@ -1146,16 +1188,21 @@ function RevenueSection({ data, talent, talentLoading, onRefresh }: { data: Admi
               <div className="mt-1 truncate text-[9px] text-[#98a2b3]">{lifetimeCurrencies.reduce((total, item) => total + item.paidInvoices, 0)} paid invoices · gross</div>
             </div>
             <div className="min-w-0 rounded-xl border border-[#e6e8ec] bg-white/85 px-3 py-2.5">
-              <div className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]"><Wallet size={11} /> <span className="truncate">Talent fees · received</span></div>
-              <div className="mt-1 truncate text-sm font-extrabold leading-tight tabular-nums text-[#2f2b54]" title={talentMoneyLabel(talent?.finance.feeReceived)}>{talentMoneyLabel(talent?.finance.feeReceived)}</div>
-              <div className="mt-1 truncate text-[9px] text-[#98a2b3]">one-time offer commissions</div>
+              <div className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-wider text-[#98a2b3]"><Mail size={11} /> <span className="truncate">ADD1 · received</span></div>
+              <div className="mt-1 truncate text-sm font-extrabold leading-tight tabular-nums text-[#2f2b54]" title={emailAddonsLoading ? "Loading…" : fmtMoney((emailAddons?.revenueCents || 0) / 100, emailAddons?.currency || "USD")}>{emailAddonsLoading ? "Loading…" : fmtMoney((emailAddons?.revenueCents || 0) / 100, emailAddons?.currency || "USD")}</div>
+              <div className="mt-1 truncate text-[9px] text-[#98a2b3]">{emailAddons?.purchases || 0} paid pack purchases · selected range</div>
             </div>
+          <div className="rounded-xl border border-violet-100 bg-white/85 px-3 py-2.5">
+            <div className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-wider text-[#8170b3]"><Wallet size={11} /> Talent fees · received</div>
+            <div className="mt-1 truncate text-sm font-extrabold leading-tight tabular-nums text-[#2f2b54]" title={talentMoneyLabel(talent?.finance.feeReceived)}>{talentMoneyLabel(talent?.finance.feeReceived)}</div>
+            <div className="mt-1 truncate text-[9px] text-[#98a2b3]">One-time offer commissions · all time</div>
+          </div>
           </div>
         </div>
 
         {/* KPIs (right 2/3) */}
         <div className="flex flex-col lg:col-span-2 lg:border-l lg:border-[#e6e8ec] lg:pl-4">
-          <div className="grid min-h-0 flex-[2] basis-0 auto-rows-fr grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4">
           <RevTile
             icon={<Crown size={12} />}
             label="Active subs"
@@ -1184,24 +1231,18 @@ function RevenueSection({ data, talent, talentLoading, onRefresh }: { data: Admi
           />
           <PlanPricesTile prices={r.prices} currency={r.currency} />
           <GiftPlansTile plans={data.users.byPlanGifted} />
-          <RevTile
-            icon={<CheckCircle2 size={12} />}
-            label="PRs"
-            value={talent?.prs.approved || 0}
-            hint="confirmed"
-          />
-          <RevTile
-            icon={<Wallet size={12} />}
-            label="Campaigns"
-            value={talent?.campaigns.approved || 0}
-            hint="paid offers confirmed"
-          />
-          </div>
-          <div className="grid min-h-0 flex-1 basis-0 auto-rows-fr grid-cols-1 border-t border-[#e6e8ec] sm:grid-cols-2">
+          <AddonPackSalesTile summary={emailAddons} loading={emailAddonsLoading} />
+          <RevTile icon={<DollarSign size={12} />} label="ADD1 revenue" value={emailAddonsLoading ? "Loading…" : fmtMoney((emailAddons?.revenueCents || 0) / 100, emailAddons?.currency || "USD")} hint={`${emailAddons?.purchases || 0} paid purchases`} />
+          <RevTile icon={<Gift size={12} />} label="PRs confirmed" value={talent?.prs.approved || 0} hint="confirmed" />
+          <RevTile icon={<Clock size={12} />} label="PRs pending" value={talent?.prs.pending || 0} hint="awaiting creator" />
+          <RevTile icon={<CheckCircle2 size={12} />} label="Campaigns confirmed" value={talent?.campaigns.approved || 0} hint="paid offers confirmed" />
+          <RevTile icon={<Clock size={12} />} label="Campaigns pending" value={talent?.campaigns.pending || 0} hint="awaiting creator" />
+          <div className="col-span-2 grid min-h-0 grid-cols-1 border-t border-[#e6e8ec] sm:grid-cols-2 lg:col-span-4">
             <TalentMoneyTile icon={<CheckCircle2 size={12} />} label="Platform fees received" value={talentMoneyLabel(talent?.platformFees.received)} hint="Paid campaign commissions" tone="neutral" />
             <TalentMoneyTile icon={<Clock size={12} />} label="Platform fees pending" value={talentMoneyLabel(talent?.platformFees.pending)} hint="Approved campaigns awaiting payout" tone="pending" />
           </div>
         </div>
+      </div>
       </div>
 
       {/* Affiliate liabilities are shown separately from company revenue. */}
@@ -1434,7 +1475,7 @@ function RevTile({
       }`}>
         {formatAsMoney && typeof value === "number" ? fmtMoney(value, currency) : typeof value === "number" ? value.toLocaleString() : value}
       </div>
-      {hint && <div className="text-[10px] text-[#98a2b3] truncate">{hint}</div>}
+      {hint && <div className="text-[10px] leading-4 text-[#98a2b3]">{hint}</div>}
     </div>
   )
 }

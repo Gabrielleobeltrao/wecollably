@@ -70,8 +70,12 @@ export async function sendOutreachHandler(req: Request, res: Response) {
   const att = sanitizeAttachments(rawAttachments)
   if (att.error) return res.status(400).json({ error: att.error.code, ...att.error })
 
-  // Anti-spam: bloqueia reenvio dentro da janela de cooldown
-  const cool = isPlatformEmailAddress(brandEmail) ? null : await checkCooldown(userId, String(brandEmail))
+  // Internal addresses normally skip cooldown. The shared Business brand contact
+  // is internal and free, but must still use the standard outreach cooldown.
+  const brandForCooldown: any = await Brand.findById(brandId).select("emailList").lean()
+  const selectedContact: any = (brandForCooldown?.emailList || []).find((entry: any) => String(entry?.email || entry || "").trim().toLowerCase() === String(brandEmail).trim().toLowerCase())
+  const applyCooldown = !isPlatformEmailAddress(brandEmail) || selectedContact?.antiSpamExempt === false
+  const cool = applyCooldown ? await checkCooldown(userId, String(brandEmail)) : null
   if (cool && !cool.allowed) {
     return res.status(429).json({
       error: "manual_cooldown",
@@ -293,10 +297,10 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
     })
   }
 
-  const infoByEmail = new Map<string, { firstname?: string; pro?: boolean }>(
+  const infoByEmail = new Map<string, { firstname?: string; pro?: boolean; antiSpamExempt?: boolean }>(
     normalizedList
       .filter((e: any) => e?.email)
-      .map((e: any) => [String(e.email).toLowerCase(), { firstname: e.firstname, pro: !!e.pro }]),
+      .map((e: any) => [String(e.email).toLowerCase(), { firstname: e.firstname, pro: !!e.pro, antiSpamExempt: e.antiSpamExempt }]),
   )
 
   // PRO email gate — Free não alcança contatos PRO; Pro/Plus/Max sim.
@@ -315,7 +319,8 @@ export async function sendOutreachBatchHandler(req: Request, res: Response) {
   const BASE = getPublicApiBaseUrl()
 
   // Anti-spam: lookup cooldown pra todos os targets antes do loop
-  const cooldowns = await getCooldownFor(userId, targets.filter((email) => !isPlatformEmailAddress(email)))
+  const cooldownTargets = targets.filter((email) => !isPlatformEmailAddress(email) || infoByEmail.get(email)?.antiSpamExempt === false)
+  const cooldowns = await getCooldownFor(userId, cooldownTargets)
   const blockedMap = new Map<string, typeof cooldowns[number]>()
   for (const c of cooldowns) if (!c.allowed) blockedMap.set(c.email, c)
 
