@@ -1,15 +1,41 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react"
 import { useOutletContext, useSearchParams } from "react-router-dom"
-import { ArrowLeft, Briefcase, CalendarDays, ChevronDown, Eye, Folder, Gift, Inbox, LoaderCircle, Mail, Paperclip, Pencil, Plus, RefreshCw, Search, Send, Tag, Trash2, X } from "lucide-react"
+import { ArrowLeft, Briefcase, CalendarDays, ChevronDown, Eye, FileText, Folder, Gift, Inbox, LoaderCircle, Mail, Paperclip, Pencil, Plus, RefreshCw, Search, Send, Tag, Trash2, Type, X } from "lucide-react"
 import {
   createTalentInboxCategory, deleteTalentInboxCategory, getTalentCreatorConversation, getTalentManagerInbox, replyToTalentCreatorConversation, setTalentInboxCategory, updateTalentInboxCategory,
   sendTalentCreatorEmail, type TalentManagerInboxResponse, type TalentWorkspaceOverview,
 } from "../lib/api"
 import TalentTemplatePicker from "../components/talent/TalentTemplatePicker"
 import Portal from "../components/Portal"
+import SimpleEmailEditor from "../components/SimpleEmailEditor"
 
 function escapeHtml(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replace(/\n/g, "<br/>")
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const result = String(reader.result || "")
+      const index = result.indexOf("base64,")
+      resolve(index >= 0 ? result.slice(index + 7) : result)
+    }
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(file)
+  })
+}
+
+function htmlToPlainText(html: string) {
+  if (typeof DOMParser === "undefined") return html.replace(/<[^>]*>/g, " ").trim()
+  const document = new DOMParser().parseFromString(html, "text/html")
+  return String(document.body.innerText || document.body.textContent || "").replace(/\u00a0/g, " ").trim()
+}
+
+function formatFileSize(size: number) {
+  if (size < 1024) return `${size} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`
 }
 
 function messagePreview(value?: string) {
@@ -231,6 +257,10 @@ export default function TalentInboxPage() {
   const [thread, setThread] = useState<any>(null)
   const [threadLoading, setThreadLoading] = useState(false)
   const [reply, setReply] = useState("")
+  const [replyHtml, setReplyHtml] = useState("<p></p>")
+  const [replyRichMode, setReplyRichMode] = useState(false)
+  const [replyAttachments, setReplyAttachments] = useState<Array<{ name: string; size: number; type: string; content: string }>>([])
+  const replyFileInputRef = useRef<HTMLInputElement | null>(null)
   const [replySending, setReplySending] = useState(false)
   const [replyError, setReplyError] = useState("")
   const [composeOpen, setComposeOpen] = useState(false)
@@ -245,6 +275,34 @@ export default function TalentInboxPage() {
 
   const creatorName = useMemo(() => new Map(creators.map((row) => [row.creator.id, row.creator.name])), [creators])
   const unreadByCreator = data?.unreadThreadsByCreator || {}
+
+  async function handleReplyFilesSelected(event: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files || [])
+    event.target.value = ""
+    const maxFiles = 5
+    const maxTotalBytes = 25 * 1024 * 1024
+    const existingBytes = replyAttachments.reduce((total, attachment) => total + attachment.size, 0)
+    const remainingSlots = maxFiles - replyAttachments.length
+    if (remainingSlots <= 0) {
+      setReplyError(`Max ${maxFiles} files per message.`)
+      return
+    }
+    let totalBytes = existingBytes
+    const next: typeof replyAttachments = []
+    for (const file of files.slice(0, remainingSlots)) {
+      if (totalBytes + file.size > maxTotalBytes) {
+        setReplyError("Attachments exceed 25 MB total.")
+        break
+      }
+      totalBytes += file.size
+      try {
+        next.push({ name: file.name, size: file.size, type: file.type || "application/octet-stream", content: await fileToBase64(file) })
+      } catch {
+        setReplyError(`Could not read ${file.name}. Please choose the file again.`)
+      }
+    }
+    if (next.length) setReplyAttachments((current) => [...current, ...next])
+  }
 
   async function refresh(silent = false) {
     if (!silent) setLoading(true)
@@ -384,12 +442,19 @@ export default function TalentInboxPage() {
 
   async function submitReply(event: FormEvent) {
     event.preventDefault()
-    if (!selected || !reply.trim()) return
+    const text = replyRichMode ? htmlToPlainText(replyHtml) : reply.trim()
+    if (!selected || !text) return
     setReplySending(true)
     setReplyError("")
     try {
-      await replyToTalentCreatorConversation(selected.creatorId, selected.id, { html: escapeHtml(reply.trim()), text: reply.trim() })
+      await replyToTalentCreatorConversation(selected.creatorId, selected.id, {
+        html: replyRichMode ? replyHtml : `<p>${escapeHtml(reply.trim())}</p>`,
+        text,
+        ...(replyAttachments.length ? { attachments: replyAttachments.map((attachment) => ({ filename: attachment.name, content: attachment.content, contentType: attachment.type })) } : {}),
+      })
       setReply("")
+      setReplyHtml("<p></p>")
+      setReplyAttachments([])
       await openConversation(selected)
       await refresh()
     } catch (cause) { setReplyError(cause instanceof Error ? cause.message.replaceAll("_", " ") : "Could not send reply") }
@@ -527,8 +592,16 @@ export default function TalentInboxPage() {
               {thread && <section className="mt-1">
                 <div className="mb-2 flex items-center gap-2 px-1"><Send size={14} className="text-[#5e51a8]"/><h4 className="text-sm font-bold text-[#2f2b54]">Reply to {selected.recipient}</h4></div>
                 <form onSubmit={(event) => void submitReply(event)} className="rounded-2xl border border-[#e6e8ec] bg-white p-4 sm:p-5">
-                  <textarea value={reply} onChange={(event) => setReply(event.target.value)} rows={5} placeholder={`Type your reply as ${selected.creator?.name || "creator"}…`} disabled={threadLoading || replySending} className="w-full resize-y rounded-xl border border-[#e6e8ec] bg-white px-4 py-3 text-sm leading-6 text-[#2f2b54] outline-none focus:border-[#9985ca] disabled:opacity-60"/>
-                  <div className="mt-3 flex items-center justify-between gap-3"><span className="text-[10px] text-[#98a2b3]">Reply sends from this creator’s inbox identity.</span><button type="submit" disabled={!reply.trim() || replySending || threadLoading} className="inline-flex h-9 shrink-0 items-center gap-2 rounded-full bg-gradient-to-r from-[#5e51a8] to-[#bd389a] px-4 text-xs font-bold text-white disabled:opacity-40">{replySending ? <LoaderCircle size={13} className="animate-spin"/> : <Send size={13}/>}Send</button></div>
+                  {replyAttachments.length > 0 && <div className="mb-3 flex flex-wrap gap-2">{replyAttachments.map((attachment, index) => <div key={`${attachment.name}-${index}`} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#e6e8ec] bg-[#f8f7fc] py-1 pl-2.5 pr-1 text-xs"><FileText size={12} className="shrink-0 text-[#6f6aa1]"/><span className="max-w-[180px] truncate font-semibold text-[#2f2b54]">{attachment.name}</span><span className="shrink-0 text-[#98a2b3]">{formatFileSize(attachment.size)}</span><button type="button" onClick={() => setReplyAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index))} aria-label={`Remove ${attachment.name}`} className="grid h-5 w-5 shrink-0 place-items-center rounded-full text-[#64748b] hover:bg-white"><X size={11}/></button></div>)}</div>}
+                  {replyRichMode ? <SimpleEmailEditor value={replyHtml} subject={thread?.subject ? (/^re:/i.test(thread.subject) ? thread.subject : `Re: ${thread.subject}`) : undefined} onChange={setReplyHtml}/> : <textarea value={reply} onChange={(event) => setReply(event.target.value)} rows={5} placeholder={`Type your reply as ${selected.creator?.name || "creator"}…`} disabled={threadLoading || replySending} className="w-full resize-y rounded-xl border border-[#e6e8ec] bg-white px-4 py-3 text-sm leading-6 text-[#2f2b54] outline-none focus:border-[#9985ca] disabled:opacity-60"/>}
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                    <button type="button" onClick={() => { if (!replyRichMode && reply.trim()) setReplyHtml(`<p>${escapeHtml(reply.trim())}</p>`); else if (replyRichMode) setReply(htmlToPlainText(replyHtml)); setReplyRichMode((current) => !current) }} className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-bold transition ${replyRichMode ? "bg-[#2f2b54] text-white" : "text-[#64748b] hover:bg-[#f0f2f6]"}`} title={replyRichMode ? "Switch to plain text" : "Switch to rich editor"}><Type size={13}/><span className="hidden sm:inline">Format</span></button>
+                    <button type="button" onClick={() => replyFileInputRef.current?.click()} disabled={replyAttachments.length >= 5 || replySending} className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-bold text-[#64748b] hover:bg-[#f0f2f6] disabled:cursor-not-allowed disabled:opacity-50" title="Attach files (max 5 · 25 MB total)"><Paperclip size={13}/><span className="hidden sm:inline">Attach</span></button>
+                    <input ref={replyFileInputRef} type="file" multiple className="hidden" onChange={(event) => void handleReplyFilesSelected(event)}/>
+                    <span className="mr-auto text-[10px] text-[#98a2b3]">Reply sends from this creator’s inbox identity.</span>
+                    <button type="submit" disabled={!(replyRichMode ? htmlToPlainText(replyHtml) : reply.trim()) || replySending || threadLoading} className="inline-flex h-9 shrink-0 items-center gap-2 rounded-full bg-gradient-to-r from-[#5e51a8] to-[#bd389a] px-4 text-xs font-bold text-white disabled:opacity-40">{replySending ? <LoaderCircle size={13} className="animate-spin"/> : <Send size={13}/>}Send</button>
+                  </div>
+                  {replyError && <p role="alert" className="mt-2 text-xs font-medium text-rose-600">{replyError.replaceAll("_", " ")}</p>}
                 </form>
               </section>}
             </div>

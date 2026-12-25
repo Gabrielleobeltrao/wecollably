@@ -2856,7 +2856,7 @@ export async function getTalentCreatorConversation(creatorId: string, conversati
   return data as { ok: true; conversation: { id: string; recipient: string; subject: string; status: string; messages: Array<{ id: string; direction: "inbound" | "outbound"; fromName: string; fromAddress: string | null; subject: string; html: string; text: string; status: string; sentByManager: boolean; sentByPreviousManager?: boolean; sentAt: string | null; createdAt: string; isFollowup: boolean; followupIndex: number | null; firstOpenAt: string | null; firstActionableOpenAt: string | null; openCount: number; openSignalClassification: "open_signal" | "suspected_automated" | "unverified" | "none"; error: string | null }> } }
 }
 
-export async function replyToTalentCreatorConversation(creatorId: string, conversationId: string, payload: { html: string; text: string; subject?: string }) {
+export async function replyToTalentCreatorConversation(creatorId: string, conversationId: string, payload: { html: string; text: string; subject?: string; attachments?: Array<{ filename: string; content: string; contentType?: string }> }) {
   const res = await apiFetch(`${BASE_URL}/talent/creators/${encodeURIComponent(creatorId)}/conversations/${encodeURIComponent(conversationId)}/reply`, {
     method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify(payload), globalLoading: false,
   })

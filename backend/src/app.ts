@@ -73,9 +73,10 @@ app.all("/api/auth/*splat", toNodeHandler(auth))
 // Stripe (raw body) ANTES do express.json()
 app.use(stripeRouter)
 
-// JSON parser (depois do Stripe e do better-auth) — 20MB pra suportar anexos base64 no reply
+// JSON parser (depois do Stripe e do better-auth) — 40MB accommodates the
+// 25MB binary attachment limit after base64 encoding, plus message content.
 app.use(express.json({
-  limit: "20mb",
+  limit: "40mb",
   // Resend/Svix assina os bytes originais do payload. Guardamos o body bruto
   // só nesse endpoint para validar a assinatura sem afetar os outros handlers.
   verify: (req, _res, buf) => {
