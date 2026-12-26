@@ -37,6 +37,7 @@ import { useBusinessWorkspace } from "../../components/business/BusinessLayout"
 
 const PAGE_SIZE = 16
 type FilterState = {
+  accountType: "all" | "talent" | "creator"
   niches: string[]
   region: string
   platform: "all" | Platform
@@ -45,7 +46,7 @@ type FilterState = {
   maxMetric: string
 }
 
-const EMPTY_FILTERS: FilterState = { niches: [], region: "", platform: "all", metric: "audience", minMetric: "", maxMetric: "" }
+const EMPTY_FILTERS: FilterState = { accountType: "all", niches: [], region: "", platform: "all", metric: "audience", minMetric: "", maxMetric: "" }
 const DIRECTORY_FILTER_METRICS: Array<{ key: BusinessCreatorDirectoryMetric; label: string }> = [
   { key: "audience", label: "Followers / subscribers" },
   { key: "mediaCount", label: "Posts / videos" },
@@ -110,14 +111,14 @@ function CreatorProfileDialog({ creator, canContact, onContact, onClose }: { cre
   >
     {loading ? <div role="status" className="grid min-h-[55vh] flex-1 place-items-center text-sm text-[#716a88]"><span><LoaderCircle size={20} className="mx-auto mb-3 animate-spin text-[#6f62a2]" />Loading creator profile…</span></div>
       : error || !profile ? <div role="alert" className="grid min-h-[55vh] flex-1 place-items-center px-5 text-center"><div><span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-[#f3effb] text-[#7163a3]"><UsersRound size={20} /></span><p className="mt-3 text-sm font-semibold text-[#514a68]">{error || "Could not load this creator profile."}</p><button type="button" onClick={() => setRetryCount((current) => current + 1)} className="mt-4 rounded-full border border-[#e6e2ec] px-4 py-2 text-xs font-bold text-[#5e51a8] hover:bg-[#faf9fc]">Try again</button></div></div>
-        : <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-3 sm:pt-4"><CreatorProfilePreview profile={{ ...profile, platformEmail: creatorContactAddress(creator) }} showBrandFooter={false} showPublishedBadge={false} onContact={canContact && creatorContactAddress(creator) ? () => onContact({ ...profile, platformEmail: creatorContactAddress(creator) }) : undefined} /></div>}
+        : <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-3 sm:pt-4"><CreatorProfilePreview profile={{ ...profile, platformEmail: creatorContactAddress(creator) }} showBrandFooter={false} showPublishedBadge={false} lowerIdentityDetails onContact={canContact && creatorContactAddress(creator) ? () => onContact({ ...profile, platformEmail: creatorContactAddress(creator) }) : undefined} /></div>}
   </ModalShell>
 }
 
 function CreatorCardSkeleton() {
   return <div className="overflow-hidden rounded-2xl border border-[#e6e2ec] bg-white">
-    <div className="h-[92px] animate-pulse bg-[#eeeaf4]" />
-    <div className="px-4 pb-4"><div className="-mt-[26px] flex items-end gap-3"><div className="h-[78px] w-[78px] animate-pulse rounded-[22px] border-4 border-white bg-[#e7e1ef]" /><div className="flex-1 pb-0.5"><div className="h-4 w-32 animate-pulse rounded bg-[#eeeaf4]" /><div className="mt-2 h-4 w-24 animate-pulse rounded-full bg-[#f4f1f7]" /></div></div>
+    <div className="h-[128px] animate-pulse bg-[#eeeaf4]" />
+    <div className="px-4 pb-4"><div className="-mt-[14px] flex items-end gap-3"><div className="h-[78px] w-[78px] animate-pulse rounded-[22px] border-4 border-white bg-[#e7e1ef]" /><div className="flex-1 pb-0.5"><div className="h-4 w-32 animate-pulse rounded bg-[#eeeaf4]" /><div className="mt-2 h-4 w-24 animate-pulse rounded-full bg-[#f4f1f7]" /></div></div>
       <div className="mt-3 h-[60px] animate-pulse rounded bg-[#faf9fc]" />
       <div className="mt-4 grid grid-cols-3 gap-2"><div className="h-[82px] animate-pulse rounded-xl bg-[#faf9fc]" /><div className="h-[82px] animate-pulse rounded-xl bg-[#faf9fc]" /><div className="h-[82px] animate-pulse rounded-xl bg-[#faf9fc]" /></div>
     </div>
@@ -163,6 +164,7 @@ function CreatorFiltersDialog({
   >
     <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
       {error && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[10px] font-semibold text-red-700">{error}</p>}
+      <fieldset><legend className="mb-2 text-[10px] font-extrabold uppercase tracking-wide text-[#64748b]">Account type</legend><div className="grid grid-cols-3 gap-2">{([{ id: "all", label: "All accounts" }, { id: "talent", label: "Talent" }, { id: "creator", label: "Creator" }] as const).map((option) => <button key={option.id} type="button" aria-pressed={value.accountType === option.id} onClick={() => onChange({ ...value, accountType: option.id })} className={`h-9 rounded-xl border px-2 text-[10px] font-bold transition ${value.accountType === option.id ? "border-[#c7afe5] bg-[#f3effb] text-[#5e51a8]" : "border-[#e6e8ec] bg-white text-[#64748b] hover:bg-[#f8f7fb]"}`}>{option.label}</button>)}</div></fieldset>
       <label className="block"><span className="mb-1.5 block text-[10px] font-extrabold uppercase tracking-wide text-[#64748b]">Region</span><div className="relative"><MapPin size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#8a7db5]" /><input value={value.region} onChange={(event) => onChange({ ...value, region: event.target.value })} placeholder="City or country" className="h-10 w-full rounded-xl border border-[#e6e8ec] bg-white pl-9 pr-3 text-xs text-[#2f2b54] placeholder:text-[#98a2b3] outline-none focus:border-[#8a7db5]" /></div><span className="mt-1 block text-[9px] text-[#64748b]">Only locations the Creator chose to show publicly are searchable.</span></label>
 
       <fieldset><legend className="mb-2 text-[10px] font-extrabold uppercase tracking-wide text-[#64748b]">Niche</legend>
@@ -187,11 +189,12 @@ function CreatorFiltersDialog({
 }
 
 function filterCount(filters: FilterState) {
-  return filters.niches.length + Number(Boolean(filters.region.trim())) + Number(filters.platform !== "all") + Number(Boolean(filters.minMetric)) + Number(Boolean(filters.maxMetric))
+  return Number(filters.accountType !== "all") + filters.niches.length + Number(Boolean(filters.region.trim())) + Number(filters.platform !== "all") + Number(Boolean(filters.minMetric)) + Number(Boolean(filters.maxMetric))
 }
 
-function toApiFilters(filters: FilterState): Pick<BusinessCreatorDirectoryFilters, "niches" | "region" | "platform" | "metric" | "minMetric" | "maxMetric"> {
+function toApiFilters(filters: FilterState): Pick<BusinessCreatorDirectoryFilters, "accountType" | "niches" | "region" | "platform" | "metric" | "minMetric" | "maxMetric"> {
   return {
+    accountType: filters.accountType,
     niches: filters.niches,
     region: filters.region.trim(),
     platform: filters.platform,
@@ -321,6 +324,7 @@ export default function BusinessCreators() {
   const isDirectoryUpdating = loading || search.trim() !== debouncedSearch
   const activeFilters = filterCount(filters)
   const chips = [
+    ...(filters.accountType !== "all" ? [filters.accountType === "talent" ? "Talent accounts" : "Creator accounts"] : []),
     ...filters.niches,
     ...(filters.region ? [filters.region] : []),
     ...(filters.platform !== "all" ? [PLATFORMS[filters.platform].label] : []),

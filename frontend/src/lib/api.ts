@@ -996,6 +996,7 @@ export type BusinessCreatorDirectoryFilters = {
   page?: number
   limit?: number
   q?: string
+  accountType?: "all" | "talent" | "creator"
   niches?: string[]
   region?: string
   platform?: "all" | "instagram" | "tiktok" | "youtube"
@@ -1229,6 +1230,7 @@ export function listBusinessCreators(params: BusinessCreatorDirectoryFilters = {
   if (params.page) query.set("page", String(params.page))
   if (params.limit) query.set("limit", String(params.limit))
   if (params.q?.trim()) query.set("q", params.q.trim())
+  if (params.accountType && params.accountType !== "all") query.set("accountType", params.accountType)
   if (params.niches?.length) query.set("niches", params.niches.join(","))
   if (params.region?.trim()) query.set("region", params.region.trim())
   if (params.platform && params.platform !== "all") query.set("platform", params.platform)
@@ -2865,7 +2867,16 @@ export async function getTalentCreatorConversation(creatorId: string, conversati
   const res = await apiFetch(`${BASE_URL}/talent/creators/${encodeURIComponent(creatorId)}/conversations/${encodeURIComponent(conversationId)}`, { method: "GET", globalLoading: false, cache: "no-store" })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || "Could not load Talent email thread")
-  return data as { ok: true; conversation: { id: string; recipient: string; subject: string; status: string; messages: Array<{ id: string; direction: "inbound" | "outbound"; fromName: string; fromAddress: string | null; subject: string; html: string; text: string; status: string; sentByManager: boolean; sentByPreviousManager?: boolean; sentAt: string | null; createdAt: string; isFollowup: boolean; followupIndex: number | null; firstOpenAt: string | null; firstActionableOpenAt: string | null; openCount: number; openSignalClassification: "open_signal" | "suspected_automated" | "unverified" | "none"; error: string | null }> } }
+  return data as { ok: true; conversation: { id: string; recipient: string; subject: string; status: string; messages: Array<{ id: string; direction: "inbound" | "outbound"; fromName: string; fromAddress: string | null; subject: string; html: string; text: string; status: string; sentByManager: boolean; sentByPreviousManager?: boolean; sentAt: string | null; createdAt: string; isFollowup: boolean; followupIndex: number | null; firstOpenAt: string | null; firstActionableOpenAt: string | null; openCount: number; openSignalClassification: "open_signal" | "suspected_automated" | "unverified" | "none"; error: string | null; attachments: Array<{ idx: number; filename: string; size: number; contentType: string; downloadable: boolean }> }> } }
+}
+
+export async function downloadTalentCreatorAttachment(creatorId: string, messageId: string, index: number): Promise<Blob> {
+  const res = await apiFetch(`${BASE_URL}/talent/creators/${encodeURIComponent(creatorId)}/conversations/messages/${encodeURIComponent(messageId)}/attachments/${index}`, { method: "GET", globalLoading: false, cache: "no-store" })
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw new Error(data?.error || "Failed to download attachment")
+  }
+  return res.blob()
 }
 
 export async function replyToTalentCreatorConversation(creatorId: string, conversationId: string, payload: { html: string; text: string; subject?: string; attachments?: Array<{ filename: string; content: string; contentType?: string }> }) {

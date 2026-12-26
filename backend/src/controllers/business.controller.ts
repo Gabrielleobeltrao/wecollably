@@ -1561,6 +1561,8 @@ export async function listBusinessCreators(req: Request, res: Response) {
     const limit = Math.min(30, Math.max(1, Math.floor(Number(req.query.limit) || 12)))
     const search = String(req.query.q || "").trim().slice(0, 100)
     const region = String(req.query.region || "").trim().slice(0, 100)
+    const accountTypeParam = String(req.query.accountType || "all").trim().toLowerCase()
+    if (!["all", "talent", "creator"].includes(accountTypeParam)) return res.status(400).json({ error: "invalid_account_type" })
     const platformParam = String(req.query.platform || "all").trim().toLowerCase()
     const platform = CREATOR_DIRECTORY_PLATFORMS.some((item) => item.id === platformParam)
       ? platformParam as typeof CREATOR_DIRECTORY_PLATFORMS[number]["id"]
@@ -1595,6 +1597,17 @@ export async function listBusinessCreators(req: Request, res: Response) {
       .map((value) => value.trim().slice(0, 80)).filter(Boolean).slice(0, 20)
     const filter: any = { role: { $in: PUBLIC_CREATOR_ROLES } }
     const clauses: any[] = []
+
+    if (accountTypeParam !== "all") {
+      const activeTalentAssignments = await TalentRelationship.aggregate([
+        { $match: { status: "active" } },
+        { $lookup: { from: TalentManager.collection.name, localField: "managerUserId", foreignField: "managerUserId", as: "manager" } },
+        { $match: { "manager.status": "active" } },
+        { $project: { creatorUserId: 1 } },
+      ])
+      const talentCreatorIds = activeTalentAssignments.map((assignment: any) => assignment.creatorUserId)
+      filter._id = accountTypeParam === "talent" ? { $in: talentCreatorIds } : { $nin: talentCreatorIds }
+    }
 
     if (search) {
       const terms = search.split(/\s+/).filter(Boolean).slice(0, 6)
