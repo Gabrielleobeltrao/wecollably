@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react"
-import { ArrowRight, FileText, Mail, MessageCircleReply, UsersRound } from "lucide-react"
+import { ArrowRight, Bell, FileText, Mail, MessageCircleReply, Sparkles, UsersRound } from "lucide-react"
 import { Link } from "react-router-dom"
 import { useBusinessWorkspace } from "../../components/business/BusinessLayout"
-import { getBusinessDashboardStats, getBusinessTeamActivityStats, listBusinessEmailFormResponses, type BusinessDashboardStats, type BusinessTeamActivityPeriod, type BusinessTeamActivityStats } from "../../lib/api"
+import CreatorProfileBannerArtwork from "../../components/CreatorProfileBannerArtwork"
+import CreatorTierBannerEffects from "../../components/CreatorTierBannerEffects"
+import { CREATOR_PROFILE_BANNERS } from "../../lib/creatorProfileThemes"
+import { getBusinessCreatorSpotlight, getBusinessDashboardStats, getBusinessTeamActivityStats, listBusinessEmailFormResponses, toPublicUrl, type BusinessCreatorSpotlightResponse, type BusinessDashboardStats, type BusinessTeamActivityPeriod, type BusinessTeamActivityStats, type EmailFormResponseRow } from "../../lib/api"
 
 const numberFormat = new Intl.NumberFormat("en-US")
 
@@ -15,6 +18,7 @@ const statCards = [
 export default function BusinessHome() {
   const { overview } = useBusinessWorkspace()
   const canReadInbox = overview.membership.permissions.canReadInbox
+  const canSearchCreators = overview.membership.permissions.canSearchCreators
   const canManageTeam = ["owner", "admin"].includes(overview.membership.role) || overview.membership.permissions.canManageTeam
   const [stats, setStats] = useState<BusinessDashboardStats | null>(null)
   const [loading, setLoading] = useState(canReadInbox)
@@ -23,7 +27,11 @@ export default function BusinessHome() {
   const [teamActivity, setTeamActivity] = useState<BusinessTeamActivityStats | null>(null)
   const [teamActivityLoading, setTeamActivityLoading] = useState(canReadInbox)
   const [teamActivityError, setTeamActivityError] = useState("")
-  const [formStats, setFormStats] = useState<{ sent: number; viewed: number; visits: number; submitted: number } | null>(null)
+  const [pendingFormReviews, setPendingFormReviews] = useState<EmailFormResponseRow[]>([])
+  const [pendingFormReviewCount, setPendingFormReviewCount] = useState(0)
+  const [formReviewsLoading, setFormReviewsLoading] = useState(canReadInbox)
+  const [creatorSpotlight, setCreatorSpotlight] = useState<BusinessCreatorSpotlightResponse | null>(null)
+  const [creatorSpotlightLoading, setCreatorSpotlightLoading] = useState(canSearchCreators)
   const hour = new Date().getHours()
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"
 
@@ -44,6 +52,21 @@ export default function BusinessHome() {
   }, [canReadInbox])
 
   useEffect(() => {
+    if (!canSearchCreators) {
+      setCreatorSpotlight(null)
+      setCreatorSpotlightLoading(false)
+      return
+    }
+    let active = true
+    setCreatorSpotlightLoading(true)
+    getBusinessCreatorSpotlight()
+      .then((result) => { if (active) setCreatorSpotlight(result) })
+      .catch(() => { if (active) setCreatorSpotlight(null) })
+      .finally(() => { if (active) setCreatorSpotlightLoading(false) })
+    return () => { active = false }
+  }, [canSearchCreators, overview.workspace.id])
+
+  useEffect(() => {
     if (!canReadInbox) {
       setTeamActivity(null)
       setTeamActivityLoading(false)
@@ -61,11 +84,26 @@ export default function BusinessHome() {
   }, [canReadInbox, activityPeriod])
 
   useEffect(() => {
-    if (!canReadInbox) { setFormStats(null); return }
+    if (!canReadInbox) {
+      setPendingFormReviews([])
+      setPendingFormReviewCount(0)
+      setFormReviewsLoading(false)
+      return
+    }
     let active = true
-    listBusinessEmailFormResponses({ page: 1, limit: 1 })
-      .then((result) => { if (active) setFormStats(result.stats) })
-      .catch(() => { if (active) setFormStats(null) })
+    setFormReviewsLoading(true)
+    listBusinessEmailFormResponses({ source: "campaign", status: "pending", page: 1, limit: 10 })
+      .then((result) => {
+        if (!active) return
+        setPendingFormReviews(result.responses)
+        setPendingFormReviewCount(result.total)
+      })
+      .catch(() => {
+        if (!active) return
+        setPendingFormReviews([])
+        setPendingFormReviewCount(0)
+      })
+      .finally(() => { if (active) setFormReviewsLoading(false) })
     return () => { active = false }
   }, [canReadInbox])
 
@@ -101,9 +139,7 @@ export default function BusinessHome() {
       : stats.repliedConversations > 0
         ? `Your team has replied to ${numberFormat.format(stats.repliedConversations)} creator conversations. Keep the conversations moving.`
         : "Creator messages are coming in. A thoughtful reply can turn interest into a partnership."
-  const formVisitRate = formStats?.sent ? Math.round((formStats.viewed / formStats.sent) * 100) : 0
-  const formCompletionRate = formStats?.sent ? Math.round((formStats.submitted / formStats.sent) * 100) : 0
-  const formsAwaiting = formStats ? Math.max(0, formStats.sent - formStats.submitted) : 0
+  const pendingFormReviewsHref = "/business/forms?view=responses&source=campaign&status=pending"
 
   return <section aria-label="Business home" className="mx-auto min-h-full max-w-7xl px-4 py-5 sm:px-7 sm:py-8 lg:px-10">
     <header>
@@ -123,13 +159,29 @@ export default function BusinessHome() {
         </div>}
       </> : <p className="rounded-2xl border border-[#eae6f0] bg-white px-4 py-3 text-xs text-[#89839a]">Inbox activity is hidden because your team access does not include inbox permissions.</p>}
 
-      {canReadInbox && <section aria-label="Form shortcuts" className="mt-5 rounded-2xl border border-[#eae6f0] bg-white p-4 shadow-[0_4px_16px_rgba(47,43,84,0.035)] sm:p-5"><div className="mb-3 flex items-center justify-between gap-3"><div className="flex items-center gap-2"><span className="grid h-8 w-8 place-items-center rounded-xl bg-[#f2edfa] text-[#7161a2]"><FileText size={15}/></span><div><h2 className="text-xs font-extrabold text-[#302b4e]">Forms</h2><p className="text-[9px] text-[#9690a4]">Activity at a glance</p></div></div><Link to="/business/forms?view=overview" className="inline-flex shrink-0 items-center gap-1 text-[10px] font-bold text-[#655393] hover:underline">Overview <ArrowRight size={12}/></Link></div><div className="grid grid-cols-3 gap-2">{[
-        { label: "Requests sent", detail: formStats ? `${numberFormat.format(formsAwaiting)} awaiting a response` : "Total form requests", value: formStats ? numberFormat.format(formStats.sent) : "—", href: "/business/forms?view=overview" },
-        { label: "Recipients visited", detail: formStats ? `${formVisitRate}% of sent requests` : "Opened forms", value: formStats ? numberFormat.format(formStats.viewed) : "—", href: "/business/forms?view=overview" },
-        { label: "Responses", detail: formStats ? `${formCompletionRate}% completion rate` : "Submitted answers", value: formStats ? numberFormat.format(formStats.submitted) : "—", href: "/business/forms?view=responses&status=submitted" },
-      ].map((item, index) => <Link key={item.label} to={item.href} className="group min-w-0 rounded-xl border border-[#f0edf5] bg-[#fcfbfe] px-2.5 py-3 transition hover:border-[#d8cbed] hover:bg-[#f8f5fc] sm:px-4"><div className="flex items-center justify-between gap-1"><p className="truncate text-[9px] font-bold text-[#77718f] sm:text-[10px]">{item.label}</p><ArrowRight size={12} className="shrink-0 text-[#a49bb7] transition group-hover:translate-x-0.5 group-hover:text-[#655393]"/></div><p className={`mt-1 text-xl font-black tabular-nums tracking-tight ${index === 2 ? "text-emerald-700" : "text-[#302b4e]"}`}>{item.value}</p><p className="mt-0.5 truncate text-[8px] text-[#9690a4] sm:text-[9px]">{item.detail}</p></Link>)}</div></section>}
+      {canReadInbox && <section aria-label="Pending form reviews" className="mt-5 overflow-hidden rounded-2xl border border-[#eae6f0] bg-white shadow-[0_4px_16px_rgba(47,43,84,0.035)]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#f0edf5] px-4 py-3.5 sm:px-5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#f2edfa] text-[#7161a2]"><Bell size={16}/></span>
+            <div className="min-w-0"><h2 className="text-xs font-extrabold text-[#302b4e]">Form reviews</h2><p className="mt-0.5 text-[10px] text-[#9690a4]">Campaign forms waiting for your team</p></div>
+            {!formReviewsLoading && pendingFormReviewCount > 0 && <span className="grid h-6 min-w-6 shrink-0 place-items-center rounded-full bg-[#eee8fa] px-1.5 text-[10px] font-black tabular-nums text-[#655393]">{numberFormat.format(pendingFormReviewCount)}</span>}
+          </div>
+          <Link to={pendingFormReviewsHref} className="inline-flex shrink-0 items-center gap-1 text-[10px] font-bold text-[#655393] hover:underline">{pendingFormReviewCount ? "Review pending" : "Open forms"} <ArrowRight size={12}/></Link>
+        </div>
+        {formReviewsLoading ? <div className="space-y-2 p-4 sm:p-5" aria-label="Loading pending form reviews"><div className="h-10 animate-pulse rounded-xl bg-[#f6f3fa]"/><div className="h-10 animate-pulse rounded-xl bg-[#f6f3fa]"/></div>
+          : pendingFormReviews.length ? <div className="divide-y divide-[#f4f1f7]">
+            {pendingFormReviews.slice(0, 3).map((item) => <Link key={item.id} to={pendingFormReviewsHref} className="group flex min-w-0 items-center gap-3 px-4 py-3 transition hover:bg-[#fcfbfe] sm:px-5">
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#faf6e9] text-[#a18136]"><FileText size={14}/></span>
+              <span className="min-w-0 flex-1"><span className="block truncate text-[11px] font-bold text-[#514a68]">{item.recipientName}</span><span className="mt-0.5 block truncate text-[10px] text-[#9690a4]">{item.campaignTitle} · {item.formName}</span></span>
+              <span className="shrink-0 text-[9px] font-semibold text-[#a18136]">Pending</span>
+              <ArrowRight size={13} className="shrink-0 text-[#aaa4b8] transition group-hover:translate-x-0.5 group-hover:text-[#655393]"/>
+            </Link>)}
+            {pendingFormReviewCount > 3 && <Link to={pendingFormReviewsHref} className="block px-4 py-2.5 text-center text-[10px] font-bold text-[#655393] hover:bg-[#fcfbfe] sm:px-5">View {numberFormat.format(pendingFormReviewCount - 3)} more pending {pendingFormReviewCount - 3 === 1 ? "response" : "responses"}</Link>}
+          </div> : <div className="flex items-center gap-3 px-4 py-4 sm:px-5"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-emerald-50 text-emerald-700"><FileText size={14}/></span><div><p className="text-[11px] font-bold text-[#514a68]">All caught up</p><p className="mt-0.5 text-[10px] text-[#9690a4]">No campaign form responses are waiting for review.</p></div></div>}
+      </section>}
 
-      {canManageTeam && <aside aria-label="Team overview" className="mt-5 min-w-0 overflow-hidden rounded-2xl border border-[#eae6f0] bg-white shadow-[0_4px_16px_rgba(47,43,84,0.035)] lg:ml-auto lg:w-1/2">
+      {(canManageTeam || canSearchCreators) && <div className="mt-5 grid items-start gap-5 lg:grid-cols-3">
+      {canManageTeam && <aside aria-label="Team overview" className={`${canSearchCreators ? "lg:col-span-2" : "lg:col-span-3"} min-w-0 overflow-hidden rounded-2xl border border-[#eae6f0] bg-white shadow-[0_4px_16px_rgba(47,43,84,0.035)]`}>
         <div className="flex items-center gap-3 border-b border-[#f0edf5] px-4 py-3.5">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#f2edfa] text-[#7161a2]"><UsersRound size={17} /></span>
           <div className="min-w-0 flex-1"><h2 className="text-xs font-extrabold text-[#302b4e]">Our team</h2><p className="mt-0.5 text-[10px] text-[#9690a4]">Workspace members and email activity</p></div>
@@ -168,6 +220,41 @@ export default function BusinessHome() {
           <Link to="/business/manage" className="flex h-9 items-center justify-between rounded-xl bg-[#faf8fd] px-3 text-[10px] font-bold text-[#655393] transition hover:bg-[#f3effb]">Manage team <ArrowRight size={14} /></Link>
         </div>
       </aside>}
+
+      {canSearchCreators && <section aria-label="Creator in the spotlight" className="h-fit min-w-0 self-start overflow-hidden rounded-2xl border border-[#eae6f0] bg-white shadow-[0_4px_16px_rgba(47,43,84,0.035)]">
+        <div className="flex items-center justify-between gap-2 px-4 py-3.5">
+          <div className="flex min-w-0 items-center gap-2"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[#f2edfa] text-[#7161a2]"><Sparkles size={15} /></span><div className="min-w-0"><h2 className="truncate text-xs font-extrabold text-[#302b4e]">Creator in the spotlight</h2><p className="text-[9px] text-[#9690a4]">Today’s niche match</p></div></div>
+        </div>
+        {creatorSpotlightLoading ? <div className="px-4 pb-4"><div className="h-[138px] animate-pulse rounded-2xl bg-[#f1eef6]" /><div className="-mt-8 ml-4 h-16 w-16 animate-pulse rounded-2xl border-4 border-white bg-[#e8e2ef]" /><div className="mt-3 h-4 w-2/3 animate-pulse rounded bg-[#f1eef6]" /><div className="mt-2 h-3 w-1/2 animate-pulse rounded bg-[#f1eef6]" /></div>
+          : creatorSpotlight?.profile ? <SpotlightCreatorCard spotlight={creatorSpotlight} />
+          : <div className="flex min-h-[250px] flex-col items-center justify-center px-5 py-8 text-center"><span className="grid h-12 w-12 place-items-center rounded-2xl bg-[#f5f1fb] text-[#7161a2]"><Sparkles size={19} /></span><p className="mt-3 text-xs font-bold text-[#514a68]">No creator match yet</p><p className="mt-1 text-[10px] leading-4 text-[#9690a4]">{creatorSpotlight?.reason || "We’ll feature a creator when we find a profile that matches your business categories."}</p></div>}
+      </section>}
+      </div>}
     </div>
   </section>
+}
+
+function SpotlightCreatorCard({ spotlight }: { spotlight: BusinessCreatorSpotlightResponse }) {
+  const profile = spotlight.profile
+  if (!profile) return null
+  const banner = CREATOR_PROFILE_BANNERS.find((item) => item.id === profile.bannerTheme) || CREATOR_PROFILE_BANNERS[0]
+  const initials = profile.name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()
+
+  return <Link to={`/business/creators?creator=${encodeURIComponent(profile.slug)}`} className="group flex flex-col px-4 pb-4 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#8b6bc2]">
+    <div className={`relative h-[145px] shrink-0 overflow-hidden rounded-2xl border border-[#e7e2f1] ${banner.gradient}`}>
+      <CreatorProfileBannerArtwork theme={banner.id} />
+      <CreatorTierBannerEffects theme={banner.id} />
+      <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/30 to-transparent" />
+    </div>
+    <div className="relative z-10 -mt-9 ml-3 grid h-[68px] w-[68px] shrink-0 place-items-center overflow-hidden rounded-[22px] border-4 border-white bg-gradient-to-br from-[#eee8f8] to-[#fbeaf4] text-lg font-black text-[#66558f] shadow-sm transition-transform group-hover:-translate-y-0.5">
+      {profile.photoUrl ? <img src={toPublicUrl(profile.photoUrl)} alt={`${profile.name} profile`} className="h-full w-full object-cover" /> : initials || "C"}
+    </div>
+    <div className="mt-2">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0"><h3 className="truncate text-sm font-extrabold text-[#302b4e]">{profile.name}</h3><p className="mt-0.5 line-clamp-2 text-[10px] font-semibold leading-4 text-[#71688a]">{profile.niche || "Creator"}{profile.location ? ` · ${profile.location}` : ""}</p></div>
+        <span className={`shrink-0 rounded-full px-2 py-1 text-[8px] font-extrabold uppercase tracking-wide ${spotlight.isTalent ? "bg-gradient-to-r from-[#7250c7] to-[#d14b91] text-white" : "bg-[#f0eaf8] text-[#655393]"}`}>{spotlight.isTalent ? "Talent" : spotlight.tier || "Creator"}</span>
+      </div>
+      {spotlight.featuredFor?.length ? <div className="mt-2 flex flex-wrap gap-1">{spotlight.featuredFor.slice(0, 3).map((item) => <span key={item} className="rounded-full border border-[#ece6f3] bg-[#fcfbfe] px-2 py-1 text-[8px] font-semibold text-[#847b96]">{item}</span>)}</div> : null}
+    </div>
+  </Link>
 }

@@ -22,6 +22,11 @@ const BusinessContactSchema = new Schema({
   visible: { type: Boolean, default: true },
 }, { timestamps: true })
 
+const BusinessCreatorSpotlightHistorySchema = new Schema({
+  creatorUserId: { type: String, required: true },
+  dateKey: { type: String, required: true },
+}, { _id: false })
+
 const BusinessWorkspaceSchema = new Schema({
   name: { type: String, required: true, trim: true, maxlength: 120 },
   slug: { type: String, required: true, lowercase: true, trim: true, unique: true },
@@ -49,6 +54,11 @@ const BusinessWorkspaceSchema = new Schema({
   logoMime: { type: String, default: null, select: false },
   hasLogo: { type: Boolean, default: false },
   contacts: { type: [BusinessContactSchema], default: [] },
+  // Keep one workspace-wide creator pick per New York calendar day and avoid
+  // repeating recent picks when the eligible creator pool is large enough.
+  creatorSpotlightDate: { type: String, default: "" },
+  creatorSpotlightUserId: { type: String, default: "" },
+  creatorSpotlightHistory: { type: [BusinessCreatorSpotlightHistorySchema], default: [] },
   ownerUserId: { type: String, required: true },
   status: { type: String, enum: ["active", "suspended"], default: "active", index: true },
 }, { timestamps: true })
@@ -79,6 +89,9 @@ export type BusinessWorkspaceDoc = {
   logoMime?: string | null
   hasLogo?: boolean
   contacts: Array<{ _id: Types.ObjectId; name: string; title: string; email: string; phone: string; visible: boolean }>
+  creatorSpotlightDate?: string
+  creatorSpotlightUserId?: string
+  creatorSpotlightHistory?: Array<{ creatorUserId: string; dateKey: string }>
   ownerUserId: string
   status: "active" | "suspended"
   createdAt: Date

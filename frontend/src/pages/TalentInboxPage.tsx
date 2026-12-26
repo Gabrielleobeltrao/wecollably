@@ -457,7 +457,12 @@ export default function TalentInboxPage() {
       setReplyAttachments([])
       await openConversation(selected)
       await refresh()
-    } catch (cause) { setReplyError(cause instanceof Error ? cause.message.replaceAll("_", " ") : "Could not send reply") }
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : ""
+      setReplyError(message === "reply_rate_limited"
+        ? "This thread has had 10 replies in the last 10 minutes without a new message from the recipient. Please pause briefly or continue when they reply."
+        : message.replaceAll("_", " ") || "Could not send reply")
+    }
     finally { setReplySending(false) }
   }
 

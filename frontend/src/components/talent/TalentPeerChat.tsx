@@ -163,7 +163,7 @@ export default function TalentPeerChat({ workspace }: TalentPeerChatProps) {
 
   if (!open) {
     if (!isTalentRoute || !workspace || !contacts.length) return null
-    return <button type="button" onClick={() => void openConversationPanel()} aria-label="Open Talent conversations" title="Talent conversations" className="fixed bottom-[104px] right-4 z-[400] grid h-14 w-14 place-items-center rounded-full border-[3px] border-transparent bg-white text-[#5e51a8] shadow-[0_10px_30px_rgba(58,42,94,0.22)] transition hover:-translate-y-0.5 hover:shadow-[0_14px_36px_rgba(58,42,94,0.30)] sm:bottom-10 sm:right-6" style={{ background: "linear-gradient(#fff,#fff) padding-box, linear-gradient(45deg,#5e51a8,#bd389a) border-box" }}><MessageCircle size={24} strokeWidth={2.3} /></button>
+    return <button type="button" onClick={() => void openConversationPanel()} aria-label="Open Talent conversations" title="Talent conversations" className="fixed bottom-[124px] right-4 z-[400] grid h-14 w-14 place-items-center rounded-full border-[3px] border-transparent bg-white text-[#5e51a8] shadow-[0_10px_30px_rgba(58,42,94,0.22)] transition hover:-translate-y-0.5 hover:shadow-[0_14px_36px_rgba(58,42,94,0.30)] sm:bottom-16 sm:right-6" style={{ background: "linear-gradient(#fff,#fff) padding-box, linear-gradient(45deg,#5e51a8,#bd389a) border-box" }}><MessageCircle size={24} strokeWidth={2.3} /></button>
   }
 
   const showConversationList = contacts.length > 0

@@ -31,6 +31,7 @@ import {
   listBusinessTeamContacts,
   getBusinessDashboardStats,
   getBusinessTeamActivityStats,
+  getBusinessCreatorSpotlight,
   listBusinessInAppInboxNotifications,
   getBusinessWorkspaceLogo,
   getBusinessWorkspaceBanner,
@@ -99,6 +100,7 @@ router.get("/business/me/team", requireBusinessTeamManager, listBusinessTeamMemb
 router.get("/business/me/team-contacts", requireBusinessTeamManager, listBusinessTeamContacts)
 router.get("/business/me/dashboard-stats", requireBusinessPermission("canReadInbox"), getBusinessDashboardStats)
 router.get("/business/me/team-activity-stats", requireBusinessPermission("canReadInbox"), getBusinessTeamActivityStats)
+router.get("/business/me/creator-spotlight", requireBusinessPermission("canSearchCreators"), getBusinessCreatorSpotlight)
 router.get("/business/me/creators", requireBusinessPermission("canSearchCreators"), listBusinessCreators)
 router.get("/business/me/campaigns", requireBusinessPermission("canViewCampaigns"), listBusinessCampaigns)
 router.post("/business/me/campaigns", requireBusinessPermission("canCreateCampaigns"), createBusinessCampaign)

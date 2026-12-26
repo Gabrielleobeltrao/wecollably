@@ -32,6 +32,7 @@ import { PUBLIC_CREATOR_ROLES, serializePublicCreatorProfile } from "./creatorPr
 import { businessCanAccessMailbox, businessCanManageMailbox, businessCanSendFromMailbox, businessHasPermission } from "../middleware/requireBusiness.js"
 import { syncWorkspaceBrand } from "../services/businessBrandSync.js"
 import { BRAND_DESCRIPTION_MAX_LENGTH } from "../lib/brandDescription.js"
+import { hasActiveTalentUserEmailAccess } from "../services/emailQuotaUsage.js"
 
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000
 const ASSIGNABLE_ROLES = ["admin", "sender", "viewer", "custom"] as const
@@ -1699,6 +1700,172 @@ export async function listBusinessCreators(req: Request, res: Response) {
   } catch (error) {
     console.error("listBusinessCreators error:", error)
     return res.status(500).json({ error: "could_not_load_creator_directory" })
+  }
+}
+
+const BUSINESS_CREATOR_NICHE_ALIASES: Record<string, string[]> = {
+  "beauty & personal care": ["beauty", "skincare", "skin care", "makeup", "cosmetics", "haircare", "hair care", "personal care"],
+  "fashion & apparel": ["fashion", "apparel", "clothing", "outfit", "style", "streetwear"],
+  "food & beverage": ["food", "beverage", "cooking", "recipe", "restaurant", "baking"],
+  "health & wellness": ["health", "wellness", "fitness", "nutrition", "mental health"],
+  "home & lifestyle": ["home", "lifestyle", "interior", "decor", "diy"],
+  "travel & hospitality": ["travel", "hospitality", "tourism", "hotel", "travel creator"],
+  technology: ["technology", "tech", "gaming", "software", "gadgets"],
+  entertainment: ["entertainment", "music", "film", "tv", "pop culture"],
+  "retail & e-commerce": ["retail", "e-commerce", "ecommerce", "shopping", "product"],
+}
+
+function normalizeNicheSignal(value: unknown) {
+  return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim()
+}
+
+function creatorNicheFitScore(nicheValue: unknown, signals: string[]) {
+  const niche = normalizeNicheSignal(nicheValue)
+  if (!niche) return 0
+  const nicheTerms = new Set(niche.split(/\s+/).filter((term) => term.length > 2 && !["and", "the", "for", "with"].includes(term)))
+  let best = 0
+  for (const signal of signals) {
+    if (!signal) continue
+    const normalized = normalizeNicheSignal(signal)
+    if (!normalized) continue
+    if (niche === normalized || niche.includes(normalized) || normalized.includes(niche)) {
+      best = Math.max(best, 100)
+      continue
+    }
+    const signalTerms = new Set(normalized.split(/\s+/).filter((term) => term.length > 2 && !["and", "the", "for", "with"].includes(term)))
+    const overlap = [...signalTerms].filter((term) => nicheTerms.has(term)).length
+    if (overlap) best = Math.max(best, 55 + Math.round(35 * overlap / Math.max(1, Math.min(signalTerms.size, nicheTerms.size))))
+  }
+  return best
+}
+
+function newYorkDateKey(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(date)
+  const part = (type: string) => parts.find((item) => item.type === type)?.value || ""
+  return `${part("year")}-${part("month")}-${part("day")}`
+}
+
+export async function getBusinessCreatorSpotlight(req: Request, res: Response) {
+  try {
+    const workspace: any = req.businessWorkspace
+    if (!workspace?._id || workspace.status !== "active") return res.status(404).json({ error: "business_workspace_not_found" })
+    const today = newYorkDateKey()
+
+    const loadCreator = async (creatorUserId: string) => {
+      if (!creatorUserId) return null
+      const user: any = await User.findOne({ _id: creatorUserId, role: { $in: [...PUBLIC_CREATOR_ROLES] }, "publicProfile.published": { $ne: false } })
+        .select([
+          "firstName", "lastName", "username", "birthday", "creatorProfile.niche", "creatorProfile.bio",
+          "creatorProfile.contentStyle", "creatorProfile.languages", "creatorProfile.featuredWork",
+          "creatorProfile.featuredWorkPlatformOrder", "creatorProfile.featuredWorkPlatformVisibility",
+          "publicProfile", "plan", "planExpiresAt", "profilePhotoMime", "updatedAt", "totalEmailsSent", "emailUsage.sent",
+          "addresses.city", "addresses.country", "addresses.showOnProfile", "city", "country",
+          "socialAccounts.instagram.handle", "socialAccounts.instagram.followers", "socialAccounts.instagram.avgViews", "socialAccounts.instagram.engagementRate", "socialAccounts.instagram.mediaCount", "socialAccounts.instagram.avgLikes", "socialAccounts.instagram.avgComments", "socialAccounts.instagram.topCountry", "socialAccounts.instagram.ageRange", "socialAccounts.instagram.genderSplit", "socialAccounts.instagram.accountType", "socialAccounts.instagram.bio", "socialAccounts.instagram.connected", "socialAccounts.instagram.platformVerified", "socialAccounts.instagram.source",
+          "socialAccounts.tiktok.handle", "socialAccounts.tiktok.followers", "socialAccounts.tiktok.avgViews", "socialAccounts.tiktok.engagementRate", "socialAccounts.tiktok.mediaCount", "socialAccounts.tiktok.avgLikes", "socialAccounts.tiktok.avgComments", "socialAccounts.tiktok.topCountry", "socialAccounts.tiktok.ageRange", "socialAccounts.tiktok.genderSplit", "socialAccounts.tiktok.accountType", "socialAccounts.tiktok.bio", "socialAccounts.tiktok.connected", "socialAccounts.tiktok.platformVerified", "socialAccounts.tiktok.source",
+          "socialAccounts.youtube.handle", "socialAccounts.youtube.followers", "socialAccounts.youtube.avgViews", "socialAccounts.youtube.engagementRate", "socialAccounts.youtube.mediaCount", "socialAccounts.youtube.avgLikes", "socialAccounts.youtube.avgComments", "socialAccounts.youtube.topCountry", "socialAccounts.youtube.ageRange", "socialAccounts.youtube.genderSplit", "socialAccounts.youtube.accountType", "socialAccounts.youtube.bio", "socialAccounts.youtube.connected", "socialAccounts.youtube.platformVerified", "socialAccounts.youtube.source",
+        ].join(" ")).lean()
+      if (!user) return null
+      const talentAccess = await hasActiveTalentUserEmailAccess(user._id)
+      const activitySignals = (Number(user.totalEmailsSent) || 0) + (Number(user.emailUsage?.sent) || 0)
+      return {
+        profile: serializeBusinessDirectoryCreator(user, talentAccess),
+        tier: talentAccess ? "talent" : ["free", "pro", "plus", "max"].includes(String(user.plan).toLowerCase()) ? String(user.plan).toLowerCase() : "free",
+        isTalent: talentAccess,
+        activeOnPlatform: activitySignals >= 5,
+      }
+    }
+
+    if (workspace.creatorSpotlightDate === today && workspace.creatorSpotlightUserId) {
+      const current = await loadCreator(String(workspace.creatorSpotlightUserId))
+      if (current) return res.json({ ...current, date: today, reason: "Daily creator spotlight", featuredFor: ["Business niche match", ...(current.activeOnPlatform ? ["Active on WeCollably"] : []), current.isTalent ? "Talent creator" : `${current.tier[0].toUpperCase()}${current.tier.slice(1)} plan`] })
+    }
+
+    const categories = [...new Set([
+      ...(Array.isArray(workspace.categories) ? workspace.categories : []),
+      workspace.category,
+    ].map((value) => String(value || "").trim()).filter((value) => value && normalizeNicheSignal(value) !== "other"))]
+    const tags = Array.isArray(workspace.tags) ? workspace.tags.map((value: unknown) => String(value || "").trim()).filter(Boolean) : []
+    const signals = [...new Set([...categories.flatMap((category) => [category, ...(BUSINESS_CREATOR_NICHE_ALIASES[category.toLowerCase()] || [])]), ...tags])]
+    const meaningfulSignals = signals.map(normalizeNicheSignal).filter((signal) => signal.length >= 3)
+    const creatorFilter: any = {
+      role: { $in: [...PUBLIC_CREATOR_ROLES] },
+      "publicProfile.published": { $ne: false },
+      "creatorProfile.niche": { $type: "string", $ne: "" },
+      $or: [
+        { "socialAccounts.instagram.handle": { $type: "string", $ne: "" } },
+        { "socialAccounts.tiktok.handle": { $type: "string", $ne: "" } },
+        { "socialAccounts.youtube.handle": { $type: "string", $ne: "" } },
+      ],
+    }
+    if (meaningfulSignals.length) {
+      creatorFilter["creatorProfile.niche"] = {
+        $type: "string", $ne: "",
+        $regex: meaningfulSignals.map(escapeRegex).join("|"),
+        $options: "i",
+      }
+    }
+    const candidates: any[] = await User.find(creatorFilter)
+      .select("_id creatorProfile.niche plan totalEmailsSent emailUsage.sent updatedAt")
+      .sort({ totalEmailsSent: -1, updatedAt: -1, _id: 1 })
+      .limit(500)
+      .lean()
+    if (!candidates.length) return res.json({ profile: null, date: today, reason: "No matching creator yet" })
+
+    const talentAssignments = await TalentRelationship.aggregate([
+      { $match: { creatorUserId: { $in: candidates.map((creator: any) => creator._id) }, status: "active" } },
+      { $lookup: { from: TalentManager.collection.name, localField: "managerUserId", foreignField: "managerUserId", as: "manager" } },
+      { $match: { "manager.status": "active" } },
+      { $project: { creatorUserId: 1 } },
+    ])
+    const talentIds = new Set(talentAssignments.map((item: any) => String(item.creatorUserId)))
+    const ranked = candidates.map((creator: any) => {
+      const isTalent = talentIds.has(String(creator._id))
+      const nicheFit = meaningfulSignals.length ? creatorNicheFitScore(creator.creatorProfile?.niche, signals) : 72
+      const tier = isTalent ? "talent" : String(creator.plan || "free").toLowerCase()
+      const activity = Math.min(15, Math.log10(Math.max(0, Number(creator.totalEmailsSent) || 0) + 1) * 5)
+        + Math.min(5, Math.log10(Math.max(0, Number(creator.emailUsage?.sent) || 0) + 1) * 2)
+      const tierWeight: Record<string, number> = { talent: 30, max: 20, plus: 12, pro: 6, free: 0 }
+      return { creator, isTalent, tier, nicheFit, activity, weight: 1 + nicheFit * 100 + activity * 50 + (tierWeight[tier] ?? 0) }
+    }).filter((item) => !meaningfulSignals.length || item.nicheFit > 0)
+    if (!ranked.length) return res.json({ profile: null, date: today, reason: "No creator matches your business categories yet" })
+
+    const recent = (workspace.creatorSpotlightHistory || [])
+      .filter((item: any) => item.dateKey && item.dateKey < today)
+      .slice(-7)
+      .map((item: any) => String(item.creatorUserId))
+    const freshPool = ranked.filter((item) => !recent.includes(String(item.creator._id)))
+    const pool = freshPool.length ? freshPool : ranked
+    const seed = createHash("sha256").update(`${String(workspace._id)}:${today}`).digest().readUInt32BE(0) / 0xffffffff
+    const totalWeight = pool.reduce((sum, item) => sum + item.weight, 0)
+    let cursor = seed * totalWeight
+    let selected = pool[pool.length - 1]
+    for (const item of pool) {
+      cursor -= item.weight
+      if (cursor <= 0) { selected = item; break }
+    }
+
+    const history = [...(workspace.creatorSpotlightHistory || [])
+      .filter((item: any) => item.dateKey && item.dateKey >= today.slice(0, 4) + "-01-01")
+      .map((item: any) => ({ creatorUserId: String(item.creatorUserId), dateKey: String(item.dateKey) })),
+    { creatorUserId: String(selected.creator._id), dateKey: today }].slice(-32)
+    await BusinessWorkspace.updateOne(
+      { _id: workspace._id, creatorSpotlightDate: { $ne: today } },
+      { $set: { creatorSpotlightDate: today, creatorSpotlightUserId: String(selected.creator._id), creatorSpotlightHistory: history } },
+    )
+    const storedWorkspace: any = await BusinessWorkspace.findById(workspace._id).select("creatorSpotlightDate creatorSpotlightUserId creatorSpotlightHistory").lean()
+    const winner = await loadCreator(String(storedWorkspace?.creatorSpotlightUserId || selected.creator._id))
+    if (!winner) return res.json({ profile: null, date: today, reason: "No matching creator yet" })
+    return res.json({
+      ...winner,
+      date: today,
+      reason: "Daily creator spotlight",
+      featuredFor: [meaningfulSignals.length ? "Business niche match" : "Creator spotlight", ...(winner.activeOnPlatform ? ["Active on WeCollably"] : []), winner.isTalent ? "Talent creator" : `${winner.tier[0].toUpperCase()}${winner.tier.slice(1)} plan`],
+    })
+  } catch (error) {
+    console.error("getBusinessCreatorSpotlight error:", error)
+    return res.status(500).json({ error: "could_not_load_business_creator_spotlight" })
   }
 }
 

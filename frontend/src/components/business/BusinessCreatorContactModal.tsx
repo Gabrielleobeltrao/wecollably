@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react"
+import BusinessSelect from "./BusinessSelect"
 import { LoaderCircle, Mail, Send, X } from "lucide-react"
 import Portal from "../Portal"
 import SimpleEmailEditor from "../SimpleEmailEditor"
@@ -121,7 +122,7 @@ export default function BusinessCreatorContactModal({
         </header>
 
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-5 sm:px-6">
-          {senders.length > 1 ? <label className="grid grid-cols-[90px_minmax(0,1fr)] items-center gap-2"><span className="text-[10px] font-bold text-[#8d869a]">From</span><select value={mailboxId} onChange={(event) => setMailboxId(event.target.value)} required className="h-10 min-w-0 rounded-xl border border-[#eeeaf2] bg-[#fdfcff] px-3 text-xs outline-none focus:border-[#8e80bf]">{senders.map((mailbox) => <option key={mailbox.id} value={mailbox.id}>{mailbox.displayName ? `${mailbox.displayName} · ` : ""}{mailbox.address}</option>)}</select></label>
+          {senders.length > 1 ? <label className="grid grid-cols-[90px_minmax(0,1fr)] items-center gap-2"><span className="text-[10px] font-bold text-[#8d869a]">From</span><BusinessSelect value={mailboxId} onChange={(event) => setMailboxId(event.target.value)} required className="h-10 min-w-0 rounded-xl border border-[#eeeaf2] bg-[#fdfcff] px-3 text-xs outline-none focus:border-[#8e80bf]">{senders.map((mailbox) => <option key={mailbox.id} value={mailbox.id}>{mailbox.displayName ? `${mailbox.displayName} · ` : ""}{mailbox.address}</option>)}</BusinessSelect></label>
             : senders.length === 1 ? <div className="grid grid-cols-[90px_minmax(0,1fr)] items-center gap-2"><span className="text-[10px] font-bold text-[#8d869a]">From</span><div className="truncate rounded-xl border border-[#eeeaf2] bg-[#fdfcff] px-3 py-2.5 text-xs text-[#514a68]">{senders[0].address}</div></div>
               : <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-800">No active mailbox has Send permission for your account. Ask your workspace owner to grant access.</div>}
 
