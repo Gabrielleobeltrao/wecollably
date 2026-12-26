@@ -852,7 +852,7 @@ export const AI_TEAM_AUTOMATIONS = [
 export const AI_TEAM_DOMAIN_TAGS = [
   "Admin", "Profile", "Account Access", "Affiliate", "Inbox", "Email Classification", "Reply Risk", "Reply Decision",
   "Reply Drafting", "Reply Sending", "Email Sending", "Auto Reply", "Follow-up Eligibility", "Follow-up Coordination", "Follow-up Sending", "Brands", "Brand Categories", "Outreach History", "Batch Outreach",
-  "Writing", "Templates", "Orchestration", "Platform Knowledge", "Platform Marketing", "Voice Input", "Help Guides", "Creator Strategy", "Signatures",
+  "Writing", "Templates", "Orchestration", "Platform Knowledge", "Platform Marketing", "Voice Input", "Help Guides", "Creator Strategy", "Signatures", "Email design",
 ] as const
 export type AiTeamDomainTag = typeof AI_TEAM_DOMAIN_TAGS[number]
 
