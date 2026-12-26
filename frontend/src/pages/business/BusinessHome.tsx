@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { ArrowRight, Bell, FileText, Mail, MessageCircleReply, Sparkles, UsersRound } from "lucide-react"
+import { ArrowRight, Bell, FileText, Mail, MapPin, MessageCircleReply, Sparkles, UsersRound } from "lucide-react"
 import { Link } from "react-router-dom"
 import { useBusinessWorkspace } from "../../components/business/BusinessLayout"
 import CreatorProfileBannerArtwork from "../../components/CreatorProfileBannerArtwork"
@@ -239,22 +239,33 @@ function SpotlightCreatorCard({ spotlight }: { spotlight: BusinessCreatorSpotlig
   if (!profile) return null
   const banner = CREATOR_PROFILE_BANNERS.find((item) => item.id === profile.bannerTheme) || CREATOR_PROFILE_BANNERS[0]
   const initials = profile.name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase()
+  const location = profile.location || profile.addresses.map((address) => [address.city, address.country].filter(Boolean).join(", ")).filter(Boolean).join(" · ")
+  const bio = profile.bio.trim() || profile.contentStyle.trim()
+  const niches = profile.niche.split(/[,;]/).map((value) => value.trim()).filter(Boolean)
+  const isTalent = spotlight.isTalent || profile.isTalent
+  const planLabel = isTalent ? "Talent" : spotlight.tier && spotlight.tier !== "free" ? spotlight.tier.toUpperCase() : "Free"
 
-  return <Link to={`/business/creators?creator=${encodeURIComponent(profile.slug)}`} className="group flex flex-col px-4 pb-4 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#8b6bc2]">
-    <div className={`relative h-[145px] shrink-0 overflow-hidden rounded-2xl border border-[#e7e2f1] ${banner.gradient}`}>
+  return <Link to={`/business/creators?creator=${encodeURIComponent(profile.slug)}`} aria-label={`View ${profile.name}'s creator profile`} className="group mx-3 mb-3 flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[#e6e2ec] bg-white shadow-[0_2px_12px_rgba(47,43,84,0.035)] transition duration-200 hover:-translate-y-0.5 hover:border-[#cfc6e2] hover:shadow-[0_10px_26px_rgba(47,43,84,0.1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8b6bc2]">
+    <div className={`relative h-[128px] shrink-0 overflow-hidden ${banner.gradient}`}>
       <CreatorProfileBannerArtwork theme={banner.id} />
       <CreatorTierBannerEffects theme={banner.id} />
-      <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/30 to-transparent" />
     </div>
-    <div className="relative z-10 -mt-9 ml-3 grid h-[68px] w-[68px] shrink-0 place-items-center overflow-hidden rounded-[22px] border-4 border-white bg-gradient-to-br from-[#eee8f8] to-[#fbeaf4] text-lg font-black text-[#66558f] shadow-sm transition-transform group-hover:-translate-y-0.5">
-      {profile.photoUrl ? <img src={toPublicUrl(profile.photoUrl)} alt={`${profile.name} profile`} className="h-full w-full object-cover" /> : initials || "C"}
-    </div>
-    <div className="mt-2">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0"><h3 className="truncate text-sm font-extrabold text-[#302b4e]">{profile.name}</h3><p className="mt-0.5 line-clamp-2 text-[10px] font-semibold leading-4 text-[#71688a]">{profile.niche || "Creator"}{profile.location ? ` · ${profile.location}` : ""}</p></div>
-        <span className={`shrink-0 rounded-full px-2 py-1 text-[8px] font-extrabold uppercase tracking-wide ${spotlight.isTalent ? "bg-gradient-to-r from-[#7250c7] to-[#d14b91] text-white" : "bg-[#f0eaf8] text-[#655393]"}`}>{spotlight.isTalent ? "Talent" : spotlight.tier || "Creator"}</span>
+    <div className="flex min-w-0 flex-1 flex-col px-4 pb-4">
+      <div className="relative -mt-[14px] flex min-w-0 items-end gap-3">
+        <div className="relative z-10 grid h-[78px] w-[78px] shrink-0 place-items-center overflow-hidden rounded-[22px] border-4 border-white bg-gradient-to-br from-[#eee8f8] to-[#fbeaf4] text-lg font-black text-[#66558f] shadow-md transition-transform group-hover:-translate-y-0.5">
+          {profile.photoUrl ? <img src={toPublicUrl(profile.photoUrl)} alt={`${profile.name} profile`} className="h-full w-full object-cover" /> : initials || "C"}
+        </div>
+        <div className="min-w-0 flex-1 pb-0.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <h3 className="truncate text-[16px] font-extrabold leading-5 text-[#2f2b54]">{profile.name}</h3>
+            <span className={`shrink-0 rounded-full px-2 py-0.5 text-[8px] font-extrabold uppercase tracking-wide ${isTalent ? "bg-gradient-to-r from-[#7250c7] to-[#d14b91] text-white" : "bg-[#f0eaf8] text-[#655393]"}`}>{planLabel}</span>
+          </div>
+          {niches.length > 0 && <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1">{niches.slice(0, 2).map((niche) => <span key={niche} className="max-w-full truncate rounded-full bg-[#f3effb] px-2 py-0.5 text-[9px] font-bold text-[#66558f]">{niche}</span>)}{niches.length > 2 && <span className="text-[9px] font-semibold text-[#9690a4]">+{niches.length - 2}</span>}</div>}
+        </div>
       </div>
-      {spotlight.featuredFor?.length ? <div className="mt-2 flex flex-wrap gap-1">{spotlight.featuredFor.slice(0, 3).map((item) => <span key={item} className="rounded-full border border-[#ece6f3] bg-[#fcfbfe] px-2 py-1 text-[8px] font-semibold text-[#847b96]">{item}</span>)}</div> : null}
+      {bio && <p className={`mt-2 ${location ? "min-h-[40px]" : "min-h-[60px]"} text-[12px] leading-5 text-[#77718f]`} style={{ display: "-webkit-box", WebkitLineClamp: location ? 2 : 3, WebkitBoxOrient: "vertical", overflow: "hidden", textOverflow: "ellipsis" }}>{bio}</p>}
+      {!bio && <div className={`mt-2 ${location ? "min-h-[40px]" : "min-h-[60px]"}`} aria-hidden="true" />}
+      {location && <p aria-label={`Location: ${location}`} className="mt-1 flex h-4 min-w-0 items-center gap-1 truncate text-[10px] font-medium text-[#89839a]"><MapPin size={10} className="shrink-0" /><span className="truncate">{location}</span></p>}
     </div>
   </Link>
 }

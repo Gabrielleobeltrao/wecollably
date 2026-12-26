@@ -525,7 +525,7 @@ function CreatorProfileCanvas({
 
         <div className="relative">
           {showIdentityHero && <>
-          <div className={`-mt-14 flex flex-col gap-4 sm:-mt-[74px] sm:flex-row sm:items-end sm:gap-6 ${identityInset ? "px-3 sm:px-4" : ""}`}>
+          <div className={`-mt-14 flex flex-col gap-4 sm:-mt-[74px] sm:flex-row sm:items-end sm:gap-6 ${identityInset ? "px-3 sm:px-4" : ""} ${lowerIdentityDetails ? "sm:pb-10" : ""}`}>
             <div className="relative h-28 w-28 shrink-0 sm:h-36 sm:w-36">
               <div className="h-full w-full overflow-hidden rounded-[30px] border-[5px] border-white bg-gradient-to-br from-[#fff1cd] via-[#f5d8ee] to-[#c8bcf4] shadow-lg">
                 {profile.photoUrl ? (
@@ -743,8 +743,8 @@ function CreatorProfileCanvas({
 }
 
 /** Shared read-only creator profile used by both the profile route and Business directory preview. */
-export function CreatorProfilePreview({ profile, showBrandFooter = true, showPublishedBadge = true, onContact }: { profile: PublicCreatorProfile; showBrandFooter?: boolean; showPublishedBadge?: boolean; onContact?: () => void }) {
-  return <CreatorProfileCanvas profile={fromPublic(profile)} owner={false} onEdit={() => {}} showBrandFooter={showBrandFooter} showPublishedBadge={showPublishedBadge} identityInset onContact={onContact} contactEmail={profile.platformEmail} />
+export function CreatorProfilePreview({ profile, showBrandFooter = true, showPublishedBadge = true, onContact, lowerIdentityDetails = false }: { profile: PublicCreatorProfile; showBrandFooter?: boolean; showPublishedBadge?: boolean; onContact?: () => void; lowerIdentityDetails?: boolean }) {
+  return <CreatorProfileCanvas profile={fromPublic(profile)} owner={false} onEdit={() => {}} showBrandFooter={showBrandFooter} showPublishedBadge={showPublishedBadge} identityInset lowerIdentityDetails={lowerIdentityDetails} onContact={onContact} contactEmail={profile.platformEmail} />
 }
 
 const CREATOR_PREVIEW_HIGHLIGHTS_KEY = "creator-directory-preview-highlights-v1"

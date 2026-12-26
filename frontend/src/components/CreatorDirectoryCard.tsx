@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ArrowUpRight, Instagram, Mail, MapPin, Music2, Sparkles, X, Youtube, type LucideIcon } from "lucide-react"
+import { Instagram, Mail, MapPin, Music2, Sparkles, X, Youtube, type LucideIcon } from "lucide-react"
 import WeCollabVerifiedBadge from "./WeCollabVerifiedBadge"
 import CreatorProfileBannerArtwork from "./CreatorProfileBannerArtwork"
 import CreatorTierBannerEffects from "./CreatorTierBannerEffects"
@@ -128,12 +128,12 @@ export function CreatorDirectoryCard({
 
   return <article className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[#e6e2ec] bg-white shadow-[0_2px_12px_rgba(47,43,84,0.035)] transition duration-200 hover:-translate-y-0.5 hover:border-[#cfc6e2] hover:shadow-[0_10px_26px_rgba(47,43,84,0.1)]">
     <button type="button" onClick={() => onSelect(creator)} aria-label={`View ${creator.name}'s creator profile`} aria-haspopup="dialog" className="group flex min-w-0 flex-1 flex-col text-left">
-      <div style={creatorProfileBannerMotionStyle(banner.id)} className={["relative h-[92px] overflow-hidden", banner.gradient, creatorProfileBannerMotionClass(banner.id)].join(" ")}>
+      <div style={creatorProfileBannerMotionStyle(banner.id)} className={["relative h-[128px] overflow-hidden", banner.gradient, creatorProfileBannerMotionClass(banner.id)].join(" ")}>
         <CreatorProfileBannerArtwork theme={banner.id} />
         <CreatorTierBannerEffects theme={banner.id} />
       </div>
       <div className="flex min-w-0 flex-1 flex-col px-4 pb-4">
-        <div className="relative -mt-[26px] flex min-w-0 items-end gap-3">
+        <div className="relative -mt-[14px] flex min-w-0 items-end gap-3">
           <div className="relative z-10 flex h-[78px] w-[78px] shrink-0 items-center justify-center overflow-hidden rounded-[22px] border-4 border-white bg-gradient-to-br from-[#f3bf3f] via-[#bf2d99] to-[#5e51a8] text-lg font-black text-white shadow-md">
             {creator.photoUrl ? <img src={toPublicUrl(creator.photoUrl)} alt="" loading="lazy" className="h-full w-full object-cover" /> : initials}
           </div>
@@ -143,11 +143,12 @@ export function CreatorDirectoryCard({
               {creator.isTalent && <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#e3d2f0] bg-[#faf5ff] px-1.5 py-0.5 text-[8px] font-extrabold uppercase tracking-wide text-[#76518f]"><Sparkles size={9} className="text-[#b05ba2]" /> Talent</span>}
             </div>
             {allNiches.length > 0 && <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-1">{niches.map((niche) => <span key={niche} className="max-w-full truncate rounded-full bg-[#f3effb] px-2 py-0.5 text-[9px] font-bold text-[#66558f]">{niche}</span>)}{allNiches.length > niches.length && <span className="text-[9px] font-semibold text-[#9690a4]">+{allNiches.length - niches.length}</span>}</div>}
-            {location && <p className="mt-1 flex min-w-0 items-center gap-1 truncate text-[10px] font-medium text-[#89839a]"><MapPin size={10} className="shrink-0" /><span className="truncate">{location}</span></p>}
           </div>
         </div>
-        {bio && <p className="mt-3 min-h-[60px] text-[12px] leading-5 text-[#77718f]" style={{ display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{bio}</p>}
-        {highlights.length > 0 && <div className="mt-5 rounded-xl border border-[#efecf3] bg-[#fcfbfd] p-2.5 pt-3">
+        {bio && <p className={`mt-2 ${location ? "min-h-[40px]" : "min-h-[60px]"} text-[12px] leading-5 text-[#77718f]`} style={{ display: "-webkit-box", WebkitLineClamp: location ? 2 : 3, WebkitBoxOrient: "vertical", overflow: "hidden", textOverflow: "ellipsis" }}>{bio}</p>}
+        {!bio && <div className={`mt-2 ${location ? "min-h-[40px]" : "min-h-[60px]"}`} aria-hidden="true" />}
+        {location && <p aria-label={`Location: ${location}`} className="mt-1 flex h-4 min-w-0 items-center gap-1 truncate text-[10px] font-medium text-[#89839a]"><MapPin size={10} className="shrink-0" /><span className="truncate">{location}</span></p>}
+        {highlights.length > 0 && <div className="mt-3 rounded-xl border border-[#efecf3] bg-[#fcfbfd] p-2.5 pt-3">
           <div className="mb-2 flex items-center justify-between gap-2"><span className="text-[10px] font-extrabold uppercase tracking-[.12em] text-[#9690a4]">Highlights</span>{import.meta.env.DEV && <span className="text-[9px] font-semibold text-[#aaa4b8]">Development sample</span>}</div>
           <div className="grid grid-cols-6 gap-2">{highlights.map((key, index) => {
             const [platform, metricKey] = key.split(":") as [CreatorDirectoryPlatform, CreatorMetricKey]
@@ -165,10 +166,9 @@ export function CreatorDirectoryCard({
           })}</div>
         </div>}
         {socials.length === 0 && highlights.length === 0 && <p className="mt-4 rounded-xl bg-[#fcfbfd] px-3 py-2.5 text-[11px] text-[#9690a4]">No public social metrics yet.</p>}
-        <div className="mt-auto flex items-center justify-between border-t border-[#f0edf5] pt-3 text-[11px] font-bold text-[#5e51a8]" style={{ marginTop: highlights.length || bio || niches.length ? "14px" : "auto" }}><span>View profile</span><ArrowUpRight size={15} className="transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" /></div>
       </div>
     </button>
-    <div className="border-t border-[#f0edf5] px-4 py-3">
+    <div className="px-4 pb-4 pt-1">
       <button type="button" onClick={() => onContact(creator)} disabled={contactDisabled} title={contactTitle} className={`inline-flex h-9 w-full items-center justify-center gap-2 rounded-full gradient-brand px-4 text-[11px] font-bold text-white transition hover:brightness-105 ${contactDisabled ? "cursor-not-allowed bg-[#efedf3] bg-none text-[#9b95a7]" : ""}`}><Mail size={13} /> Contact creator</button>
     </div>
   </article>

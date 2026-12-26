@@ -1,7 +1,7 @@
 import { Router } from "express"
 import rateLimit from "express-rate-limit"
 import { requireAuth } from "../middleware/requireAuth.js"
-import { createTalentInboxCategory, deleteTalentInboxCategory, setTalentInboxCategory, updateTalentInboxCategory, createTalentOffer, decideTalentOffer, markTalentOfferDecisionSeen, markTalentOfferPaid, getMyTalentWorkspace, getTalentManagerOverviewMetrics, getMyTalentBrandContactLog, listMyTalentBrandActivity, getTalentBrandContactHistory, getTalentBrandOutreachCooldown, getTalentCreatorConversation, getTalentPeerConversation, getTalentManagedCreatorProfile, listTalentBrandContactHistory, listTalentBrandContactHistoryContacts, listTalentOffers, updateTalentOfferDetails, updateTalentManagedCreatorProfile, uploadTalentManagedCreatorProfilePhoto, deleteTalentManagedCreatorProfilePhoto, listTalentPeerConversations, listTalentCreatorConversations, listTalentManagerInbox, replyToTalentCreatorConversation, sendTalentCreatorBrandOutreach, sendTalentCreatorEmail, sendTalentPeerMessage } from "../controllers/talentWorkspace.controller.js"
+import { createTalentInboxCategory, deleteTalentInboxCategory, setTalentInboxCategory, updateTalentInboxCategory, createTalentOffer, decideTalentOffer, markTalentOfferDecisionSeen, markTalentOfferPaid, getMyTalentWorkspace, getTalentManagerOverviewMetrics, getMyTalentBrandContactLog, listMyTalentBrandActivity, getTalentBrandContactHistory, getTalentBrandOutreachCooldown, getTalentCreatorConversation, downloadTalentCreatorAttachment, getTalentPeerConversation, getTalentManagedCreatorProfile, listTalentBrandContactHistory, listTalentBrandContactHistoryContacts, listTalentOffers, updateTalentOfferDetails, updateTalentManagedCreatorProfile, uploadTalentManagedCreatorProfilePhoto, deleteTalentManagedCreatorProfilePhoto, listTalentPeerConversations, listTalentCreatorConversations, listTalentManagerInbox, replyToTalentCreatorConversation, sendTalentCreatorBrandOutreach, sendTalentCreatorEmail, sendTalentPeerMessage } from "../controllers/talentWorkspace.controller.js"
 import { uploadCreatorProfilePhotoMiddleware } from "../controllers/creatorProfile.controller.js"
 import { deleteTalentTemplate, getTalentTemplateVariables, listTalentTemplates, saveTalentTemplate, setTalentTemplateDefault } from "../controllers/talentTemplates.controller.js"
 
@@ -40,6 +40,7 @@ router.put("/talent/inbox/conversations/:conversationId/category", requireAuth, 
 router.get("/talent/creators/:creatorId/conversations", requireAuth, listTalentCreatorConversations)
 router.get("/talent/brand-outreach/cooldown", requireAuth, getTalentBrandOutreachCooldown)
 router.get("/talent/creators/:creatorId/conversations/:conversationId", requireAuth, getTalentCreatorConversation)
+router.get("/talent/creators/:creatorId/conversations/messages/:messageId/attachments/:index", requireAuth, downloadTalentCreatorAttachment)
 router.post("/talent/creators/:creatorId/conversations/:conversationId/reply", requireAuth, talentEmailRateLimit, replyToTalentCreatorConversation)
 router.post("/talent/creators/:creatorId/email", requireAuth, talentEmailRateLimit, sendTalentCreatorEmail)
 router.post("/talent/creators/:creatorId/brand-outreach", requireAuth, talentEmailRateLimit, sendTalentCreatorBrandOutreach)
