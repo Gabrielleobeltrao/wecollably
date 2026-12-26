@@ -5591,7 +5591,7 @@ async function executeCreatorTemplateRequest({
     draft.title = nextType === "initial" ? String(plan.templateTitle || writerUsage.value.title || draft.title).trim() : ""
     draft.body = safeTemplateHtml(writerUsage.value.body)
     if (nextType === "signature" && containsImageIntent && requestedImageUrl) {
-      const exactImageUrl = requestedImageUrl.replaceAll("&", "&amp;").replaceAll('"', "&quot;")
+      const exactImageUrl = requestedImageUrl.replace(/&/g, "&amp;").replace(/"/g, "&quot;")
       const requestedPhoto = `<img src="${exactImageUrl}" alt="Creator profile photo" width="64" height="64" style="display:block;width:64px;height:64px;object-fit:cover;border-radius:50%;">`
       const signatureDetails = draft.body.replace(/<img\b[^>]*>/gi, "")
       draft.body = `<table role="presentation" border="0" cellpadding="0" cellspacing="0" style="border-collapse:collapse;"><tr><td width="80" valign="top" style="padding:0 16px 0 0;">${requestedPhoto}</td><td valign="top" style="padding:0;">${signatureDetails}</td></tr></table>`.slice(0, 12_000)
