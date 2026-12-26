@@ -1,8 +1,8 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react"
 import { useOutletContext, useSearchParams } from "react-router-dom"
-import { ArrowLeft, Briefcase, CalendarDays, ChevronDown, Eye, FileText, Folder, Gift, Inbox, LoaderCircle, Mail, Paperclip, Pencil, Plus, RefreshCw, Search, Send, Tag, Trash2, Type, X } from "lucide-react"
+import { ArrowLeft, Briefcase, CalendarDays, ChevronDown, Download, Eye, FileText, Folder, Gift, Inbox, LoaderCircle, Mail, Paperclip, Pencil, Plus, RefreshCw, Search, Send, Tag, Trash2, Type, X } from "lucide-react"
 import {
-  createTalentInboxCategory, deleteTalentInboxCategory, getTalentCreatorConversation, getTalentManagerInbox, replyToTalentCreatorConversation, setTalentInboxCategory, updateTalentInboxCategory,
+  createTalentInboxCategory, deleteTalentInboxCategory, downloadTalentCreatorAttachment, getTalentCreatorConversation, getTalentManagerInbox, replyToTalentCreatorConversation, setTalentInboxCategory, updateTalentInboxCategory,
   sendTalentCreatorEmail, type TalentManagerInboxResponse, type TalentWorkspaceOverview,
 } from "../lib/api"
 import TalentTemplatePicker from "../components/talent/TalentTemplatePicker"
@@ -263,6 +263,7 @@ export default function TalentInboxPage() {
   const replyFileInputRef = useRef<HTMLInputElement | null>(null)
   const [replySending, setReplySending] = useState(false)
   const [replyError, setReplyError] = useState("")
+  const [attachmentDownloadError, setAttachmentDownloadError] = useState("")
   const [composeOpen, setComposeOpen] = useState(false)
   const [sendAsCreatorId, setSendAsCreatorId] = useState("")
   const [recipients, setRecipients] = useState("")
@@ -466,6 +467,24 @@ export default function TalentInboxPage() {
     finally { setReplySending(false) }
   }
 
+  async function downloadMessageAttachment(messageId: string, attachment: { idx: number; filename: string; downloadable: boolean }) {
+    if (!selected || !attachment.downloadable) return
+    setAttachmentDownloadError("")
+    try {
+      const blob = await downloadTalentCreatorAttachment(selected.creatorId, messageId, attachment.idx)
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement("a")
+      link.href = url
+      link.download = attachment.filename || "attachment"
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (cause) {
+      setAttachmentDownloadError(cause instanceof Error ? cause.message.replaceAll("_", " ") : "Could not download attachment")
+    }
+  }
+
   async function submitCompose(event: FormEvent) {
     event.preventDefault()
     const toEmails = recipients.split(/[\s,;]+/).map((value) => value.trim()).filter(Boolean)
@@ -574,6 +593,7 @@ export default function TalentInboxPage() {
               <h3 className="px-1 text-lg font-bold leading-tight text-[#2f2b54]">{thread?.subject || selected.subject || "(no subject)"}</h3>
               {threadLoading && <p className="text-xs text-[#898398]">Loading email…</p>}
               {replyError && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">{replyError}</div>}
+              {attachmentDownloadError && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">{attachmentDownloadError}</div>}
               {(thread?.messages || []).map((message: any) => <article key={message.id} className="overflow-hidden rounded-2xl border border-[#e6e8ec] bg-white">
                 <div className="flex flex-wrap items-center gap-2.5 border-b border-[#f0f2f6] px-4 py-2.5 text-[10px]">
                   <span className={`font-bold uppercase tracking-wider ${message.direction === "outbound" ? "text-[#5e51a8]" : "text-[#bf2d99]"}`}>{message.direction === "outbound" ? "Sent" : "Received"}</span>
@@ -592,6 +612,7 @@ export default function TalentInboxPage() {
                   ><Eye size={11}/>{message.openSignalClassification === "suspected_automated" && !message.firstActionableOpenAt ? "Possible automated open" : message.firstActionableOpenAt ? "Open signal" : "Unverified open"}</span>}
                 </div>
                 <div className="px-4 py-4">{message.html ? <TalentEmailBody message={message}/> : <TalentEmailBody message={{ text: messageBody(message) }}/>}</div>
+                {!!message.attachments?.length && <div className="border-t border-[#f0f2f6] px-4 py-3"><div className="mb-2 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#98a2b3]"><Paperclip size={11}/>{message.attachments.length} {message.attachments.length === 1 ? "attachment" : "attachments"}</div><div className="flex flex-wrap gap-2">{message.attachments.map((attachment: { idx: number; filename: string; size: number; contentType: string; downloadable: boolean }) => <button key={`${message.id}:${attachment.idx}`} type="button" disabled={!attachment.downloadable} onClick={() => void downloadMessageAttachment(message.id, attachment)} title={attachment.downloadable ? `Download ${attachment.filename}` : "This older attachment is not available for download"} className="inline-flex max-w-full items-center gap-2 rounded-xl border border-[#e6e8ec] bg-white px-3 py-2 text-[11px] font-semibold text-[#5e51a8] hover:bg-[#f7f3ff] disabled:cursor-not-allowed disabled:opacity-50"><FileText size={13} className="shrink-0"/><span className="max-w-52 truncate">{attachment.filename}</span><span className="shrink-0 text-[10px] text-[#98a2b3]">{formatFileSize(attachment.size || 0)}</span>{attachment.downloadable && <Download size={12} className="shrink-0"/>}</button>)}</div></div>}
                 {message.direction === "outbound" && (message.status === "bounced" || message.status === "failed") && <div className="border-t border-rose-100 bg-rose-50 px-4 py-2.5 text-xs text-rose-700"><strong>{message.status === "bounced" ? "Bounced" : "Failed"}</strong>{message.error && <span className="ml-1.5 opacity-80">· {String(message.error).slice(0, 160)}</span>}</div>}
               </article>)}
               {thread && <section className="mt-1">

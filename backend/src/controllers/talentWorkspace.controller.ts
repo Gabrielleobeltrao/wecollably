@@ -23,6 +23,7 @@ import { PROFILE_BANNER_THEMES, getMinimumPlanForProfileBanner, isTalentProfileB
 import { hasActiveTalentUserEmailAccess } from "../services/emailQuotaUsage.js"
 import { getCooldownFor, MANUAL_COOLDOWN_HOURS } from "../services/manualCooldown.js"
 import { isPlatformEmailAddress } from "../services/internalEmail.js"
+import { getAttachmentInfo, openDownloadStream } from "../services/attachmentStorage.js"
 
 const idOf = (value: unknown) => String(value || "")
 const currentUserId = (req: Request) => idOf((req.user as any)?._id)
@@ -1823,12 +1824,48 @@ export async function getTalentCreatorConversation(req: Request, res: Response) 
     if (!conversation) return res.status(404).json({ error: "talent_conversation_not_found" })
     await Conversation.updateOne({ _id: conversation._id, userId: creatorId }, { $set: { unreadCount: 0 } })
     const messages: any[] = await Message.find({ conversationId: conversation._id, userId: creatorId }).sort({ createdAt: 1, _id: 1 })
-      .select({ direction: 1, fromName: 1, fromAddress: 1, toAddress: 1, subject: 1, html: 1, text: 1, status: 1, sentByTalentManagerUserId: 1, sentAt: 1, createdAt: 1, isFollowup: 1, followupIndex: 1, firstOpenAt: 1, firstActionableOpenAt: 1, openSignalCount: 1, openEvents: 1, error: 1 })
+      .select({ direction: 1, fromName: 1, fromAddress: 1, toAddress: 1, subject: 1, html: 1, text: 1, status: 1, sentByTalentManagerUserId: 1, sentAt: 1, createdAt: 1, isFollowup: 1, followupIndex: 1, firstOpenAt: 1, firstActionableOpenAt: 1, openSignalCount: 1, openEvents: 1, error: 1, attachments: 1 })
       .lean()
-    return res.json({ ok: true, conversation: { id: idOf(conversation._id), recipient: conversation.brandEmail, subject: conversation.subject, status: conversation.status, messages: messages.map((message: any) => ({ id: idOf(message._id), direction: message.direction, fromName: message.fromName, fromAddress: message.direction === "outbound" ? message.fromAddress : null, subject: message.subject, html: message.html, text: message.text, status: message.status, sentByManager: idOf(message.sentByTalentManagerUserId) === managerId, sentByPreviousManager: message.direction === "outbound" && Boolean(message.sentByTalentManagerUserId) && idOf(message.sentByTalentManagerUserId) !== managerId, sentAt: message.sentAt, createdAt: message.createdAt, isFollowup: Boolean(message.isFollowup), followupIndex: message.followupIndex ?? null, firstOpenAt: message.firstOpenAt || null, firstActionableOpenAt: message.firstActionableOpenAt || null, openCount: Number(message.openSignalCount || 0), openSignalClassification: message.firstActionableOpenAt ? "open_signal" : message.openEvents?.some((event: any) => event.classification === "suspected_automated") ? "suspected_automated" : message.openSignalCount ? "unverified" : "none", error: message.error || null })) } })
+    return res.json({ ok: true, conversation: { id: idOf(conversation._id), recipient: conversation.brandEmail, subject: conversation.subject, status: conversation.status, messages: messages.map((message: any) => ({ id: idOf(message._id), direction: message.direction, fromName: message.fromName, fromAddress: message.direction === "outbound" ? message.fromAddress : null, subject: message.subject, html: message.html, text: message.text, status: message.status, sentByManager: idOf(message.sentByTalentManagerUserId) === managerId, sentByPreviousManager: message.direction === "outbound" && Boolean(message.sentByTalentManagerUserId) && idOf(message.sentByTalentManagerUserId) !== managerId, sentAt: message.sentAt, createdAt: message.createdAt, isFollowup: Boolean(message.isFollowup), followupIndex: message.followupIndex ?? null, firstOpenAt: message.firstOpenAt || null, firstActionableOpenAt: message.firstActionableOpenAt || null, openCount: Number(message.openSignalCount || 0), openSignalClassification: message.firstActionableOpenAt ? "open_signal" : message.openEvents?.some((event: any) => event.classification === "suspected_automated") ? "suspected_automated" : message.openSignalCount ? "unverified" : "none", error: message.error || null, attachments: Array.isArray(message.attachments) ? message.attachments.map((attachment: any, idx: number) => ({ idx, filename: attachment.filename, size: Number(attachment.size || 0), contentType: attachment.contentType || "", downloadable: Boolean(attachment.gridfsId) })) : [] })) } })
   } catch (error) {
     console.error("[talent/conversations] detail failed:", error)
     return res.status(500).json({ error: "could_not_load_talent_conversation" })
+  }
+}
+
+export async function downloadTalentCreatorAttachment(req: Request, res: Response) {
+  if (!isCreatorWorkspaceAccount(req.user)) return res.status(403).json({ error: "creator_account_required" })
+  const managerId = currentUserId(req)
+  const creatorId = String(req.params.creatorId || "")
+  const messageId = String(req.params.messageId || "")
+  const index = Number.parseInt(String(req.params.index || ""), 10)
+  if (!mongoose.isValidObjectId(creatorId) || !mongoose.isValidObjectId(messageId) || !Number.isInteger(index) || index < 0) return res.status(400).json({ error: "invalid_id" })
+  try {
+    if (!await authorizeTalentManagerCreator(managerId, creatorId)) return res.status(404).json({ error: "not_found" })
+    const message: any = await Message.findOne({ _id: messageId, userId: creatorId }).select({ conversationId: 1, attachments: 1 }).lean()
+    if (!message) return res.status(404).json({ error: "not_found" })
+    const conversation = await Conversation.exists({ _id: message.conversationId, userId: creatorId, deletedAt: null, $or: [
+      { talentManagerPrivate: { $ne: true } },
+      { talentManagerPrivate: true, talentManagerUserId: new mongoose.Types.ObjectId(managerId) },
+    ] })
+    if (!conversation) return res.status(404).json({ error: "not_found" })
+    const attachment = (message.attachments || [])[index]
+    if (!attachment?.gridfsId) return res.status(404).json({ error: "attachment_not_found" })
+    const info = await getAttachmentInfo(attachment.gridfsId)
+    if (!info) return res.status(404).json({ error: "binary_missing" })
+    res.setHeader("Content-Type", attachment.contentType || info.contentType || "application/octet-stream")
+    res.setHeader("Content-Length", String(info.length))
+    res.setHeader("X-Content-Type-Options", "nosniff")
+    res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(attachment.filename || info.filename)}"`)
+    const stream = openDownloadStream(attachment.gridfsId)
+    stream.on("error", (error) => {
+      console.error("[talent/attachment:download] stream error:", error)
+      if (!res.headersSent) res.status(500).json({ error: "stream_failed" })
+    })
+    stream.pipe(res)
+  } catch (error) {
+    console.error("[talent/attachment:download] failed:", error)
+    return res.status(500).json({ error: "could_not_download_talent_attachment" })
   }
 }
 
