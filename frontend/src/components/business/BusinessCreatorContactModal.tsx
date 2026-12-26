@@ -33,6 +33,11 @@ function canSendFromMailbox(mailbox: Mailbox, permissions: BusinessAccessPermiss
   return permissions.canReadInbox && permissions.canSendEmail && inScope
 }
 
+function formatMailboxOption(mailbox: Mailbox) {
+  const displayName = mailbox.displayName.trim().replace(/[,\s]+$/, "")
+  return displayName ? `${displayName} · ${mailbox.address}` : mailbox.address
+}
+
 export default function BusinessCreatorContactModal({
   creator,
   mailboxes,
@@ -56,7 +61,7 @@ export default function BusinessCreatorContactModal({
     return mailboxes.filter((mailbox) => mailbox.isActive && canSendFromMailbox(mailbox, permissions, role))
   }, [mailboxes, permissions, role])
   const [mailboxId, setMailboxId] = useState(senders[0]?.id || "")
-  const [to, setTo] = useState(creator.platformEmail || "")
+  const to = creator.platformEmail || ""
   const [name, setName] = useState(creator.name)
   const [subject, setSubject] = useState("Collaboration opportunity")
   const [html, setHtml] = useState(() => import.meta.env.DEV
@@ -122,11 +127,11 @@ export default function BusinessCreatorContactModal({
         </header>
 
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-5 sm:px-6">
-          {senders.length > 1 ? <label className="grid grid-cols-[90px_minmax(0,1fr)] items-center gap-2"><span className="text-[10px] font-bold text-[#8d869a]">From</span><BusinessSelect value={mailboxId} onChange={(event) => setMailboxId(event.target.value)} required className="h-10 min-w-0 rounded-xl border border-[#eeeaf2] bg-[#fdfcff] px-3 text-xs outline-none focus:border-[#8e80bf]">{senders.map((mailbox) => <option key={mailbox.id} value={mailbox.id}>{mailbox.displayName ? `${mailbox.displayName} · ` : ""}{mailbox.address}</option>)}</BusinessSelect></label>
+          {senders.length > 1 ? <label className="grid grid-cols-[90px_minmax(0,1fr)] items-center gap-2"><span className="text-[10px] font-bold text-[#8d869a]">From</span><BusinessSelect value={mailboxId} onChange={(event) => setMailboxId(event.target.value)} required className="h-10 min-w-0 rounded-xl border border-[#eeeaf2] bg-[#fdfcff] px-3 text-xs outline-none focus:border-[#8e80bf]">{senders.map((mailbox) => <option key={mailbox.id} value={mailbox.id}>{formatMailboxOption(mailbox)}</option>)}</BusinessSelect></label>
             : senders.length === 1 ? <div className="grid grid-cols-[90px_minmax(0,1fr)] items-center gap-2"><span className="text-[10px] font-bold text-[#8d869a]">From</span><div className="truncate rounded-xl border border-[#eeeaf2] bg-[#fdfcff] px-3 py-2.5 text-xs text-[#514a68]">{senders[0].address}</div></div>
               : <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-800">No active mailbox has Send permission for your account. Ask your workspace owner to grant access.</div>}
 
-          <label className="grid grid-cols-[90px_minmax(0,1fr)] items-center gap-2"><span className="text-[10px] font-bold text-[#8d869a]">To</span><input type="email" value={to} onChange={(event) => setTo(event.target.value)} required className="h-10 min-w-0 rounded-xl border border-[#eeeaf2] bg-[#fdfcff] px-3 text-xs outline-none focus:border-[#8e80bf]" /></label>
+          <label className="grid grid-cols-[90px_minmax(0,1fr)] items-center gap-2"><span className="text-[10px] font-bold text-[#8d869a]">To</span><input type="email" value={to} readOnly required aria-readonly="true" className="h-10 min-w-0 cursor-not-allowed rounded-xl border border-[#eeeaf2] bg-[#f7f6f9] px-3 text-xs text-[#514a68] outline-none" /></label>
           <label className="grid grid-cols-[90px_minmax(0,1fr)] items-center gap-2"><span className="text-[10px] font-bold text-[#8d869a]">Name</span><input value={name} onChange={(event) => setName(event.target.value)} className="h-10 min-w-0 rounded-xl border border-[#eeeaf2] bg-[#fdfcff] px-3 text-xs outline-none focus:border-[#8e80bf]" /></label>
           <label className="grid grid-cols-[90px_minmax(0,1fr)] items-center gap-2"><span className="text-[10px] font-bold text-[#8d869a]">Subject</span><input value={subject} onChange={(event) => setSubject(event.target.value)} required className="h-10 min-w-0 rounded-xl border border-[#eeeaf2] bg-[#fdfcff] px-3 text-xs outline-none focus:border-[#8e80bf]" /></label>
           <div className="min-w-0"><div className="mb-2 text-[10px] font-bold text-[#8d869a]">Message</div><SimpleEmailEditor value={html} onChange={setHtml} subject={subject} /></div>

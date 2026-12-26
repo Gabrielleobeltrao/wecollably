@@ -238,6 +238,7 @@ function serializeBusinessMessage(message: any) {
     fromName: message.fromName || "", toAddress: message.toAddress, subject: message.subject || "",
     html: message.html || "", text: message.text || "", status: message.status,
     sentAt: message.createdAt, messageId: message.messageId || null,
+    internalDeliveryId: message.internalDeliveryId || null,
     attachments: Array.isArray(message.attachments) ? message.attachments.map((attachment: any, index: number) => ({
       filename: attachment.filename,
       size: attachment.size || 0,
@@ -2691,7 +2692,7 @@ export async function getBusinessConversation(req: Request, res: Response) {
   const messages = await BusinessMessage.find({ conversationId: conversation._id, workspaceId: req.businessWorkspace?._id }).sort({ createdAt: 1 }).lean()
   const campaignApplicationIds = Array.isArray(conversation.campaignApplicationIds) ? conversation.campaignApplicationIds : []
   const applications: any[] = campaignApplicationIds.length
-    ? await BusinessCampaignApplication.find({ _id: { $in: campaignApplicationIds }, workspaceId: req.businessWorkspace?._id }).select("_id campaignId status creatorUserId").lean()
+    ? await BusinessCampaignApplication.find({ _id: { $in: campaignApplicationIds }, workspaceId: req.businessWorkspace?._id }).select("_id campaignId status creatorUserId notificationDeliveryId").lean()
     : []
   const campaignIds = [...new Set(applications.map((application) => String(application.campaignId)))].filter(mongoose.isValidObjectId).map((id) => new mongoose.Types.ObjectId(id))
   const campaigns: any[] = campaignIds.length
@@ -2707,6 +2708,7 @@ export async function getBusinessConversation(req: Request, res: Response) {
     id: String(application._id), campaignId: String(application.campaignId),
     campaignTitle: campaignTitles.get(String(application.campaignId)) || "Campaign",
     status: application.status, creatorName: creatorNames.get(String(application.creatorUserId)) || "Creator",
+    notificationDeliveryId: application.notificationDeliveryId || null,
   }))
   return res.json({ conversation: { ...serializeBusinessConversation({ ...conversation, unreadCount: 0 }, contactPhotos.get(normalizeEmail(conversation.contactEmail)) || null), campaignApplications }, messages: messages.map(serializeBusinessMessage) })
 }

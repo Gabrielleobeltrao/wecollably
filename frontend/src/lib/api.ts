@@ -1021,7 +1021,7 @@ export type BusinessConversation = {
   categoryId: string | null
   contactPhotoUrl: string | null
   campaignApplicationIds?: string[]
-  campaignApplications?: Array<{ id: string; campaignId: string; campaignTitle: string; status: "pending" | "accepted" | "declined" | "withdrawn"; creatorName: string }>
+  campaignApplications?: Array<{ id: string; campaignId: string; campaignTitle: string; status: "pending" | "accepted" | "declined" | "withdrawn"; creatorName: string; notificationDeliveryId?: string | null }>
 }
 export type BusinessInboxCategory = { id: string; name: string; color: string; icon: "tag" | "calendar" | "gift" | "briefcase" | "users"; isSystem?: boolean }
 export type BusinessMessage = {
@@ -1036,6 +1036,7 @@ export type BusinessMessage = {
   status: string
   sentAt: string
   messageId: string | null
+  internalDeliveryId?: string | null
   attachments?: Array<{ filename: string; size: number; contentType: string; downloadIndex: number; downloadable: boolean }>
 }
 
