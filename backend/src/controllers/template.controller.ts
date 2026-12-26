@@ -423,7 +423,7 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
       if (v && String(v).trim()) availableVars.push(k)
     }
 
-    const agentId = type === "initial" ? "pitch-writer" : type === "signature" ? "template-content-writer" : "follow-up-writer"
+    const agentId = type === "initial" ? "pitch-writer" : type === "signature" ? "email-signature-designer" : "follow-up-writer"
     const creatorContext = type === "signature" ? buildCreatorSignatureContext(user) : buildCreatorWritingContext(user)
     const generationStartedAt = Date.now()
     const { template: generated, usage, raw } = await generateTemplate({

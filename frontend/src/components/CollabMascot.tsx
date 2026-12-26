@@ -20,6 +20,7 @@ const MASCOTS: Record<string, MascotStyle> = {
   "reply-draft-assistant": { shape: "soft-square", color: "#ED9A34" },
   caio: { shape: "soft-square", color: "#ED9A34" },
   "template-content-writer": { shape: "rounded-pentagon", color: "#C43B8C" },
+  "email-signature-designer": { shape: "rounded-trapezoid", color: "#8D62C5" },
   luna: { shape: "rounded-pentagon", color: "#C43B8C" },
   "workflow:max-inbox-auto-index": { shape: "rounded-rectangle", color: "#8050A5" },
   "inbox indexer": { shape: "rounded-rectangle", color: "#8050A5" },
