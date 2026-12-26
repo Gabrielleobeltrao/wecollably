@@ -11,7 +11,6 @@ import { BusinessWorkspace } from "../models/businessWorkspace.js"
 import { getMailer } from "../services/mailer/index.js"
 import { User, hasFollowups } from "../models/user.js"
 import { getCachedInboxSummary, invalidateInboxSummary, type InboxSummaryScope } from "../services/inboxSummary.js"
-import { checkCooldown } from "../services/manualCooldown.js"
 import { fillCreatorSignatureVariables, injectOpenPixel, newTrackingId, startCustomEmail } from "../services/outreach.js"
 import { getQuotaPeriodKey } from "../lib/quotaPeriod.js"
 import { assertEmailQuotaAvailable } from "../services/emailQuotaUsage.js"
@@ -1007,17 +1006,26 @@ export async function replyToConversationHandler(req: Request, res: Response) {
 
   const internal = isPlatformEmailAddress(conv.brandEmail)
 
-  // Anti-spam: applies to external contacts, not platform-to-platform messages.
-  const cool = internal ? null : await checkCooldown(userId, conv.brandEmail)
-  if (cool && !cool.allowed) {
-    return res.status(429).json({
-      error: "manual_cooldown",
-      email: cool.email,
-      lastSentAt: cool.lastSentAt,
-      nextAllowedAt: cool.nextAllowedAt,
-      remainingMs: cool.remainingMs,
-      cooldownHours: cool.cooldownHours,
-    })
+  // A reply is part of an existing conversation, so the 24-hour first-contact
+  // cooldown must never block it. Keep only a burst guard: at most 10 replies
+  // in 10 minutes in this thread without a newer inbound from the recipient.
+  // A new inbound message starts a fresh window immediately.
+  const replyBurstWindowMs = 10 * 60 * 1000
+  const replyBurstLimit = 10
+  if (!internal) {
+    const now = Date.now()
+    const burstWindowStart = new Date(now - replyBurstWindowMs)
+    const latestInbound: any = await Message.findOne({ conversationId: conv._id, userId, direction: "inbound" })
+      .sort({ createdAt: -1 }).select({ createdAt: 1 }).lean()
+    const inboundAt = latestInbound?.createdAt ? new Date(latestInbound.createdAt).getTime() : 0
+    const countFrom = new Date(Math.max(burstWindowStart.getTime(), inboundAt))
+    const burstFilter = { conversationId: conv._id, userId, direction: "outbound", status: { $ne: "failed" }, createdAt: { $gte: countFrom } }
+    const recentReplyCount = await Message.countDocuments(burstFilter)
+    if (recentReplyCount >= replyBurstLimit) {
+      const oldestReply: any = await Message.findOne(burstFilter).sort({ createdAt: 1 }).select({ createdAt: 1 }).lean()
+      const retryAt = new Date((oldestReply?.createdAt ? new Date(oldestReply.createdAt).getTime() : now) + replyBurstWindowMs)
+      return res.status(429).json({ error: "reply_rate_limited", retryAt, retryAfterSeconds: Math.max(1, Math.ceil((retryAt.getTime() - now) / 1000)) })
+    }
   }
 
   const MAIL_FROM_DOMAIN = (process.env.MAIL_FROM_DOMAIN || "").trim()

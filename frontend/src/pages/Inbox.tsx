@@ -32,18 +32,15 @@ import {
   trashConversation,
   restoreConversation,
   deleteConversationForever,
-  fetchManualCooldown,
   toPublicUrl,
   downloadAttachment,
   type ConversationListItem,
   type ConversationDetail,
   type ThreadMessage,
-  type ManualCooldownStatus,
   type InboxSummary,
   type InboxCategory,
   type EmailDraft,
 } from "../lib/api"
-import CountdownPill from "../components/CountdownPill"
 import { gradientFromString, initialOf } from "../lib/brandAvatar"
 
 type Tab = "open" | "archived" | "trash"
@@ -1150,7 +1147,6 @@ export default function Inbox() {
     })
   }
   const [messages, setMessages] = useState<ThreadMessage[]>([])
-  const [cooldown, setCooldown] = useState<ManualCooldownStatus | null>(null)
   const [loadingDetail, setLoadingDetail] = useState(false)
   const [showInitialConversationLoader, setShowInitialConversationLoader] = useState(false)
   const [detailErr, setDetailErr] = useState<string | null>(null)
@@ -1180,7 +1176,6 @@ export default function Inbox() {
     detailRequestLock.current = true
     setLoadingDetail(true)
     setDetailErr(null)
-    setCooldown(null)
     setActiveId(id)
   }
 
@@ -1352,7 +1347,6 @@ export default function Inbox() {
       detailRequestLock.current = false
       setDetail(null)
       setMessages([])
-      setCooldown(null)
       setLoadingDetail(false)
       setDetailErr(null)
       return
@@ -1373,16 +1367,6 @@ export default function Inbox() {
           // otimisticamente zera no list
           setItems(prev => prev.map(it => it.id === activeId ? { ...it, unreadCount: 0 } : it))
           setSummary(prev => prev ? { ...prev, unread: Math.max(0, prev.unread - data.conversation.unreadCount) } : prev)
-        }
-        // Cooldown anti-spam (envio manual) — só faz sentido se a última mensagem foi outbound.
-        // Se a brand respondeu por último, a conversa está engajada → não bloqueia.
-        const last = data.messages[data.messages.length - 1]
-        if (data.conversation.brandEmail && last?.direction === "outbound") {
-          fetchManualCooldown([data.conversation.brandEmail])
-            .then(arr => { if (alive) setCooldown(arr[0] || null) })
-            .catch(() => {})
-        } else {
-          if (alive) setCooldown(null)
         }
       } catch (e: any) {
         if (alive) setDetailErr(e?.message || "Failed to load")
@@ -1713,10 +1697,6 @@ export default function Inbox() {
     const isRich = composerMode === "rich"
     const stripped = isRich ? replyHtml.replace(/<[^>]+>/g, "").trim() : replyText.trim()
     if (!stripped) return
-    if (cooldown && !cooldown.allowed) {
-      setSendErr("Cooldown active — wait for the timer to finish before sending again.")
-      return
-    }
     setSending(true)
     setSendErr(null)
     try {
@@ -1744,26 +1724,11 @@ export default function Inbox() {
         updated.sort((a, b) => +new Date(b.lastMessageAt) - +new Date(a.lastMessageAt))
         return updated
       })
-      // Refresh cooldown — acabou de enviar, vai estar bloqueado
-      if (data.conversation.brandEmail) {
-        fetchManualCooldown([data.conversation.brandEmail])
-          .then(arr => setCooldown(arr[0] || null))
-          .catch(() => {})
-      }
     } catch (e: any) {
-      // Backend devolve 429 com nextAllowedAt quando cooldown ativo
       const msg = String(e?.message || "")
-      if (msg.includes("manual_cooldown") || msg.includes("429")) {
-        setSendErr("You already sent to this contact recently. Wait for the timer to finish.")
-        // refresh cooldown status
-        if (detail?.brandEmail) {
-          fetchManualCooldown([detail.brandEmail])
-            .then(arr => setCooldown(arr[0] || null))
-            .catch(() => {})
-        }
-      } else {
-        setSendErr(msg || "Failed to send")
-      }
+      setSendErr(msg === "reply_rate_limited"
+        ? "This thread has had 10 replies in the last 10 minutes without a new message from the recipient. Please pause briefly or continue when they reply."
+        : msg || "Failed to send")
     } finally {
       setSending(false)
     }
@@ -2497,17 +2462,6 @@ export default function Inbox() {
 
                 <div className="rounded-2xl border border-[#e6e8ec] bg-white p-5">
                   {sendErr && <p className="text-sm text-red-600 mb-2">{sendErr}</p>}
-                  {cooldown && !cooldown.allowed && cooldown.nextAllowedAt && (
-                    <div className="mb-3 flex items-center gap-2 text-xs text-[#6f6aa1] bg-[#f0f2f6] border border-[#e6e8ec] rounded-xl px-3 py-2">
-                      <span className="font-bold text-[#2f2b54]">Anti-spam:</span>
-                      <span>waiting {cooldown.cooldownHours}h between sends to the same contact.</span>
-                      <CountdownPill
-                        targetISO={cooldown.nextAllowedAt}
-                        onExpire={() => setCooldown(c => c ? { ...c, allowed: true, remainingMs: 0 } : c)}
-                      />
-                    </div>
-                  )}
-
                   {/* Attachment chips */}
                   {attachments.length > 0 && (
                     <div className="mb-3 flex flex-wrap gap-2">
@@ -2556,8 +2510,7 @@ export default function Inbox() {
                       value={replyText}
                       onChange={(e) => setReplyText(e.target.value)}
                       rows={5}
-                      placeholder={cooldown && !cooldown.allowed ? "Cooldown active — wait for the timer to finish" : "Type your reply…"}
-                      disabled={!!(cooldown && !cooldown.allowed)}
+                      placeholder="Type your reply…"
                       className="w-full resize-none rounded-xl border border-[#e6e8ec] bg-white px-4 py-3 text-sm focus:outline-none focus:border-[#2f2b54]/40 disabled:bg-[#f8f9fb] disabled:text-[#98a2b3]"
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -2614,7 +2567,7 @@ export default function Inbox() {
 
                     <button
                       onClick={handleSend}
-                      disabled={sending || loadingDetail || !!(cooldown && !cooldown.allowed)}
+                      disabled={sending || loadingDetail}
                       className="gradient-brand text-white rounded-full h-9 px-5 text-sm font-bold flex items-center gap-2 disabled:opacity-50 transition hover:opacity-90 shadow-sm shadow-fuchsia-500/20"
                     >
                       <Send size={14} />
