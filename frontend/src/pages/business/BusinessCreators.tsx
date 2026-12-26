@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
+import BusinessSelect from "../../components/business/BusinessSelect"
 import {
   Check,
   ChevronLeft,
@@ -174,7 +175,7 @@ function CreatorFiltersDialog({
       </div></fieldset>
 
       <fieldset><legend className="mb-2 text-[10px] font-extrabold uppercase tracking-wide text-[#64748b]">Performance metrics</legend>
-        <label className="block"><span className="mb-1.5 block text-[9px] font-semibold text-[#64748b]">Metric</span><select value={value.metric} onChange={(event) => onChange({ ...value, metric: event.target.value as BusinessCreatorDirectoryMetric })} className="h-10 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-xs text-[#2f2b54] outline-none focus:border-[#8a7db5]">{DIRECTORY_FILTER_METRICS.map((metric) => <option key={metric.key} value={metric.key}>{metric.label}</option>)}</select></label>
+        <label className="block"><span className="mb-1.5 block text-[9px] font-semibold text-[#64748b]">Metric</span><BusinessSelect value={value.metric} onChange={(event) => onChange({ ...value, metric: event.target.value as BusinessCreatorDirectoryMetric })} className="h-10 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-xs text-[#2f2b54] outline-none focus:border-[#8a7db5]">{DIRECTORY_FILTER_METRICS.map((metric) => <option key={metric.key} value={metric.key}>{metric.label}</option>)}</BusinessSelect></label>
         <div className="mt-3 grid grid-cols-2 gap-3">
           <label><span className="mb-1 block text-[9px] font-semibold text-[#64748b]">Minimum {directoryMetricLabel(value.metric, value.platform)}</span><input type="number" min="0" step={value.metric === "engagementRate" ? "0.1" : "1"} value={value.minMetric} onChange={(event) => onChange({ ...value, minMetric: event.target.value })} placeholder="No minimum" className="no-spinner h-10 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-xs text-[#2f2b54] placeholder:text-[#98a2b3] outline-none focus:border-[#8a7db5]" /></label>
           <label><span className="mb-1 block text-[9px] font-semibold text-[#64748b]">Maximum {directoryMetricLabel(value.metric, value.platform)}</span><input type="number" min="0" step={value.metric === "engagementRate" ? "0.1" : "1"} value={value.maxMetric} onChange={(event) => onChange({ ...value, maxMetric: event.target.value })} placeholder="No maximum" className="no-spinner h-10 w-full rounded-xl border border-[#e6e8ec] bg-white px-3 text-xs text-[#2f2b54] placeholder:text-[#98a2b3] outline-none focus:border-[#8a7db5]" /></label>

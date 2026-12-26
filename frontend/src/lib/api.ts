@@ -983,6 +983,14 @@ export type BusinessCreatorDirectoryResponse = {
   total: number
   pages: number
 }
+export type BusinessCreatorSpotlightResponse = {
+  profile: PublicCreatorProfile | null
+  tier?: "free" | "pro" | "plus" | "max" | "talent"
+  isTalent?: boolean
+  date: string
+  reason: string
+  featuredFor?: string[]
+}
 export type BusinessCreatorDirectoryMetric = "audience" | "mediaCount" | "avgViews" | "engagementRate" | "avgLikes" | "avgComments"
 export type BusinessCreatorDirectoryFilters = {
   page?: number
@@ -1232,6 +1240,10 @@ export function listBusinessCreators(params: BusinessCreatorDirectoryFilters = {
   const queryString = query.toString()
   const suffix = queryString ? `?${queryString}` : ""
   return businessRequest(`/business/me/creators${suffix}`)
+}
+
+export function getBusinessCreatorSpotlight(): Promise<BusinessCreatorSpotlightResponse> {
+  return businessRequest("/business/me/creator-spotlight")
 }
 
 export function createBusinessWorkspace(payload: { name: string; contactEmail: string }): Promise<BusinessWorkspaceOverview> {

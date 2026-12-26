@@ -1,4 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react"
+import BusinessSelect from "../../components/business/BusinessSelect"
+import Portal from "../../components/Portal"
 import { Building2, Eye, EyeOff, Mail, MapPin, Plus, Save, Trash2, UsersRound } from "lucide-react"
 import { useBusinessWorkspace } from "../../components/business/BusinessLayout"
 import { useBusinessBrandHeaderDraft } from "../../components/business/BusinessBrandSections"
@@ -80,6 +82,11 @@ export default function BusinessProfile() {
   async function saveProfile(event: FormEvent) {
     event.preventDefault()
     if (!canEditProfile || saving || directorySaving) return
+    const primaryCategory = draft.categories?.[0] || draft.category
+    if (!BUSINESS_CATEGORIES.includes(primaryCategory as typeof BUSINESS_CATEGORIES[number])) {
+      setError("Choose a primary Business category before saving.")
+      return
+    }
     if (draft.description.trim().length > BRAND_DESCRIPTION_MAX_LENGTH) {
       setError(`Description must be ${BRAND_DESCRIPTION_MAX_LENGTH} characters or fewer.`)
       return
@@ -147,7 +154,7 @@ export default function BusinessProfile() {
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block min-w-0">
                 <span className="sr-only">Required category</span>
-                <select
+                <BusinessSelect
                   value={draft.categories?.[0] || (BUSINESS_CATEGORIES.includes(draft.category as typeof BUSINESS_CATEGORIES[number]) ? draft.category : "")}
                   onChange={(event) => {
                     const first = event.target.value
@@ -160,11 +167,11 @@ export default function BusinessProfile() {
                 >
                   <option value="" disabled>Select a category</option>
                   {BUSINESS_CATEGORIES.map((category) => <option key={category} value={category} disabled={draft.categories?.[1] === category}>{category}</option>)}
-                </select>
+                </BusinessSelect>
               </label>
               <label className="block min-w-0">
                 <span className="sr-only">Optional second category</span>
-                <select
+                <BusinessSelect
                   value={draft.categories?.[1] || ""}
                   onChange={(event) => {
                     const first = draft.categories?.[0] || (BUSINESS_CATEGORIES.includes(draft.category as typeof BUSINESS_CATEGORIES[number]) ? draft.category : "")
@@ -175,7 +182,7 @@ export default function BusinessProfile() {
                 >
                   <option value="">No second category · optional</option>
                   {BUSINESS_CATEGORIES.map((category) => <option key={category} value={category} disabled={(draft.categories?.[0] || draft.category) === category}>{category}</option>)}
-                </select>
+                </BusinessSelect>
               </label>
             </div>
             <p className="mt-1.5 text-[10px] text-[#89839a]">Choose one category; a second distinct category is optional.</p>
@@ -208,7 +215,7 @@ export default function BusinessProfile() {
 function AddContactDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (name: string, email: string) => void }) {
   const [name, setName] = useState("")
   const [email, setEmail] = useState("")
-  return <div className="fixed inset-0 z-[120] flex items-center justify-center bg-[#211b2b]/45 p-4 backdrop-blur-[2px]" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+  return <Portal><div className="fixed inset-0 z-[1400] flex items-center justify-center bg-[#211b2b]/45 p-4 backdrop-blur-[2px]" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
     <section role="dialog" aria-modal="true" aria-labelledby="business-add-contact-title" className="w-full max-w-md overflow-hidden rounded-3xl border border-[#e8e2ee] bg-white shadow-2xl">
       <header className="flex items-start justify-between gap-3 border-b border-[#f0edf4] px-5 py-4"><div><div className="flex items-center gap-2"><span className="grid h-8 w-8 place-items-center rounded-xl bg-[#f2edfa] text-[#715d9b]"><Mail size={15} /></span><h2 id="business-add-contact-title" className="text-sm font-extrabold text-[#302b4e]">Add a Business contact</h2></div><p className="mt-2 text-[10px] leading-4 text-[#89839a]">Add another public contact address for creators. The permanent Business contact stays first and always visible.</p></div><button type="button" onClick={onClose} aria-label="Close" className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-[#e7e1ec] text-[#766d83] hover:bg-[#faf8fc]"><span aria-hidden="true">×</span></button></header>
       <form onSubmit={(event) => { event.preventDefault(); if (name.trim() && email.trim()) onAdd(name.trim(), email.trim().toLowerCase()) }} className="space-y-4 p-5">
@@ -218,7 +225,7 @@ function AddContactDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (nam
         <div className="flex justify-end gap-2 border-t border-[#f0edf4] pt-4"><button type="button" onClick={onClose} className="h-9 rounded-full border border-[#e5dfec] px-4 text-[10px] font-bold text-[#665d74]">Cancel</button><button disabled={!name.trim() || !email.trim()} className="inline-flex h-9 items-center gap-2 rounded-full gradient-brand px-4 text-[10px] font-bold text-white disabled:opacity-50"><Plus size={13} /> Add to contacts</button></div>
       </form>
     </section>
-  </div>
+  </div></Portal>
 }
 
 function FormInput({ label, value, onChange, placeholder = "", disabled = false, required = false, type = "text", icon }: {
