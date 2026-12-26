@@ -480,7 +480,7 @@ export default function AdmDashboard() {
                 <div className="text-[11px] text-[#98a2b3]">in selected range</div>
               </div>
             </div>
-            <AreaChart points={data.trends.signups} color="#2f2b54" gradientId="g-signups" />
+            <AreaChart points={data.trends.signups} color="#2f2b54" gradientId="g-signups" showDots={false} />
           </div>
 
           {/* Messages — grouped bars */}
@@ -1702,11 +1702,12 @@ function ChartStatChip({ label, value, sub }: { label: string; value: string | n
 
 // ===== Area chart (signups) — with Y-axis, value labels, hover tooltip =====
 function AreaChart({
-  points, color, gradientId,
+  points, color, gradientId, showDots = true,
 }: {
   points: Array<{ date: string; count: number }>
   color: string
   gradientId: string
+  showDots?: boolean
 }) {
   const [hover, setHover] = useState<number | null>(null)
   if (points.length === 0) return <div className="h-40 flex items-center justify-center text-xs text-[#98a2b3]">No data</div>
@@ -1757,7 +1758,7 @@ function AreaChart({
                 {show && (
                   <text x={c.x} y={c.y - 6} textAnchor="middle" fontSize="9" className="fill-[#2f2b54]" fontWeight="700">{c.count}</text>
                 )}
-                <circle cx={c.x} cy={c.y} r={2.5} fill="white" stroke={color} strokeWidth="1.5" />
+                {showDots && <circle cx={c.x} cy={c.y} r={2.5} fill="white" stroke={color} strokeWidth="1.5" />}
                 {/* Hover hit area */}
                 <rect
                   x={c.x - dx / 2} y={padT} width={dx} height={innerH}
@@ -2078,7 +2079,7 @@ function AccessLogSection({ data }: { data: AdminOverview }) {
               <div className="text-[11px] text-[#98a2b3]">in selected range</div>
             </div>
           </div>
-          <AreaChart points={a.trend} color="#5e51a8" gradientId="g-logins" />
+          <AreaChart points={a.trend} color="#5e51a8" gradientId="g-logins" showDots={false} />
         </div>
 
         {/* Top engaged users */}
