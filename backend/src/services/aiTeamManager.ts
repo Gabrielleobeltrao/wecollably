@@ -682,6 +682,7 @@ async function callJsonModel<T>(user: any, prompt: string, schemaName: string, s
     model: String(data?.model || modelConfig.model),
     inputTokens,
     outputTokens,
+    finishReason: String(data?.choices?.[0]?.finish_reason || "unknown").slice(0, 40),
     totalTokens: inputTokens + outputTokens,
     creditsCharged: charged,
     estimatedCostUsd: estimateAiModelCostUsd(modelConfig.model, inputTokens, outputTokens, { cachedInputTokens, cacheWriteTokens }),
@@ -709,7 +710,7 @@ async function callJsonModel<T>(user: any, prompt: string, schemaName: string, s
   const message = data?.choices?.[0]?.message || {}
   if (message.refusal) throw new AiTeamError("ai_model_refusal", 502, usageDetails)
   const content = String(message.content || "")
-  if (!content) throw new AiTeamError("ai_empty_response", 502, usageDetails)
+  if (!content) throw new AiTeamError(usageDetails.finishReason === "length" ? "ai_output_limit_reached" : "ai_empty_response", 502, usageDetails)
   let parsed: T
   try { parsed = JSON.parse(content) as T }
   catch { throw new AiTeamError("ai_invalid_response", 502, usageDetails) }
@@ -3594,7 +3595,10 @@ function plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable,
 
 async function createManagerPlan(user: any, prompt: string, conversation: any, settings: any, selectedBrandAvailable: boolean, selectedTemplateAvailable = false, selectedInboxConversationAvailable = false, platformKnowledge: AiKnowledgeHit[] = [], scopeGuardReason = "") {
   const creatorMemory = await getCreatorMemoryContext(userIdOf(user))
-  return callJsonModel<ManagerPlan>(user, plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable, selectedTemplateAvailable, selectedInboxConversationAvailable, platformKnowledge, creatorMemory, scopeGuardReason }), "manager_request_plan", MANAGER_PLAN_SCHEMA as unknown as Record<string, unknown>, MANAGER_PLANNER_SYSTEM, { agentId: "general-manager" })
+  // This planner must emit a complete, large structured object on every turn.
+  // The 900-token default was too small: production logs showed empty responses
+  // with exactly 900 completion tokens on otherwise valid Creator requests.
+  return callJsonModel<ManagerPlan>(user, plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable, selectedTemplateAvailable, selectedInboxConversationAvailable, platformKnowledge, creatorMemory, scopeGuardReason }), "manager_request_plan", MANAGER_PLAN_SCHEMA as unknown as Record<string, unknown>, MANAGER_PLANNER_SYSTEM, { agentId: "general-manager", maxCompletionTokens: 2400 })
 }
 
 function resolveScopeHandoff(plan: ManagerPlan, activeScopeId: string | null, platformKnowledge: AiKnowledgeHit[] = []) {
@@ -6552,7 +6556,9 @@ export async function executeCreatorManagerRequest({
   } catch (error: any) {
     execution.steps.push({
       ...baseStep, status: "failed", model: getAiAgentModelConfig("general-manager").model,
-      outputSummary: "The Manager could not produce a valid action plan. No account action was run.",
+      outputSummary: error?.code === "ai_output_limit_reached"
+        ? "The model reached its structured-output token limit before returning a complete plan. No account action was run."
+        : "The Manager could not produce a valid action plan. No account action was run.",
       durationMs: Math.max(0, Date.now() - startedAt.getTime()),
       inputTokens: Number(error?.details?.inputTokens || 0), outputTokens: Number(error?.details?.outputTokens || 0),
       creditsCharged: Number(error?.details?.creditsCharged || 0), estimatedCostUsd: error?.details?.estimatedCostUsd ?? null,
