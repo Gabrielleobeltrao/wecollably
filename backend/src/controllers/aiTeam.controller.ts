@@ -101,6 +101,8 @@ function safeUserMessage(error: any) {
   if (code === "manager_template_changed") return "That template changed or was removed before confirmation. No action was applied. Please refresh the template list and try again."
   if (code === "ai_provider_rate_limited") return "The AI service is busy. Wait a moment, then try again. No inbox changes were made."
   if (code === "ai_provider_timeout") return "The inbox review took too long. No inbox changes were made; please try again."
+  if (code === "ai_output_limit_reached") return "The AI response hit its output limit before it could finish planning. No email was sent and no account changes were made. Please try again with a shorter request."
+  if (code === "ai_empty_response") return "The AI service returned an empty planning response. No email was sent and no account changes were made. Please try again in a moment."
   return "I couldn’t complete that request. No email was sent and no account changes were made. Please try again."
 }
 
