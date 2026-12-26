@@ -273,6 +273,32 @@ export default function CreatorManagerChat() {
   const stopRequestedRef = useRef(false)
   const currentView = useRef({ open, selectedId, mobileView })
   currentView.current = { open, selectedId, mobileView }
+  useEffect(() => {
+    const publishVisibility = () => {
+      const current = currentView.current
+      const visible = current.open && Boolean(current.selectedId)
+        && (window.matchMedia("(min-width: 768px)").matches || current.mobileView === "conversation")
+      window.dispatchEvent(new CustomEvent("wecollably:manager-chat-visibility", {
+        detail: {
+          conversationId: visible ? current.selectedId : null,
+          open: visible,
+        },
+      }))
+      if (visible) {
+        setManagerToast((toast) => toast?.conversationId === current.selectedId ? null : toast)
+      }
+    }
+
+    publishVisibility()
+    window.addEventListener("resize", publishVisibility)
+    return () => window.removeEventListener("resize", publishVisibility)
+  }, [open, selectedId, mobileView])
+
+  useEffect(() => () => {
+    window.dispatchEvent(new CustomEvent("wecollably:manager-chat-visibility", {
+      detail: { conversationId: null, open: false },
+    }))
+  }, [])
   const hubVisualAgentId = settings.hubVisualAgentId || "general-manager"
   const selectedConversation = conversations.find((conversation) => conversation.id === selectedId) || null
   const selectedConversationIdentity = managerConversationIdentity(selectedConversation, hubVisualAgentId) || (openingCollabIdentity ? {

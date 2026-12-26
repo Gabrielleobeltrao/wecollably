@@ -80,6 +80,7 @@ function InboxToastCard({
 export default function InAppInboxToasts({ mode }: { mode: InboxMode }) {
   const navigate = useNavigate()
   const [notifications, setNotifications] = useState<InAppInboxNotification[]>([])
+  const activeManagerConversationId = useRef<string | null>(null)
   const seenIds = useRef(new Set<string>())
   const seenOrder = useRef<string[]>([])
   const dismissNotification = useCallback((id: string) => {
@@ -97,7 +98,27 @@ export default function InAppInboxToasts({ mode }: { mode: InboxMode }) {
     setNotifications([])
     seenIds.current.clear()
     seenOrder.current = []
+    activeManagerConversationId.current = null
   }, [mode])
+
+  useEffect(() => {
+    const onManagerChatVisibility = (event: Event) => {
+      const detail = (event as CustomEvent<{ open?: boolean; conversationId?: string | null }>).detail
+      activeManagerConversationId.current = detail?.open && detail.conversationId
+        ? String(detail.conversationId)
+        : null
+
+      if (!activeManagerConversationId.current) return
+      const activeId = activeManagerConversationId.current
+      setNotifications((current) => current.filter((item) => {
+        const url = new URL(item.url, window.location.origin)
+        return url.searchParams.get("chatConversationId") !== activeId
+      }))
+    }
+
+    window.addEventListener("wecollably:manager-chat-visibility", onManagerChatVisibility)
+    return () => window.removeEventListener("wecollably:manager-chat-visibility", onManagerChatVisibility)
+  }, [])
 
   useEffect(() => {
     if (!mode) return
@@ -136,7 +157,9 @@ export default function InAppInboxToasts({ mode }: { mode: InboxMode }) {
             const expiredId = seenOrder.current.shift()
             if (expiredId) seenIds.current.delete(expiredId)
           }
-          return true
+          const url = new URL(item.url, window.location.origin)
+          const conversationId = url.searchParams.get("chatConversationId")
+          return !conversationId || conversationId !== activeManagerConversationId.current
         })
 
         if (fresh.length) {
