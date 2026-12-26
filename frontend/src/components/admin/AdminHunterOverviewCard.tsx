@@ -42,6 +42,13 @@ function eventDescription(event: AdminHunterAuditEvent) {
   return `${event.brandName || event.domain}${email ? ` · ${email}` : ""}`
 }
 
+function formatCycleResetDate(value: string | null | undefined) {
+  if (!value) return null
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return value
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(date)
+}
+
 function EventRow({ event }: { event: AdminHunterAuditEvent }) {
   return <li className="flex min-w-0 items-start gap-2.5 py-2.5">
     <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-[#f1eef9] text-[#62558e]">{event.action === "discover" ? <Search size={13} /> : <Radar size={13} />}</span>
@@ -96,6 +103,7 @@ export default function AdminHunterOverviewCard() {
   const creditsRemaining = status?.provider?.requests?.credits?.remaining
   const providerCreditsUsed = status?.provider?.requests?.credits?.used
   const creditsUsed = providerCreditsUsed ?? status?.emailCreditsUsed
+  const cycleResetDate = formatCycleResetDate(status?.provider?.resetDate)
   const pages = Math.max(1, Math.ceil(total / 20))
 
   return <>
@@ -104,11 +112,12 @@ export default function AdminHunterOverviewCard() {
         <div className="flex items-center gap-2.5"><span className="grid h-8 w-8 place-items-center rounded-xl bg-[#f1eef9] text-[#62558e]"><Radar size={15} /></span><div><h2 className="text-xs font-bold text-[#302b4f]">Hunter activity</h2><p className="mt-0.5 text-[9px] text-[#9691a4]">Provider quota and recent brand discovery</p></div></div>
         <div className="flex items-center gap-2"><select aria-label="Hunter activity time range" value={windowRange} onChange={event => setWindowRange(event.target.value as AdminHunterAuditWindow)} className="h-7 rounded-lg border border-[#e7e4ee] bg-white px-2 text-[9px] font-semibold text-[#62558e] outline-none">{timeWindows.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select><button type="button" onClick={() => { setPage(1); setOpen(true) }} className="inline-flex items-center gap-1 text-[10px] font-bold text-[#62558e] hover:underline">View all logs <ArrowRight size={12} /></button></div>
       </header>
-      <div className="grid grid-cols-2 gap-px bg-[#f0edf6] sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-px bg-[#f0edf6] sm:grid-cols-5">
         <div className="bg-white px-4 py-3"><div className="text-[9px] font-semibold uppercase tracking-wide text-[#9893a5]">Credits remaining</div><div className="mt-1 text-base font-bold tabular-nums text-[#302b4f]">{loading ? "—" : creditsRemaining == null ? "—" : creditsRemaining.toLocaleString()}</div></div>
         <div className="bg-white px-4 py-3"><div className="text-[9px] font-semibold uppercase tracking-wide text-[#9893a5]">Credits used</div><div className="mt-1 text-base font-bold tabular-nums text-[#302b4f]">{loading ? "—" : (creditsUsed ?? 0).toLocaleString()}<span className="ml-1 text-[9px] font-medium text-[#9893a5]">this month</span></div></div>
         <div className="bg-white px-4 py-3"><div className="text-[9px] font-semibold uppercase tracking-wide text-[#9893a5]">Free Discover searches</div><div className="mt-1 text-base font-bold tabular-nums text-[#302b4f]">{loading ? "—" : (status?.discoverSearches ?? 0).toLocaleString()}</div></div>
         <div className="bg-white px-4 py-3"><div className="text-[9px] font-semibold uppercase tracking-wide text-[#9893a5]">Pending review · expiring soon</div><div className="mt-1 text-base font-bold tabular-nums text-[#302b4f]">{loading ? "—" : `${status?.pendingCount ?? 0} · ${status?.dueCount ?? 0}`}</div></div>
+        <div className="bg-white px-4 py-3"><div className="text-[9px] font-semibold uppercase tracking-wide text-[#9893a5]">Cycle resets</div><div className="mt-1 text-base font-bold tabular-nums text-[#302b4f]">{loading ? "—" : cycleResetDate || "Unavailable"}</div><div className="mt-0.5 text-[9px] font-medium capitalize text-[#9893a5]">{status?.provider?.planName || "Hunter plan"}</div></div>
       </div>
       <div className="grid grid-cols-2 gap-px border-t border-[#f0edf6] bg-[#f0edf6] sm:grid-cols-5">
         <div className="bg-white px-4 py-2.5"><div className="text-[9px] font-semibold uppercase tracking-wide text-[#9893a5]">New found</div><div className="mt-0.5 text-sm font-bold tabular-nums text-[#302b4f]">{overviewSummary.newContacts.toLocaleString()}</div></div>
