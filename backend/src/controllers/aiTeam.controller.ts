@@ -443,7 +443,7 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
     "creator-affiliate-tools", "affiliate-specialist", "creator-writing-manager", "pitch-writer",
     "brand-intelligence-manager", "brand-enrichment-specialist", "inbox-classifier", "inbox-operations-manager",
     "follow-up-operations-manager", "follow-up-writer", "reply-draft-assistant", "platform-knowledge-service",
-    "platform-marketing-writer", "template-content-writer", "profile-bio-writer",
+    "platform-marketing-writer", "template-content-writer", "email-signature-designer", "profile-bio-writer",
   ])
   const hubVisualAgentId = String(body.hubVisualAgentId ?? existing?.hubVisualAgentId ?? "general-manager")
   if (!availableHubVisualAgentIds.has(hubVisualAgentId)) return res.status(400).json({ error: "hub_visual_agent_invalid" })

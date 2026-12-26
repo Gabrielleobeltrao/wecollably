@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type UIEvent } from "react"
+import { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo, type FormEvent, type ReactNode, type UIEvent } from "react"
 import { createPortal } from "react-dom"
 import { useLocation, useNavigate } from "react-router-dom"
 import {
@@ -29,6 +29,30 @@ type ManagerBrandComposer = { brand: ApiBrand; draft: EmailDraft | null }
 type Conversation = AiTeamChatConversation & { messages: ChatMessage[] }
 type ManagerToast = { id: string; conversationId: string; conversationTitle: string; count: number }
 type ViewMode = "list" | "conversation"
+
+/** Keep a broken outreach composer from taking down the whole Manager screen. */
+class BrandComposerErrorBoundary extends Component<{ onClose: () => void; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("Brand composer failed to render", error, info.componentStack)
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children
+    return <div role="alertdialog" aria-modal="true" aria-labelledby="brand-composer-error-title" className="fixed inset-0 z-[10000] grid place-items-center bg-black/50 p-4">
+      <div className="w-full max-w-md rounded-2xl border border-[#e8e2ef] bg-white p-5 shadow-2xl">
+        <h2 id="brand-composer-error-title" className="text-base font-bold text-[#39334d]">This email draft could not be opened</h2>
+        <p className="mt-2 text-sm leading-5 text-[#716a83]">Your Manager conversation is still here. Close this message and try the draft again, or open it from Email drafts.</p>
+        <button type="button" onClick={this.props.onClose} className="mt-4 rounded-full bg-[#5e51a8] px-4 py-2 text-sm font-bold text-white">Back to conversation</button>
+      </div>
+    </div>
+  }
+}
 
 function managerConversationIdentity(conversation: AiTeamChatConversation | null | undefined, hubVisualAgentId = "general-manager") {
   if (!conversation) return null
@@ -86,6 +110,7 @@ const STARTER_PROMPTS_BY_COLLAB: Record<string, string[]> = {
   "creator-account-service": ["Show me my current profile details", "Update a detail on my creator profile", "What information can you manage?"],
   "creator-template-tools": ["Show me my email templates", "Help me update a template", "Create a new pitch template"],
   "template-content-writer": ["Help me write a pitch template", "Improve the tone of my template", "Write a concise brand introduction"],
+  "email-signature-designer": ["Create a polished email signature", "Add my public profile photo to my signature", "Make my email signature more compact"],
   "profile-bio-writer": ["Draft a bio that fits my niche", "Improve my current bio", "Write a shorter version of my bio"],
   "creator-affiliate-tools": ["Review my affiliate details", "Help me update my affiliate information", "What affiliate information is available?"],
   "affiliate-specialist": ["How can I improve my affiliate results?", "Help me understand an affiliate opportunity", "What should I know about affiliate partnerships?"],
@@ -985,15 +1010,33 @@ export default function CreatorManagerChat() {
   }
 
   async function openSavedDraft(draftId: string) {
-    if (!draftId || brandComposerLoadingId) return
-    setBrandComposerLoadingId(draftId)
+    const normalizedDraftId = String(draftId || "").trim()
+    if (!normalizedDraftId || brandComposerLoadingId) return
+    setBrandComposerLoadingId(normalizedDraftId)
     setError("")
     try {
       const { drafts } = await listEmailDrafts()
-      const emailDraft = drafts.find((item) => item.id === draftId && item.kind === "brand")
-      if (!emailDraft?.brandId) throw new Error("Brand draft not found.")
-      const brand = await getBrand(emailDraft.brandId, { globalLoading: false })
-      setBrandComposer({ brand, draft: emailDraft })
+      const emailDraft = (Array.isArray(drafts) ? drafts : []).find((item) => String(item?.id || "") === normalizedDraftId && item?.kind === "brand")
+      if (!emailDraft?.brandId) throw new Error("This brand draft is no longer available. Open Email drafts to check its status.")
+      const response: any = await getBrand(String(emailDraft.brandId), { globalLoading: false })
+      const rawBrand = response?.brand && typeof response.brand === "object" ? response.brand : response
+      if (!rawBrand || typeof rawBrand !== "object" || !String(rawBrand._id || "")) throw new Error("The brand for this draft could not be loaded. Your draft is still saved.")
+      const brand: ApiBrand = {
+        ...rawBrand,
+        _id: String(rawBrand._id),
+        name: String(rawBrand.name || emailDraft.brandName || "Brand"),
+        description: String(rawBrand.description || ""),
+        tags: Array.isArray(rawBrand.tags) ? rawBrand.tags.map((tag: unknown) => String(tag)) : [],
+        emailList: Array.isArray(rawBrand.emailList) ? rawBrand.emailList : [],
+      }
+      const safeDraft: EmailDraft = {
+        ...emailDraft,
+        recipients: Array.isArray(emailDraft.recipients) ? emailDraft.recipients.filter((value): value is string => typeof value === "string") : [],
+        attachments: Array.isArray(emailDraft.attachments) ? emailDraft.attachments : [],
+        subject: String(emailDraft.subject || ""),
+        html: String(emailDraft.html || ""),
+      }
+      setBrandComposer({ brand, draft: safeDraft })
     } catch (cause: any) {
       setError(cause?.message || "Could not open this brand draft.")
     } finally {
@@ -1470,18 +1513,20 @@ export default function CreatorManagerChat() {
 
     {settingsOpen && <ManagerSettingsDialog settings={settings} canUseAI={canUseAI} canAutoIndexInbox={canAutoIndexInbox} voyageConfigured={voyageConfigured} voyageVectorSearchConfigured={voyageVectorSearchConfigured} onClose={() => setSettingsOpen(false)} onSaved={(next, configured, vectorConfigured, canAutoIndex) => { setSettings(next); window.dispatchEvent(new Event("wecollably:manager-workflows-updated")); if (configured !== undefined) setVoyageConfigured(configured); if (vectorConfigured !== undefined) setVoyageVectorSearchConfigured(vectorConfigured); if (canAutoIndex !== undefined) setCanAutoIndexInbox(canAutoIndex) }} />}
 
-    {brandComposer && <BrandPopup
-      brand={brandComposer.brand}
-      detailsOpen={false}
-      contactOpen
-      onCloseDetails={() => setBrandComposer(null)}
-      onCloseContact={() => setBrandComposer(null)}
-      onOpenContact={() => {}}
-      onDismissAll={() => setBrandComposer(null)}
-      outreachDraft={brandComposer.draft}
-      onOutreachDraftConsumed={() => setBrandComposer((current) => current ? { ...current, draft: null } : null)}
-      managerAiPermissions={{ pitchDraft: settings.brandPitchDraftEnabled, regularFollowupDraft: settings.brandFollowupDraftEnabled, openedNoReplyDraft: settings.brandOpenedNoReplyDraftEnabled }}
-    />}
+    {brandComposer && <BrandComposerErrorBoundary key={`${brandComposer.brand._id}:${brandComposer.draft?.id || "new"}`} onClose={() => setBrandComposer(null)}>
+      <BrandPopup
+        brand={brandComposer.brand}
+        detailsOpen={false}
+        contactOpen
+        onCloseDetails={() => setBrandComposer(null)}
+        onCloseContact={() => setBrandComposer(null)}
+        onOpenContact={() => {}}
+        onDismissAll={() => setBrandComposer(null)}
+        outreachDraft={brandComposer.draft}
+        onOutreachDraftConsumed={() => setBrandComposer((current) => current ? { ...current, draft: null } : null)}
+        managerAiPermissions={{ pitchDraft: settings.brandPitchDraftEnabled, regularFollowupDraft: settings.brandFollowupDraftEnabled, openedNoReplyDraft: settings.brandOpenedNoReplyDraftEnabled }}
+      />
+    </BrandComposerErrorBoundary>}
 
     {managerToast && <div role="region" aria-label="New Manager message" className="manager-chat-toast-stack pointer-events-none">
       <article role="status" aria-live="polite" className="wecollably-in-app-toast pointer-events-auto overflow-hidden rounded-[20px] border border-white/70 bg-white/95 shadow-[0_18px_55px_rgba(37,31,66,0.20)] ring-1 ring-[#342c5c]/[0.06] backdrop-blur-xl">
@@ -1917,8 +1962,11 @@ function createDemoCreatorTemplatesPreviewConversation(): Conversation {
 const KNOWLEDGE_ICON_COMPONENTS = { help: CircleHelp, home: House, profile: UserRound, brands: Building2, inbox: Inbox, templates: FileText, settings: Settings2, search: Search, email: Mail, upload: Upload, sparkles: Sparkles, campaign: Megaphone }
 
 function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandOutreach, brandPitchDraftEnabled = true, brandComposerLoadingId, onApplyBioDraft, onOpenDraft, onOpenInboxConversation, onSelectInboxConversation, onChooseInboxCategory, onCreateInboxCategory, onIndexNext, onChooseFeaturedWorkAction, onChooseBrandContacts, onChooseTextChoice, onChooseTemplate, onDecideUsername, onUploadProfilePhoto, onRemoveProfilePhoto, onChooseProfileBanner, actionDisabled = false, usernameActionDisabled = false, demoFeaturedWorkPreview = false, demoTextChoicePreview = false, demoTemplatePreview = false, textChoicePending = false, selectorResolved = false, pendingInboxSelectionId = null, demoNotice = "", profilePhotoHasPhoto = false, profilePhotoUrl, profilePhotoBusy = false, profilePhotoNotice = "", bannerBusyId = null, bannerNotice = "" }: { message: ChatMessage; onOpenKnowledgePath?: (path: string) => void; onDraftPitch?: (brand: ManagerBrandSearchResult) => void; onStartBrandOutreach?: (brand: ManagerBrandSearchResult) => void; brandPitchDraftEnabled?: boolean; brandComposerLoadingId?: string | null; onApplyBioDraft?: (bio: string) => void; onOpenDraft?: (draftId: string) => void; onOpenInboxConversation?: (conversationId: string) => void; onSelectInboxConversation?: (conversationId: string, operation: string, requestPrompt?: string, sourceMessageId?: string, subject?: string) => void; onChooseInboxCategory?: (conversationId: string, categoryName: string, sourceMessageId?: string) => void; onCreateInboxCategory?: (name: string) => void; onIndexNext?: () => void; onChooseFeaturedWorkAction?: (url: string, action: "remove" | "hide" | "show") => void; onChooseBrandContacts?: (selection: string[] | Array<{ brandId: string; emails: string[] }>, language: "pt" | "en", groupedBatch?: boolean, sourceMessageId?: string, responseLabel?: string) => void; onChooseTextChoice?: (option: { label: string; value: string }, sourceMessageId?: string) => void; onChooseTemplate?: (id: string, name: string, action: "read" | "update" | "delete") => void; onDecideUsername?: (actionId: string, decision: "confirm" | "cancel", payload?: { subject?: string; html?: string; text?: string; recipientEmails?: string[]; attachments?: ReplyAttachment[] }) => void; onUploadProfilePhoto?: (file?: File) => void; onRemoveProfilePhoto?: () => void; onChooseProfileBanner?: (bannerId: string) => void; actionDisabled?: boolean; usernameActionDisabled?: boolean; demoFeaturedWorkPreview?: boolean; demoTextChoicePreview?: boolean; demoTemplatePreview?: boolean; textChoicePending?: boolean; selectorResolved?: boolean; pendingInboxSelectionId?: string | null; demoNotice?: string; profilePhotoHasPhoto?: boolean; profilePhotoUrl?: string | null; profilePhotoBusy?: boolean; profilePhotoNotice?: string; bannerBusyId?: string | null; bannerNotice?: string }) {
+  const [visibleBrandResultCount, setVisibleBrandResultCount] = useState(5)
+  useEffect(() => setVisibleBrandResultCount(5), [message.id])
   if (message.role === "user") return <div className="mb-3 flex justify-end"><div className="max-w-[88%] rounded-2xl rounded-br-md bg-[#67558f] px-4 py-3 text-white shadow-sm"><p className="whitespace-pre-wrap text-sm leading-6">{message.content}</p></div></div>
   const brandResults = message.metadata?.kind === "brand_search_results" ? message.metadata.brands || [] : []
+  const totalBrandResultCount = Math.max(brandResults.length, Number(message.metadata?.brandCount || brandResults.length))
   const inboxMatches = message.metadata?.kind === "inbox_search" ? message.metadata.results || [] : []
   const inboxPicker = message.metadata?.kind === "inbox_conversation_picker" ? message.metadata : null
   const inboxCategoriesPicker = message.metadata?.kind === "inbox_category_picker" ? message.metadata : null
@@ -1981,7 +2029,7 @@ function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandO
     {profileBannerPicker && <ProfileBannerPicker metadata={profileBannerPicker} busyId={bannerBusyId} notice={bannerNotice} onChoose={onChooseProfileBanner} />}
     {pendingUsername && <section className="mt-3 rounded-xl border border-[#e6dcef] bg-[#faf8fd] p-2.5"><p className="text-[12px] font-extrabold text-[#514786]">Confirm WeCollably email change</p><p className="mt-1 text-[12px] leading-4 text-[#665f78]">{pendingUsername.currentUsername}@{pendingUsername.domain || "wecollably.com"} <ArrowUpRight size={9} className="inline" /> {pendingUsername.requestedUsername}@{pendingUsername.domain || "wecollably.com"}</p><p className="mt-1 text-[11px] leading-4 text-[#89839a]">Uses one of your two self-service changes. Your previous address remains reserved. Login and recovery email stay the same.</p>{pendingUsername.status === "pending" ? <div className="mt-2 flex gap-2"><button type="button" disabled={usernameActionDisabled} onClick={() => onDecideUsername?.(pendingUsername.actionId, "confirm")} className="h-7 rounded-full gradient-brand px-3 text-[12px] font-bold text-white disabled:opacity-50">Confirm change</button><button type="button" disabled={usernameActionDisabled} onClick={() => onDecideUsername?.(pendingUsername.actionId, "cancel")} className="h-7 rounded-full border border-[#e7e2ef] bg-white px-3 text-[12px] font-bold text-[#716a83] disabled:opacity-50">Cancel</button><span className="self-center text-[11px] text-[#a39bae]">Expires {dateLabel(pendingUsername.expiresAt)}</span></div> : <p className="mt-2 text-[12px] font-bold text-emerald-700">{pendingUsername.status === "confirmed" ? "Change confirmed" : pendingUsername.status === "cancelled" ? "Change cancelled" : pendingUsername.status === "conflict" ? "That username became unavailable" : "Confirmation expired"}</p>}</section>}
     {pendingSupportCode && <section className="mt-3 rounded-xl border border-[#e6dcef] bg-[#faf8fd] p-2.5"><p className="text-[12px] font-extrabold text-[#514786]">Confirm Creator Support change</p><p className="mt-1 text-[12px] leading-4 text-[#665f78]">{pendingSupportCode.requestedOwnerName || "Creator"} · code <strong>{pendingSupportCode.requestedCode}</strong></p><p className="mt-1 text-[11px] leading-4 text-[#89839a]">The new attribution applies to future qualifying payments. Existing confirmed payment records stay with their original creator.</p>{pendingSupportCode.status === "pending" ? <div className="mt-2 flex gap-2"><button type="button" disabled={usernameActionDisabled} onClick={() => onDecideUsername?.(pendingSupportCode.actionId, "confirm")} className="h-7 rounded-full gradient-brand px-3 text-[12px] font-bold text-white disabled:opacity-50">Confirm change</button><button type="button" disabled={usernameActionDisabled} onClick={() => onDecideUsername?.(pendingSupportCode.actionId, "cancel")} className="h-7 rounded-full border border-[#e7e2ef] bg-white px-3 text-[12px] font-bold text-[#716a83] disabled:opacity-50">Cancel</button><span className="self-center text-[11px] text-[#a39bae]">Expires {dateLabel(pendingSupportCode.expiresAt)}</span></div> : <p className="mt-2 text-[12px] font-bold text-emerald-700">{pendingSupportCode.status === "confirmed" ? "Support updated" : pendingSupportCode.status === "cancelled" ? "Change cancelled" : pendingSupportCode.status === "conflict" ? "That code is no longer available" : "Confirmation expired"}</p>}</section>}
-    {brandResults.length > 0 && <div className="mt-3 space-y-2">{brandResults.map((brand) => <article key={brand.id} className="rounded-xl border border-[#e9e4f0] bg-[#fcfbfe] p-2.5"><div className="flex items-start gap-2"><div className="min-w-0 flex-1"><div className="flex items-center gap-2"><h4 className="text-[12px] font-extrabold text-[#413a55]">{brand.name}</h4>{brand.relevanceScore != null && <span title={`Based on creator profile match and WeCollab platform history (${brand.platformEvidenceConfidence || "limited"} evidence)`} className="rounded-full bg-[#f1edf8] px-2 py-0.5 text-[9px] font-bold text-[#66558f]">{brand.relevanceScore} match</span>}</div>{brand.matchedTerms?.length ? <p className="mt-1 text-[12px] leading-4 text-[#77718f]">Matched search terms: {brand.matchedTerms.join(" · ")}{brand.tags.length ? ` · ${brand.tags.join(" · ")}` : ""}</p> : brand.tags.length ? <p className="mt-1 text-[12px] leading-4 text-[#77718f]">{brand.tags.join(" · ")}</p> : null}{brand.description && <p className="mt-1 line-clamp-2 text-[12px] leading-4 text-[#89839a]">{brand.description}</p>}{brand.platformSignals?.length ? <p className="mt-1 text-[10px] leading-4 text-[#77718f]">WeCollab signals: {brand.platformSignals.join(" · ")}</p> : null}<p className="mt-1.5 text-[11px] font-semibold text-[#9690a4]">{brand.eligibleContactCount} eligible contact{brand.eligibleContactCount === 1 ? "" : "s"}{brand.replyRate == null ? "" : ` · ${brand.replyRate}% ${brand.estimatedHumanReplyRate == null ? "reply rate" : "estimated human reply rate"}`}</p></div></div><div className="mt-2 flex flex-wrap gap-2"><button type="button" disabled={actionDisabled || brandComposerLoadingId === brand.id} onClick={() => onStartBrandOutreach?.(brand)} className="inline-flex h-7 items-center gap-1 rounded-full border border-[#e5deef] bg-white px-2.5 text-[12px] font-bold text-[#5e51a8] shadow-sm hover:bg-[#f8f5fc] disabled:opacity-50">{brandComposerLoadingId === brand.id ? <LoaderCircle size={10} className="animate-spin" /> : <Mail size={10} />} Contact this brand</button><button type="button" disabled={actionDisabled || !brandPitchDraftEnabled} title={!brandPitchDraftEnabled ? "AI pitch drafts are disabled in Manager settings" : "Create an AI pitch draft"} onClick={() => onDraftPitch?.(brand)} className="inline-flex h-7 items-center gap-1 rounded-full gradient-brand px-2.5 text-[12px] font-bold text-white shadow-sm hover:brightness-105 disabled:opacity-50"><Sparkles size={10} /> Create AI pitch draft</button></div></article>)}</div>}
+    {brandResults.length > 0 && <div className="mt-3 space-y-2">{brandResults.slice(0, visibleBrandResultCount).map((brand) => <article key={brand.id} className="rounded-xl border border-[#e9e4f0] bg-[#fcfbfe] p-2.5"><div className="flex items-start gap-2"><div className="min-w-0 flex-1"><div className="flex items-center gap-2"><h4 className="text-[12px] font-extrabold text-[#413a55]">{brand.name}</h4>{brand.relevanceScore != null && <span title={`Based on creator profile match and WeCollab platform history (${brand.platformEvidenceConfidence || "limited"} evidence)`} className="rounded-full bg-[#f1edf8] px-2 py-0.5 text-[9px] font-bold text-[#66558f]">{brand.relevanceScore} match</span>}</div>{brand.matchedTerms?.length ? <p className="mt-1 text-[12px] leading-4 text-[#77718f]">Matched search terms: {brand.matchedTerms.join(" · ")}{brand.tags.length ? ` · ${brand.tags.join(" · ")}` : ""}</p> : brand.tags.length ? <p className="mt-1 text-[12px] leading-4 text-[#77718f]">{brand.tags.join(" · ")}</p> : null}{brand.description && <p className="mt-1 line-clamp-2 text-[12px] leading-4 text-[#89839a]">{brand.description}</p>}{brand.platformSignals?.length ? <p className="mt-1 text-[10px] leading-4 text-[#77718f]">WeCollab signals: {brand.platformSignals.join(" · ")}</p> : null}<p className="mt-1.5 text-[11px] font-semibold text-[#9690a4]">{brand.eligibleContactCount} eligible contact{brand.eligibleContactCount === 1 ? "" : "s"}{brand.replyRate == null ? "" : ` · ${brand.replyRate}% ${brand.estimatedHumanReplyRate == null ? "reply rate" : "estimated human reply rate"}`}</p></div></div><div className="mt-2 flex flex-wrap gap-2"><button type="button" disabled={actionDisabled || brandComposerLoadingId === brand.id} onClick={() => onStartBrandOutreach?.(brand)} className="inline-flex h-7 items-center gap-1 rounded-full border border-[#e5deef] bg-white px-2.5 text-[12px] font-bold text-[#5e51a8] shadow-sm hover:bg-[#f8f5fc] disabled:opacity-50">{brandComposerLoadingId === brand.id ? <LoaderCircle size={10} className="animate-spin" /> : <Mail size={10} />} Contact this brand</button><button type="button" disabled={actionDisabled || !brandPitchDraftEnabled} title={!brandPitchDraftEnabled ? "AI pitch drafts are disabled in Manager settings" : "Create an AI pitch draft"} onClick={() => onDraftPitch?.(brand)} className="inline-flex h-7 items-center gap-1 rounded-full gradient-brand px-2.5 text-[12px] font-bold text-white shadow-sm hover:brightness-105 disabled:opacity-50"><Sparkles size={10} /> Create AI pitch draft</button></div></article>)}{brandResults.length > visibleBrandResultCount && <div className="flex items-center justify-between gap-2 rounded-xl border border-[#e9e4f0] bg-white px-3 py-2"><p className="text-[11px] text-[#77718f]">Showing {visibleBrandResultCount} of {totalBrandResultCount} brands</p><button type="button" onClick={() => setVisibleBrandResultCount((current) => Math.min(brandResults.length, current + 5))} className="shrink-0 text-[11px] font-bold text-[#5e51a8] hover:underline">Show 5 more</button></div>}{totalBrandResultCount > brandResults.length && <p className="px-1 text-[10px] leading-4 text-[#89839a]">The full result set is kept for a confirmed “send to all” flow. To review additional brand cards, narrow the search or ask for a smaller named batch.</p>}</div>}
     {message.metadata?.kind === "email_draft_created" && message.metadata.draftId && <div className="mt-3 rounded-xl border border-emerald-100 bg-emerald-50/70 p-2.5"><p className="text-[11px] font-bold text-emerald-800">Draft ready · {message.metadata.brandName}</p>{message.metadata.subject && <p className="mt-1 truncate text-[12px] text-emerald-800/80">{message.metadata.subject}</p>}<p className="mt-1 text-[12px] leading-4 text-emerald-800/75">No contact is preselected. Review the copy, choose recipients, and set attachments or follow-ups.</p><button type="button" disabled={!!brandComposerLoadingId} onClick={() => onOpenDraft?.(String(message.metadata?.draftId))} className="mt-2 inline-flex h-7 items-center gap-1 rounded-full bg-white px-2.5 text-[12px] font-bold text-[#5e51a8] shadow-sm hover:bg-[#faf8fd] disabled:opacity-50">{brandComposerLoadingId === String(message.metadata.draftId) ? <LoaderCircle size={10} className="animate-spin" /> : <Mail size={10} />} Review email and finish setup <ArrowUpRight size={10} /></button></div>}
     {message.metadata?.kind === "profile_updated" && <div className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-2 text-[12px] font-semibold text-emerald-800">Updated: {(message.metadata.fields || []).join(", ")}</div>}
     {bioDraft && <section className="mt-3 rounded-xl border border-[#e5dcef] bg-[#faf8fd] p-2.5"><p className="text-[12px] font-extrabold text-[#514786]">Bio draft · review before applying</p><p className="mt-1.5 whitespace-pre-wrap text-[11px] leading-4 text-[#514a66]">{bioDraft}</p><button type="button" disabled={actionDisabled} onClick={() => onApplyBioDraft?.(bioDraft)} className="mt-2 inline-flex h-7 items-center gap-1 rounded-full gradient-brand px-3 text-[12px] font-bold text-white disabled:opacity-50"><Check size={10} /> Use this bio</button></section>}

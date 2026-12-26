@@ -151,12 +151,22 @@ export const AI_TEAM_CHAT_SCOPES: Record<string, AiTeamChatScopeDefinition> = {
   "specialist:template-content-writer": {
     name: "Quill",
     title: "Template Writer",
-    description: "Creates and edits email templates and signatures using the creator’s instructions.",
-    answerBoundary: "Answer only questions and requests about the creator's own email templates and signatures. Reviewing, improving, rewriting, and polishing a selected template are in-scope: prepare a preview with the template tools and require separate creator confirmation before saving. Direct database-write access is not required to prepare that preview. Do not handle inbox messages, brand outreach, profile, affiliate, or other account settings.",
-    actions: ["answer", "clarify", "template_request", "signature_request", "unsupported"],
+    description: "Creates and edits email templates. Use the dedicated Email Signature Designer for signature requests.",
+    answerBoundary: "Answer only questions and requests about the creator's own email templates. Reviewing, improving, rewriting, and polishing a selected template are in-scope: prepare a preview with the template tools and require separate creator confirmation before saving. Hand signature requests to the dedicated Email Signature Designer. Do not handle inbox messages, brand outreach, profile, affiliate, or other account settings.",
+    actions: ["answer", "clarify", "template_request", "unsupported"],
     creatorVisible: true,
     creatorKind: "specialist",
     agentId: "template-content-writer",
+  },
+  "specialist:email-signature-designer": {
+    name: "Signet",
+    title: "Email Signature Designer",
+    description: "Designs and revises compact email signatures with verified creator details and an optional public profile photo.",
+    answerBoundary: "Answer only requests to create, inspect, or edit the signed-in creator's reusable email signature. Use only verified profile facts and exact public image URLs. Prepare an editable preview; saving requires separate creator confirmation. Do not handle email templates, inbox, brand outreach, profile changes, affiliate data, or other account settings.",
+    actions: ["answer", "clarify", "signature_request", "unsupported"],
+    creatorVisible: true,
+    creatorKind: "specialist",
+    agentId: "email-signature-designer",
   },
 
   "workflow:max-inbox-auto-index": {

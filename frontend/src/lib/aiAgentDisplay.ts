@@ -22,6 +22,7 @@ export const AI_AGENT_AVATAR_IDENTITIES: Record<string, AiAgentAvatarIdentity> =
   "platform-knowledge-service": { initials: "AT", palette: "amber" },
   "platform-marketing-writer": { initials: "BR", palette: "rose" },
   "template-content-writer": { initials: "QU", palette: "rose" },
+  "email-signature-designer": { initials: "SG", palette: "amber" },
   "profile-bio-writer": { initials: "VO", palette: "amber" },
   "workflow:max-inbox-auto-index": { initials: "CH", palette: "violet" },
   "workflow:inbox-auto-categorize": { initials: "PR", palette: "teal" },
@@ -48,7 +49,8 @@ export const AI_AGENT_DISPLAY_IDENTITIES: Record<string, AiAgentDisplayIdentity>
   "reply-draft-assistant": { name: "Compose", role: "SPECIALIST", function: "drafts inbox replies" },
   "platform-knowledge-service": { name: "Atlas", role: "SPECIALIST", function: "retrieves published platform guides" },
   "platform-marketing-writer": { name: "Broadcast", role: "SPECIALIST", function: "writes platform email drafts" },
-  "template-content-writer": { name: "Quill", role: "SPECIALIST", function: "writes email templates and signatures" },
+  "template-content-writer": { name: "Quill", role: "SPECIALIST", function: "writes email templates" },
+  "email-signature-designer": { name: "Signet", role: "SPECIALIST", function: "designs creator email signatures" },
   "workflow:max-inbox-auto-index": { name: "Cache", role: "WORKFLOW", function: "prepares inbox data for reliable search" },
   "workflow:inbox-auto-categorize": { name: "Prism", role: "WORKFLOW", function: "keeps conversation categories accurate as messages change" },
 }
