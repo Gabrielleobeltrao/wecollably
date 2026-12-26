@@ -1370,7 +1370,8 @@ function parseBrandContactSelectionReply(value: unknown) {
 
 function isExplicitChatSendRequest(prompt: string, brandName = "", hasSelectedBrand = false) {
   const value = String(prompt || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9@.]+/g, " ").trim()
-  if (/\b(?:nao|never|do not|dont|don t|not|no)\b.{0,36}\b(?:send|sending|enviar|envia|envie|mandar|manda|mande|disparar|dispara|contact|contatar|contate|contato)\b/.test(value)) return false
+  if (/\b(?:nao|never|do not|dont|don t|not|no|cannot|cant|can t|could not|couldnt)\b.{0,36}\b(?:send|sending|enviar|envia|envie|mandar|manda|mande|disparar|dispara|contact|contatar|contate|contato)\b/.test(value)) return false
+  if (/\bnao\b.{0,24}\b(?:consigo|consegue|conseguem|pode|poderia|da)\b.{0,24}\b(?:send|sending|enviar|envia|envie|mandar|manda|mande|disparar|dispara|contact|contatar|contate|contato)\b/.test(value)) return false
   const requestedBrand = tokenize(brandName).join(" ")
   const namesBrand = requestedBrand.length > 2 && value.includes(requestedBrand)
   return /\b(?:send|sending|enviar|envia|envie|mandar|manda|mande|disparar|dispara|contact|contacting|contatar|contate|contato)\b/.test(value)
@@ -1893,7 +1894,7 @@ async function executePendingBrandBatchSendChoice({ userId, user, conversation, 
     execution.status = "blocked"; execution.errorCode = "manager_brand_chat_send_disabled"
     execution.resultSummary = "Chat send permission was disabled before grouped contacts were selected."
     execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
-    return { text: language === "pt" ? "O envio pelo chat foi desativado nas configurações. Cancelei o envio pendente; nenhum e-mail foi enviado." : "Chat sending is turned off in Manager settings. I cancelled the pending send; no email was sent.", execution, credits: null, metadata: null }
+    return { text: language === "pt" ? "Não enviei porque “Send from chat when explicitly requested” está desativado nas configurações do Manager. Ative essa opção para permitir envios pelo chat. Nenhum e-mail foi enviado." : "I didn’t send it because “Send from chat when explicitly requested” is turned off in Manager settings. Enable that option to allow chat sends. No email was sent.", execution, credits: null, metadata: null }
   }
   const storedItems = (action.brandSendBatchItems || []).map((item: any) => ({
     brandId: String(item.brandId), brandName: String(item.brandName || "Brand"), subject: String(item.subject || ""),
@@ -2099,7 +2100,7 @@ async function executePendingBrandSendChoice({ userId, user, conversation, promp
     execution.status = "blocked"; execution.errorCode = "manager_brand_chat_send_disabled"
     execution.resultSummary = "Chat sending permission was disabled before a contact was chosen."
     execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
-    return { text: language === "pt" ? "O envio pelo chat foi desativado nas configurações do Manager, então cancelei este envio pendente. Nenhum e-mail foi enviado." : "Chat sending is turned off in Manager settings, so I cancelled this pending send. No email was sent.", execution, credits: null, metadata: null }
+    return { text: language === "pt" ? "Não enviei porque “Send from chat when explicitly requested” está desativado nas configurações do Manager. Ative essa opção para permitir envios pelo chat. Nenhum e-mail foi enviado." : "I didn’t send it because “Send from chat when explicitly requested” is turned off in Manager settings. Enable that option to allow chat sends. No email was sent.", execution, credits: null, metadata: null }
   }
 
   const candidates: string[] = Array.isArray(action.brandSendContactEmails) ? action.brandSendContactEmails.map((email: any) => String(email).trim().toLowerCase()) : []
@@ -2310,7 +2311,7 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
     execution.status = "blocked"; execution.errorCode = "manager_brand_chat_send_disabled"
     execution.resultSummary = "Sending emails from chat is disabled in Manager settings."
     execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
-    return { text: language === "pt" ? "O envio pelo chat está desativado nas configurações do Manager. Nenhum e-mail foi enviado." : "Sending from chat is turned off in Manager settings. No email was sent.", execution, credits: managerPlanResult.credits, metadata: null }
+    return { text: language === "pt" ? "Não enviei porque “Send from chat when explicitly requested” está desativado nas configurações do Manager. Ative essa opção para permitir envios pelo chat. Nenhum e-mail foi enviado." : "I didn’t send it because “Send from chat when explicitly requested” is turned off in Manager settings. Enable that option to allow chat sends. No email was sent.", execution, credits: managerPlanResult.credits, metadata: null }
   }
   if (!isExplicit) {
     execution.status = "blocked"; execution.errorCode = "manager_brand_send_request_not_explicit"
@@ -6606,6 +6607,17 @@ export async function executeCreatorManagerRequest({
   const scopeAllowsPlannedInboxOperation = plan.action !== "inbox_request"
     || !chatScopeId
     || aiTeamChatScopeAllowsInboxOperation(chatScopeId, plan.inboxOperation, context.selectedInboxDraftPurpose)
+  const explicitIndividualBrandEmailSend = !chatScopeId
+    && !context.selectedInboxConversationId
+    && isExplicitChatSendRequest(prompt, plan.brandName, Boolean(context.selectedBrandId || context.selectedBrandIds?.length))
+    && ["answer", "clarify", "find_brands", "draft_brand_pitch", "unsupported"].includes(plan.action)
+  if (explicitIndividualBrandEmailSend) {
+    // Keep direct, single-brand send requests on the server-validated outreach
+    // path even when the planner answers generically or mistakes a disabled
+    // permission for an unsupported feature. The route explains the exact
+    // blocker and still requires recipient selection and final confirmation.
+    plan.action = "send_brand_email"
+  }
   const scopeAllowsPlannedAccountOperation = plan.action !== "account_request"
     || !chatScopeId
     || aiTeamChatScopeAllowsAccountOperation(chatScopeId, plan.accountOperation)
@@ -6957,8 +6969,8 @@ export async function executeCreatorManagerRequest({
     execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
     return {
       text: plan.responseLanguage === "pt"
-        ? "Ainda não consigo executar essa ação pelo chat porque ela não está conectada a uma ferramenta disponível. Não precisa repetir nem reformular o pedido. Posso ajudar com ações de perfil, templates, busca de marcas, e-mails autorizados e organização da inbox."
-        : "I can’t perform that action in chat yet because it isn’t connected to an available tool. You don’t need to repeat or rephrase the request. I can help with profile tasks, templates, brand search, authorized emails, and inbox organization.",
+        ? "Não consigo executar esse pedido pelo chat porque essa ação ainda não está disponível entre as ferramentas conectadas. Posso ajudar com perfil, templates, busca de marcas, e-mails autorizados e inbox."
+        : "I can’t do this in chat because that action isn’t available in the connected tools yet. I can help with profile tasks, templates, brand search, authorized emails, and inbox organization.",
       execution, credits: managerPlanResult.credits, metadata: null,
     }
   }
