@@ -46,6 +46,19 @@ const AiTeamTaskCheckpointSchema = new Schema({
   nextStep: { type: String, default: "", maxlength: 240 },
   updatedAt: { type: Date, default: Date.now },
 }, { _id: false })
+// Operational task state is server-owned. Recipient addresses stay here (and
+// in pendingActions) only; they are never copied into planner memory.
+const AiTeamTaskOperationalStateSchema = new Schema({
+  taskId: { type: String, default: null, maxlength: 48 },
+  stage: { type: String, default: "understanding", maxlength: 60 },
+  brandIds: { type: [Schema.Types.ObjectId], ref: "Brand", default: [] },
+  templateId: { type: Schema.Types.ObjectId, default: null },
+  objective: { type: String, default: "", maxlength: 800 },
+  writingMode: { type: String, enum: ["unspecified", "saved_template", "ai_personalized", "manual"], default: "unspecified" },
+  recipients: { type: [String], default: [] },
+  recipientCount: { type: Number, min: 0, default: 0 },
+  updatedAt: { type: Date, default: Date.now },
+}, { _id: false })
 const AiTeamHubTaskMemorySchema = new Schema({
   taskId: { type: String, default: null, maxlength: 48 },
   status: { type: String, enum: ["active", "awaiting_user", "ready", "completed"], default: "active" },
@@ -69,6 +82,7 @@ const AiTeamActiveWorkflowSchema = new Schema({
   objective: { type: String, default: "", maxlength: 400 },
   interactionKind: { type: String, default: null, maxlength: 60 },
   pendingActionId: { type: String, default: null, maxlength: 48 },
+  operationalState: { type: AiTeamTaskOperationalStateSchema, default: null },
   // Canonical conversational checkpoint for this task. It can help resume
   // intent, but only pendingActions authorize writes or sends.
   checkpoint: { type: AiTeamTaskCheckpointSchema, default: null },
@@ -83,6 +97,9 @@ const AiTeamActiveWorkflowSchema = new Schema({
 
 const AiTeamPendingActionSchema = new Schema({
   actionId: { type: String, required: true, maxlength: 48 },
+  // Associates a pending operation with one workflow task. Old records may be
+  // null; new actions must never be adopted by a different task.
+  workflowTaskId: { type: String, default: null, maxlength: 48 },
   type: { type: String, enum: ["username_change", "affiliate_support_change", "template_change", "brand_email_send", "brand_email_batch_send", "inbox_action", "workflow_settings"], required: true },
   status: { type: String, enum: ["pending", "processing", "confirmed", "cancelled", "expired", "conflict", "failed"], default: "pending" },
   currentUsername: { type: String, default: null, maxlength: 30 },
@@ -113,6 +130,7 @@ const AiTeamPendingActionSchema = new Schema({
   // temporary topic detour cannot discard details the creator already gave.
   brandSendUserNotes: { type: [{ type: String, maxlength: 1200 }], default: [] },
   brandSendBrandNames: { type: [String], default: [] },
+  brandSendBrandIds: { type: [Schema.Types.ObjectId], ref: "Brand", default: [] },
   brandSendSearchTerms: { type: [String], default: [] },
   brandSendCategories: { type: [String], default: [] },
   brandSendExcludeContacted: { type: Boolean, default: false },
@@ -121,6 +139,7 @@ const AiTeamPendingActionSchema = new Schema({
   brandSendTemplateId: { type: Schema.Types.ObjectId, default: null },
   brandSendTemplateUpdatedAt: { type: Date, default: null },
   brandSendTemplateName: { type: String, default: null, maxlength: 120 },
+  brandSendWritingMode: { type: String, enum: ["unspecified", "saved_template", "ai_personalized", "manual", null], default: null },
   brandSendAllContacts: { type: Boolean, default: false },
   brandSendBatchItems: { type: [AiTeamBrandSendBatchItemSchema], default: [] },
   brandSendUnavailableNames: { type: [String], default: [] },

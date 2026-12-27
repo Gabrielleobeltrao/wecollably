@@ -111,6 +111,7 @@ type CreatorFeaturedWork = {
   url: string
   platform: FeaturedVideoPlatform
   videoId: string
+  caption: string
   visible: boolean
   verified: boolean
 }
@@ -221,6 +222,7 @@ function fromOwner(user: any): CreatorView {
         url: parsed.url,
         platform: parsed.platform,
         videoId: parsed.videoId,
+        caption: String(item?.caption || "").trim().slice(0, 280),
         visible: item?.visible !== false,
         verified: item?.source === "official_connection" && item?.verified === true,
       }] : []
@@ -259,7 +261,7 @@ function fromPublic(profile: PublicCreatorProfile): CreatorView {
     socialAccounts,
     featuredWork: (profile.featuredWork || []).slice(0, 6).flatMap((item) => {
       const parsed = parseFeaturedVideoLink(item.url)
-      return parsed ? [{ url: parsed.url, platform: parsed.platform, videoId: parsed.videoId, visible: item.visible !== false, verified: item.verified === true }] : []
+      return parsed ? [{ url: parsed.url, platform: parsed.platform, videoId: parsed.videoId, caption: String(item.caption || "").trim().slice(0, 280), visible: item.visible !== false, verified: item.verified === true }] : []
     }),
     featuredWorkPlatformOrder: normalizeFeaturedWorkPlatformOrder(profile.featuredWorkPlatformOrder),
     featuredWorkPlatformVisibility: normalizeFeaturedWorkPlatformVisibility(profile.featuredWorkPlatformVisibility),
@@ -440,6 +442,7 @@ function FeaturedWorkCard({ work }: { work: CreatorFeaturedWork }) {
       {videoFrame}
       {work.verified && <WeCollabVerifiedBadge label="Verified" variant="overlay" className="pointer-events-none absolute right-2 top-2 z-20 px-2 py-1 text-[9px]" />}
     </>}
+    {work.caption && <p className="mt-3 text-sm leading-6 text-[#514a6b]">{work.caption}</p>}
   </div>
 }
 
@@ -507,6 +510,7 @@ function CreatorProfileCanvas({
   const socials = platformKeys
     .map((platform) => [platform, profile.socialAccounts[platform]] as const)
     .filter((entry): entry is readonly [Platform, CreatorSocial] => owner || Boolean(entry[1]))
+  const visibleHeaderSocials = socials.filter(([platform, account]) => Boolean(account.handle) && (!owner || Boolean(visibleSocials?.[platform])))
   const aboutIsEmpty = !profile.bio && !profile.niche && !profile.contentStyle && !profile.languages.length && !profile.birthday
   const hasAboutContent = Boolean(profile.bio || profile.contentStyle || profile.languages.length || profile.birthday)
   const hasCreatorDetails = Boolean(profile.location || profile.addresses.length)
@@ -552,6 +556,11 @@ function CreatorProfileCanvas({
                   </div>
                   <p className={`mt-2 min-h-5 text-sm font-bold sm:text-base ${profile.niche ? "text-[#8069ad]" : "invisible"}`} aria-hidden={!profile.niche}>{profile.niche || "Niche"}</p>
                   <p className={`mt-2 inline-flex min-h-[18px] items-center gap-1.5 text-xs font-medium ${profile.location ? "text-[#77718f]" : "invisible"}`} aria-hidden={!profile.location}>{profile.location ? <><MapPin size={13} /> {profile.location}</> : "Location"}</p>
+                  {visibleHeaderSocials.length > 0 && <div className="mt-3 flex flex-wrap gap-2">
+                    {visibleHeaderSocials.map(([platform, account]) => <span key={platform} className="inline-flex items-center gap-1.5 rounded-full border border-[#e8e4f1] bg-white/90 px-2.5 py-1.5 text-[10px] font-semibold text-[#5e5674] shadow-sm">
+                      <span className="text-[#7665a5]">{platformIcon(platform, 12)}</span><span>@{account.handle.replace(/^@/, "")}</span><span className="text-[#b0aabd]">·</span><span>{compactNumber(account.followers)} {platform === "youtube" ? "subs" : "followers"}</span>
+                    </span>)}
+                  </div>}
                 </div>
                 <div className="mt-1 flex shrink-0 items-center gap-2">
                   {onContact && contactEmail && <button type="button" onClick={onContact} className="inline-flex h-9 items-center gap-1.5 rounded-full gradient-brand px-3.5 text-[10px] font-bold text-white shadow-sm transition hover:brightness-105"><Mail size={12} /> Contact creator</button>}
@@ -567,8 +576,8 @@ function CreatorProfileCanvas({
           {(owner || hasAboutContent || hasCreatorDetails) && <section className={`${showIdentityHero ? "mt-7" : "mt-0"} relative min-w-0 rounded-3xl border border-[#eeeaf5] bg-[#fcfbff] p-5 sm:p-6`}>
             <div className="flex flex-wrap items-start gap-3">
               <div className="w-full min-w-0 sm:flex-1">
-                <div className="flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#8a7db5]"><Sparkles size={13} /> About &amp; creator details</div>
-                <p className="mt-1 text-xs leading-5 text-[#9891aa]">Give brands a quick sense of your content, style, and audience.</p>
+                <div className="flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#8a7db5]"><Sparkles size={13} /> About the creator</div>
+                <p className="mt-1 text-xs leading-5 text-[#9891aa]">A personal introduction, content style, languages, and location details for potential partners.</p>
               </div>
               {owner && <button type="button" onClick={() => onEdit("about")} className="ml-auto inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-[#e8e4f5] bg-white px-3.5 text-[10px] font-bold text-[#5e51a8] shadow-sm transition hover:border-[#cfc6e2] hover:bg-[#f8f5ff]"><Pencil size={12} /> Edit About</button>}
             </div>
@@ -601,8 +610,8 @@ function CreatorProfileCanvas({
           {(owner || visibleFeaturedWorkCount > 0) && <section className="relative mt-4 overflow-visible rounded-3xl border border-[#e9e4f1] bg-white p-5 shadow-[0_8px_24px_rgba(47,43,84,0.04)] sm:p-6">
             <div className="flex flex-wrap items-start gap-3">
               <div className="w-full min-w-0 sm:flex-1">
-                <div className="flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#8a7db5]"><Video size={14} /> Featured work{owner && <button type="button" onClick={() => setFeaturedWorkHelpOpen(true)} aria-label="How Featured Work works" title="How Featured Work works" className="grid h-6 w-6 place-items-center rounded-full border border-[#e7e1f0] bg-white text-[#7666a6] transition hover:border-[#cfc3e4] hover:bg-[#f8f5ff]"><CircleHelp size={14} /></button>}</div>
-                <p className="mt-1 max-w-2xl text-xs leading-5 text-[#9891aa]">TikTok and Instagram stay separately labeled in one row, divided by your chosen order. They share three vertical slots; YouTube has two side-by-side slots.</p>
+                <div className="flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#8a7db5]"><Video size={14} /> Portfolio &amp; featured content{owner && <button type="button" onClick={() => setFeaturedWorkHelpOpen(true)} aria-label="How Featured Work works" title="How Featured Work works" className="grid h-6 w-6 place-items-center rounded-full border border-[#e7e1f0] bg-white text-[#7666a6] transition hover:border-[#cfc3e4] hover:bg-[#f8f5ff]"><CircleHelp size={14} /></button>}</div>
+                <p className="mt-1 max-w-2xl text-xs leading-5 text-[#9891aa]">A few examples of your work, with space to explain the idea or your role. TikTok and Instagram share three vertical slots; YouTube has two.</p>
               </div>
               {owner && <button type="button" onClick={onEditFeaturedWork} className="ml-auto inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-[#e8e4f5] bg-white px-3.5 text-[10px] font-bold text-[#5e51a8] shadow-sm transition hover:bg-[#f8f5ff]"><Plus size={13} /> {profile.featuredWork.length ? "Videos / Posts" : "Add video"}</button>}
             </div>
@@ -651,8 +660,8 @@ function CreatorProfileCanvas({
           {(owner || socials.length > 0) && <section className="relative mt-4 overflow-visible rounded-3xl border border-[#e9e4f1] bg-white p-5 shadow-[0_8px_24px_rgba(47,43,84,0.04)] sm:p-6">
             <div className="flex flex-wrap items-center gap-3">
               <div className="w-full min-w-0 sm:flex-1">
-                <div className="flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#8a7db5]"><UsersRound size={13} /> Social accounts</div>
-                <p className="mt-1 text-xs text-[#9891aa]">Add your handles and audience details manually. Direct account connections are coming soon.</p>
+                <div className="flex items-center gap-2 text-[10px] font-extrabold uppercase tracking-[0.16em] text-[#8a7db5]"><UsersRound size={13} /> Audience &amp; channels</div>
+                <p className="mt-1 text-xs text-[#9891aa]">Show where you publish and share the audience details available for each channel.</p>
               </div>
               {owner && <button type="button" onClick={onToggleArrangeSocials} className={`ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-2 text-[10px] font-bold transition ${arrangingSocials ? "border-[#6f62a2] bg-[#f3effb] text-[#5e51a8]" : "border-[#e8e4f5] bg-white text-[#5e51a8] hover:bg-[#f8f5ff]"}`}><ArrowUpDown size={12} /> {arrangingSocials ? "Done arranging" : "Arrange order"}</button>}
             </div>
@@ -1109,6 +1118,12 @@ function FeaturedWorkEditorModal({
     return true
   }
 
+  async function updateCaption(url: string, caption: string) {
+    if (saving) return
+    const nextItems = items.map((item) => item.url === url ? { ...item, caption: caption.trim().slice(0, 280) } : item)
+    await persist(nextItems)
+  }
+
   async function addLink(platform: FeaturedVideoPlatform) {
     if (saving) return
     const parsed = parseFeaturedVideoLink(urls[platform]) || (platform === "tiktok" ? parseTikTokShareLink(urls[platform]) : null)
@@ -1134,7 +1149,7 @@ function FeaturedWorkEditorModal({
         : "You can add up to 3 TikTok and Instagram links combined." })
       return
     }
-    const nextItems = [...items, { url: parsed.url, platform: parsed.platform, videoId: parsed.videoId, visible: true, verified: false }]
+    const nextItems = [...items, { url: parsed.url, platform: parsed.platform, videoId: parsed.videoId, caption: "", visible: true, verified: false }]
     if (await persist(nextItems)) {
       setUrls({ ...urls, [platform]: "" })
     }
@@ -1208,7 +1223,7 @@ function FeaturedWorkEditorModal({
           </div>
           {errors[platform] && <p role="alert" className="mt-2 text-[10px] font-semibold text-red-600">{errors[platform]}</p>}
           {platformItems.length > 0 && <div className="mt-3 space-y-2">
-            {platformItems.map((item, index) => <div key={item.url} className={`flex min-w-0 items-center gap-2 rounded-xl border border-[#eeeaf5] bg-[#fcfbff] px-2.5 py-2 ${item.visible ? "" : "opacity-55"}`}>
+            {platformItems.map((item, index) => <div key={item.url} className={`flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-[#eeeaf5] bg-[#fcfbff] px-2.5 py-2 ${item.visible ? "" : "opacity-55"}`}>
               <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#f1edfa] text-[9px] font-extrabold text-[#7563a8]">{index + 1}</span>
               <div className="min-w-0 flex-1"><a href={item.url} target="_blank" rel="noopener noreferrer" className="block truncate text-[10px] font-semibold text-[#5e51a8] hover:underline">{item.url}</a></div>
               <span className="hidden shrink-0 rounded-full bg-white px-2 py-1 text-[8px] font-bold text-[#837b94] sm:inline-flex">{item.visible ? "Visible" : "Hidden"}</span>
@@ -1218,6 +1233,7 @@ function FeaturedWorkEditorModal({
                 <button type="button" onClick={() => void moveItem(platform, index, 1)} disabled={saving || index === platformItems.length - 1} aria-label={`Move ${platformLabel(platform)} video ${index + 1} down`} title="Move down" className="grid h-5 w-6 place-items-center rounded-b-lg text-[#8c849f] hover:bg-[#f5f2fa] hover:text-[#5e51a8] disabled:cursor-not-allowed disabled:opacity-30"><ArrowDown size={11} /></button>
               </div>
               <button type="button" onClick={() => void removeItem(item.url)} disabled={saving} aria-label={`Remove ${platformLabel(platform)} video ${index + 1} from featured work`} className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-[#8c849f] hover:bg-red-50 hover:text-red-600 disabled:opacity-40"><Trash2 size={12} /></button>
+              <input aria-label={`Add a description for ${platformLabel(platform)} video ${index + 1}`} maxLength={280} value={item.caption} onChange={(event) => setItems((current) => current.map((entry) => entry.url === item.url ? { ...entry, caption: event.target.value } : entry))} onBlur={(event) => void updateCaption(item.url, event.currentTarget.value)} placeholder="Describe this piece or your role (optional)" className="w-full rounded-lg border border-[#ece7f2] bg-white px-3 py-2 text-[10px] font-medium text-[#514a6b] outline-none placeholder:text-[#aaa3b5] focus:border-[#8778bb]" />
             </div>)}
           </div>}
         </section>
@@ -1390,7 +1406,7 @@ export function CreatorProfileOwnerView({ onSaved, onManageAddresses, managedCre
     setFeaturedWorkSaving(true)
     try {
       const patch = { creatorProfile: {
-        featuredWork: settings.items.map(({ url, visible }) => ({ url, visible })),
+        featuredWork: settings.items.map(({ url, caption, visible }) => ({ url, caption, visible })),
         featuredWorkPlatformOrder: settings.platformOrder,
         featuredWorkPlatformVisibility: settings.platformVisibility,
       } }

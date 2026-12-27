@@ -1,12 +1,13 @@
 import assert from "node:assert/strict"
 import { createHmac } from "node:crypto"
-import { afterEach, test } from "node:test"
+import { afterEach, beforeEach, test } from "node:test"
 import mongoose from "mongoose"
 import { Message } from "../src/models/message.js"
 import { Conversation } from "../src/models/conversation.js"
 import { EmailQuotaAddon } from "../src/models/emailQuotaAddon.js"
 import { MarketingSend } from "../src/models/marketing.js"
 import { User } from "../src/models/user.js"
+import { TalentRelationship } from "../src/models/talentRelationship.js"
 import { recordAcceptedFollowupUsage } from "../src/services/followupSendAccounting.js"
 import { assertQueuedEmailWithinQuota, getEmailLimitForUser } from "../src/services/emailQuotaUsage.js"
 import { finishAcceptedRegularFollowup, isFollowupSendEligible, recordFollowupSendFailure, sendFollowupProviderAttempt } from "../src/scheduler/followupSender.js"
@@ -22,6 +23,7 @@ const originalEmailAddonFindOneAndUpdate = EmailQuotaAddon.findOneAndUpdate
 const originalUserFindById = User.findById
 const originalUserUpdateOne = User.updateOne
 const originalMarketingSendFindOne = MarketingSend.findOne
+const originalTalentRelationshipAggregate = TalentRelationship.aggregate
 const originalWebhookSecret = process.env.RESEND_WEBHOOK_SECRET
 const originalResendApiKey = process.env.RESEND_API_KEY
 
@@ -36,10 +38,17 @@ afterEach(() => {
   User.findById = originalUserFindById
   User.updateOne = originalUserUpdateOne
   MarketingSend.findOne = originalMarketingSendFindOne
+  TalentRelationship.aggregate = originalTalentRelationshipAggregate
   if (originalWebhookSecret === undefined) delete process.env.RESEND_WEBHOOK_SECRET
   else process.env.RESEND_WEBHOOK_SECRET = originalWebhookSecret
   if (originalResendApiKey === undefined) delete process.env.RESEND_API_KEY
   else process.env.RESEND_API_KEY = originalResendApiKey
+})
+
+beforeEach(() => {
+  // The follow-up suite's creator fixtures are not Talent assignments. Avoid
+  // allowing async usage-alert side work to depend on an external MongoDB.
+  TalentRelationship.aggregate = (async () => []) as typeof TalentRelationship.aggregate
 })
 
 test("regular follow-up final guard blocks reply, pause, and plan downgrade", () => {
@@ -414,6 +423,10 @@ test("monthly email allowance is used before an add-on reservation", async () =>
   const limit = getEmailLimitForUser(user)
   let addonReservations = 0
   let messageAllocation: any = null
+
+  // This quota test covers a regular creator account. Keep it independent of
+  // a live Mongo connection and make the Talent exemption explicitly absent.
+  TalentRelationship.aggregate = (async () => []) as typeof TalentRelationship.aggregate
 
   Message.countDocuments = (async () => limit) as typeof Message.countDocuments
   await assertQueuedEmailWithinQuota(messageId, userId, user)

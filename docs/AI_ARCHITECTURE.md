@@ -1,0 +1,80 @@
+# Hub, AI Team e Collabs
+
+## Mapa do fluxo
+
+As rotas do AI Team ficam em `backend/src/routes/aiTeam.routes.ts`; `aiTeam.controller.ts` valida a requisição, carrega a conversa e as configurações, executa o Manager e persiste a resposta e a transição da tarefa. `aiTeamManager.ts` reúne o planner e os handlers de domínio existentes. Serviços especializados continuam responsáveis por inbox, outreach, templates, perfil, automações e demais operações.
+
+O planner retorna uma ação estruturada e uma decisão de ciclo de tarefa (`continue_current`, `start_new`, `resume_paused` ou `none`). No fluxo de outreach com uma pergunta ou escolha pendente, o Manager consulta o planner antes de consumir texto livre. Isso permite distinguir uma resposta da tarefa de uma pergunta paralela ou intenção nova. Cancelamento explícito é resolvido antes de interpretar o texto como resposta. Escolhas estruturadas da interface seguem pelos handlers da seleção pendente.
+
+## Três camadas de estado
+
+- **Memória conversacional:** mensagens da conversa, resumo/checkpoint e memória do creator. Serve para contexto e continuidade; uma lembrança ou resposta do modelo não concede permissão.
+- **Estado operacional:** `activeWorkflow.operationalState`, isolado por `taskId`, guarda etapa, marcas, template, objetivo, modo de escrita e contagem/dados de destinatários. Uma tarefa nova não adota dados de outra; estado legado sem `taskId` é descartado ao entrar no limite de uma tarefa identificada. E-mails de destinatários permanecem dados server-side, não são enviados no contexto do planner.
+- **Autorização:** `pendingActions` e configurações/permissões server-side. A ação pendente aponta para a tarefa (`workflowTaskId`), expira e é verificada pelo handler antes da operação. `aiTeamTaskScope.ts` projeta no handler apenas ações da tarefa escolhida; alterações são mescladas de volta preservando ações de tarefas pausadas. Uma tarefa nova recebe uma lista vazia, mesmo que a conversa ainda tenha ações antigas. Checkpoint operacional pode ajudar a reconstruir uma proposta, mas nunca substitui uma confirmação nova nem autorização expirada.
+
+Os dados persistidos da conversa e os schemas correspondentes estão em `backend/src/models/aiTeamConversation.ts`. A transição e a mesclagem do checkpoint ficam em `backend/src/services/aiTeamWorkflowState.ts`. Uma tarefa interrompida pode permanecer em `workflowTasks` como pausada; `resume_paused` restaura somente o checkpoint e as decisões salvas naquela tarefa, ignorando seleções anexadas à requisição que retomou. Uma interação pendente é localizada pelo `taskId` e `pendingActionId` da última pergunta válida, mesmo que o usuário faça uma pergunta paralela no intervalo. Retomar conserva as decisões operacionais, mas não restaura autoridade de execução que expirou.
+
+## Execução de tarefas
+
+`aiTeamAgentLoop.ts` é um driver server-owned de ferramentas tipadas: valida ferramenta, permissão, limite de passos e resultado; uma ferramenta pode devolver a próxima ferramenta. Atualmente, o uso no Manager está focado em retomar entradas tipadas do outreach: valida o contexto/ação pendente e chama o workflow de outreach já existente. Não é um loop autônomo global para todos os agentes ou domínios.
+
+O loop do outreach tem limite local de quatro etapas (o driver limita a seis no máximo). Ele não inventa destinatários nem confirma envio. Os serviços existentes revalidam marca, template, elegibilidade, permissões, limites e confirmação. O envio da proposta continua condicionado à confirmação explícita apropriada.
+
+Idempotência tem duas proteções distintas:
+
+- Retomadas tipadas usam `AiTeamToolInvocation`, com chave única por usuário, conversa, tarefa, ferramenta e entrada. Recibos compactos são retidos por TTL de 90 dias para reproduzir um resultado já concluído; uma execução em andamento não inicia outra cópia.
+- O resultado completo de uma ferramenta pode alimentar a resposta imediata da interface. O campo `receiptValue` define separadamente o recibo persistido: seletores que contêm e-mails ou outros dados privados guardam só o tipo da interação e referências necessárias. A retomada por idempotência reconstitui a interface consultando a mensagem persistida da mesma tarefa/ação, sem guardar os dados sensíveis no recibo.
+- Ações de envio pendentes usam a própria ação no banco e uma reivindicação atômica de estado antes de chamar o serviço. Isso protege o envio mesmo em duas requisições concorrentes.
+
+Não trate a primeira proteção como uma idempotência universal para cada ferramenta/plataforma. Ao conectar outros domínios ao loop, cada operação com efeito externo precisa definir chave estável, autorização, confirmação e política de replay próprias, reaproveitando seu serviço atual.
+
+## Normalização e status
+
+O planner é normalizado na fronteira de roteamento em `aiTeamManager.ts`: aliases singulares/plurais (`brand`/`brands`) e opções (`choice`/`choices`/`choiceOptions`) são convertidos para os campos canônicos antes de chegar aos handlers. Interações `text_choice` de política de destinatários são retomadas pelo handler de seleção de envio em lote, usando o propósito persistido e a ação da mesma tarefa. Os handlers ainda validam seus próprios dados.
+
+Workflow status é mantido no servidor. Um resultado `partial` não conclui uma tarefa. Interações pendentes mantêm a etapa aberta; falha/bloqueio não significam conclusão. Nova intenção cria outro `taskId`, e um pivô pausa a anterior em vez de misturar suas seleções. O modelo pode recomendar decisão de ciclo; o controller e os handlers aplicam a transição e as autorizações.
+
+## Validação
+
+Testes do fluxo estão em `backend/test/aiTeamWorkflowState.test.ts`, `aiTeamAgentLoop.test.ts`, `aiTeamTaskScope.test.ts`, `aiTeamPendingBrandSearch.test.ts`, `aiTeamWorkflowIntegration.test.ts`, `aiTeamWorkflowControllerIntegration.test.ts` e `aiTeamActionLifecycleHttp.test.ts`. `aiTeamWorkflowControllerIntegration.test.ts` atravessa o controller HTTP real, Manager, handler real de inbox e persistência simulada, verificando que uma tarefa nova não herda seleções nem remove a ação pausada. Os testes do Manager validam retomada após pergunta paralela, política de destinatários, aliases e privacidade do recibo de idempotência.
+
+Validação focada:
+
+```sh
+npm --prefix backend run build
+cd backend && npx tsx --test test/aiTeamWorkflowState.test.ts test/aiTeamAgentLoop.test.ts test/aiTeamTaskScope.test.ts test/aiTeamPendingBrandSearch.test.ts test/aiTeamWorkflowIntegration.test.ts test/aiTeamWorkflowControllerIntegration.test.ts test/aiTeamActionLifecycleHttp.test.ts
+```
+
+Antes de alterar uma permissão ou efeito externo, confira o handler/serviço correspondente e os testes do domínio. Este documento descreve o código atual; ele não substitui a validação dos contratos e das configurações de runtime.
+
+## Checkpoint de validação V1 (2026-12-27)
+
+### Correções deste checkpoint
+
+- A visão de conversa entregue aos handlers contém um marcador interno do limite de tarefa. Em `start_new` e `none`, helpers que tentam recuperar uma interação ou um template pelo histórico não podem fazê-lo. A busca de resultados de marca legada também fica desabilitada quando há uma tarefa ativa sem uma interação vinculada válida. O histórico continua armazenado e disponível para conversa/UI; ele não é fonte de seleção operacional para uma tarefa nova.
+- `getPendingManagerInteraction` valida a tarefa e a ação juntas. Ao atravessar uma pergunta paralela, procura a última mensagem assistente compatível com `activeWorkflow.taskId` e `pendingActionId`; exige que a ação persistida não pertença a outra tarefa. Metadados antigos de confirmação de template também são rejeitados quando tarefa/ação não coincidem.
+- `brands` é alias de entrada somente: a forma canônica persistida e retornada na interação é `brand`. Isso mantém compatibilidade com conversas legadas sem propagar ambiguidade aos seletores.
+- O teste de reply HTTP usa o handler real e provider falso. Seu fixture agora simula a consulta do limitador de burst e a atualização do estado do workflow; confirmou a primeira entrega e o replay idempotente sem segundo envio.
+
+### Fechamento da V1 (continuação, 2026-12-27)
+
+- Resultados de busca de marcas são gravados com `workflowTaskId` da tarefa ativa. Depois de uma pergunta paralela, `getPendingManagerInteraction` pode recuperar o resultado mesmo sem `pendingActionId`, mas exige que o resultado pertença à tarefa atual. Uma regressão separada garante que resultado de tarefa anterior não seja reutilizado.
+- As cinco falhas que constavam como preexistentes em `PROGRESS.md` foram fechadas preservando os contratos reais: `appendAutomationMessage` agora usa chave de thread única por conta e chave de dedupe por mensagem; o cenário de escopo HTTP testa a workflow visível de auto-categorização; a presença esperada usa o nome canônico Lens; os testes de follow-up removem dependência acidental de Mongo para fixtures de Creator; e a checagem de auto-reply agora é exercitada pelo router público-social real na fronteira de despacho. Nenhuma permissão de produção foi ampliada para fazer os testes passarem.
+- A validação do schema confirma índice único parcial `{ userId: 1, systemKey: 1 }` para conversas de sistema e índice não único `{ userId: 1, collabId: 1 }` para conversas normais. `server.ts` chama a rotina de migração/criação dos índices antes de receber tráfego. Isso valida definição e bootstrap no código, não o conteúdo atual do catálogo de índices no Mongo de produção.
+- O auto-reply social consulta consentimento, habilitação global e elegibilidade atual antes do despacho. Testes com serviço/provider simulado verificam que opt-out tardio não envia.
+
+### Validação observada
+
+- `npm --prefix backend run build`: passou.
+- `npm --prefix frontend run build`: passou. Vite reporta import dinâmico/estático de `api.ts` e chunks maiores que 500 kB; sem falha.
+- Regressões do Hub: **57/57 passaram**.
+- Suíte completa `npm --prefix backend test`: **83/83 passaram**.
+- O teste `aiTeamAutomationMessage` verifica o formato dos índices no schema; `aiTeamWorkflowIntegration`, `aiTeamReplyApprovalHttp` e `followupWorkflow` verificam isolamento, autorização e idempotência usando serviços externos simulados. Não houve integração com Mongo de produção nem envio real a email/provider.
+- Há um aviso Mongoose preexistente de índice duplicado para `relationshipId`; não falhou build/test e não é alteração deste escopo.
+- A validação de browser dos seletores não foi executada; o frontend não mudou neste checkpoint e o TypeScript/Vite build passou.
+
+### Liberação e rollback
+
+O sistema já possui `AiTeamPlatformControl.managerChatEnabled` como kill switch global e `User.managerChatEnabledByAdmin` como controle por conta. Para rollback, o administrador pode desabilitar globalmente o Manager Chat; o mecanismo é global, não uma liberação percentual nem uma coorte. A aplicação faz bootstrap dos índices necessários antes de iniciar tráfego. Como não houve acesso ao Mongo de produção nesta validação, o release controlado exige conferir os índices efetivos e logs de startup no primeiro canário antes de ampliar tráfego.
+
+Os logs de execução acrescentados anteriormente continuam guardando resumo de ferramenta/erro, sem conteúdo de e-mail ou endereços; as alterações deste checkpoint não adicionam dados sensíveis a logs. O frontend não sofreu mudanças: o build verifica compilação dos seletores, enquanto validação visual/real de navegador não foi executada neste checkpoint.

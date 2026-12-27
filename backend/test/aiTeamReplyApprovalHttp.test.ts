@@ -106,6 +106,7 @@ test("HTTP confirms and sends an approved Manager inbox reply once through a fak
     action.status = "processing"
     return chat
   })
+  t.mock.method(AiTeamConversation, "updateOne", async () => ({ matchedCount: 1 }))
   t.mock.method(Conversation, "findOne", (filter: any) => {
     assert.equal(String(filter.userId), userId)
     return filter.deletedAt === null
@@ -117,6 +118,9 @@ test("HTTP confirms and sends an approved Manager inbox reply once through a fak
     return { matchedCount: 1 }
   })
   t.mock.method(Message, "aggregate", async () => [])
+  // The reply handler applies a burst guard before dispatch. This fixture has
+  // no recent replies, so keep the guard in the real path and return zero.
+  t.mock.method(Message, "countDocuments", async () => 0)
   t.mock.method(Message, "findOne", (filter: any) => {
     assert.equal(String(filter.conversationId), threadId)
     return query({ _id: new mongoose.Types.ObjectId(lastMessageId), messageId: "<brand-message@sample-brand.example>", references: null })

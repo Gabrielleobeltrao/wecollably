@@ -822,6 +822,7 @@ export type PublicCreatorProfile = {
     url: string
     platform: "youtube" | "tiktok" | "instagram"
     videoId: string
+    caption?: string
     visible: boolean
     verified: boolean
   }>

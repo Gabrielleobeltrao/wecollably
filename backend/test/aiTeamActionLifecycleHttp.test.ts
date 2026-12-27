@@ -24,6 +24,7 @@ test("HTTP confirms an allowed inbox categorization once and persists its result
     settings: AiTeamSettings.findOneAndUpdate,
     chatFind: AiTeamConversation.findOne,
     chatClaim: AiTeamConversation.findOneAndUpdate,
+    chatUpdate: AiTeamConversation.updateOne,
     inboxFind: Conversation.findOne,
     inboxUpdate: Conversation.updateOne,
     categoryExists: InboxCategory.exists,
@@ -85,6 +86,12 @@ test("HTTP confirms an allowed inbox categorization once and persists its result
       action.status = "processing"
       return conversation
     }
+    ;(AiTeamConversation as any).updateOne = async (filter: any, update: any) => {
+      assert.equal(String(filter.userId), userId)
+      assert.equal(String(filter["activeWorkflow.pendingActionId"]), actionId)
+      assert.equal(update.$set["activeWorkflow.status"], "completed")
+      return { matchedCount: 1 }
+    }
     ;(Conversation as any).findOne = () => ({ select() { return this }, lean: async () => ({ _id: new mongoose.Types.ObjectId(threadId), deletedAt: null, status: "open" }) })
     ;(InboxCategory as any).exists = async (filter: any) => {
       assert.equal(String(filter.userId), userId)
@@ -142,6 +149,7 @@ test("HTTP confirms an allowed inbox categorization once and persists its result
     ;(AiTeamSettings as any).findOneAndUpdate = originals.settings
     ;(AiTeamConversation as any).findOne = originals.chatFind
     ;(AiTeamConversation as any).findOneAndUpdate = originals.chatClaim
+    ;(AiTeamConversation as any).updateOne = originals.chatUpdate
     ;(Conversation as any).findOne = originals.inboxFind
     ;(Conversation as any).updateOne = originals.inboxUpdate
     ;(InboxCategory as any).exists = originals.categoryExists

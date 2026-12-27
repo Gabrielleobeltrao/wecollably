@@ -22,7 +22,10 @@ test("HTTP chat controller rejects inbox operations outside focused Collab scope
     inboxFindOne: Conversation.findOne,
     executionFindOne: AiTeamExecution.findOne,
   }
-  let activeScope = "inbox-classifier"
+  // inbox-classifier is intentionally hidden from creator-facing chat, so an
+  // operation check never reveals its narrower permissions. Use the visible
+  // categorization workflow to exercise its read/categorize-only contract.
+  let activeScope = "workflow:inbox-auto-categorize"
   let checkedChatOwner = false
   const app = express()
   app.use(express.json())
@@ -54,8 +57,8 @@ test("HTTP chat controller rejects inbox operations outside focused Collab scope
     assert.ok(address && typeof address !== "string")
     const endpoint = `http://127.0.0.1:${address.port}/manager/conversations/${chatId}/messages`
     const cases = [
-      { scope: "inbox-classifier", operation: "reply" },
-      { scope: "inbox-classifier", operation: "archive" },
+      { scope: "workflow:inbox-auto-categorize", operation: "reply" },
+      { scope: "workflow:inbox-auto-categorize", operation: "archive" },
       { scope: "follow-up-operations-manager", operation: "archive" },
       { scope: "brand-intelligence-manager", operation: "read" },
       { scope: "creator-writing-manager", operation: "read" },
