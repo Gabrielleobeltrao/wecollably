@@ -508,6 +508,7 @@ export function getPendingManagerInteraction(conversation: any): any {
     const laterMessages = recentMessages.slice(searchIndex + 1)
     const laterUserMessages = laterMessages.filter((item: any) => item?.role === "user")
     const originalSendRequest = laterUserMessages.find((item: any) => isExplicitChatSendRequest(String(item?.content || "")))
+    const hasNewCategoryPivot = laterUserMessages.some((item: any) => isNewBrandCategoryLookup(String(item?.content || "")))
     const latestAssistant = [...laterMessages].reverse().find((item: any) => item?.role === "assistant")
     const hasNewUnrelatedStructuredAction = laterMessages.some((item: any) => {
       if (item?.role !== "assistant" || !item?.metadata?.kind) return false
@@ -517,7 +518,7 @@ export function getPendingManagerInteraction(conversation: any): any {
     const wasCancelled = laterUserMessages.some((item: any) => /^(?:cancel|cancelar|cancela|deixa pra la|never mind|nevermind|stop)$/i.test(String(item?.content || "").trim()))
     const savedIds = Array.isArray(searchMessage?.metadata?.availableBrandIds) ? searchMessage.metadata.availableBrandIds : []
     if (originalSendRequest && Number.isFinite(searchAt) && Date.now() - searchAt <= 20 * 60_000
-      && !hasNewUnrelatedStructuredAction && !wasCancelled && savedIds.length) {
+      && !hasNewUnrelatedStructuredAction && !hasNewCategoryPivot && !wasCancelled && savedIds.length) {
       const priorBrands = Array.isArray(searchMessage?.metadata?.brands) ? searchMessage.metadata.brands : []
       const priorBrandIds = [...new Set(savedIds.map((id: unknown) => String(id || "")).filter((id: string) => mongoose.isValidObjectId(id)))]
       if (priorBrandIds.length) return {
@@ -1422,6 +1423,12 @@ function normalizeBrandCategory(value: unknown) {
 function hasBrandCategoryCue(value: unknown) {
   const normalized = normalizeBrandCategory(value)
   return /\b(?:category|categories|categoria|categorias|tag|tags|etiqueta|etiquetas)\b/.test(normalized)
+}
+
+export function isNewBrandCategoryLookup(value: unknown) {
+  const text = String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+  if (!hasBrandCategoryCue(text)) return false
+  return /\b(?:search|find|show|list|look\s+for|browse|discover|again|repeat|another|different|new|other|instead|pesquise|busque|procure|mostre|liste|outra|outro|nova|novo|diferente|repita|de\s+novo)\b/.test(text)
 }
 
 async function resolveBrandCategories(requested: unknown[], prompt: string, fallbackPrompt = "") {
@@ -6805,6 +6812,7 @@ export async function executeCreatorManagerRequest({
   await conversation.save()
   const currentPendingInteraction = getPendingManagerInteraction(conversation)
   const startsOrConfirmsVisibleBrandSend = !chatScopeId
+    && !isNewBrandCategoryLookup(prompt)
     && currentPendingInteraction?.kind === "brand_search_results"
     && (currentPendingInteraction?.brandSendContinuation === true
       ? true
@@ -6861,6 +6869,14 @@ export async function executeCreatorManagerRequest({
     // brands?” question when the saved-tag tool can resolve the set directly.
     plan.action = "find_brands"
   }
+  const newBrandCategoryPivot = isNewBrandCategoryLookup(prompt)
+  if (!explicitCategoryEmailSend && newBrandCategoryPivot) {
+    // A category pivot is a new directory task, even if an older outreach
+    // workflow is still resumable. Never combine old result IDs with a new
+    // category search.
+    plan.action = "find_brands"
+  }
+  if (newBrandCategoryPivot) plan.usePreviousBrandResults = false
   // The phrasing for a history-only brand lookup is unambiguous. Keep this
   // route deterministic even if the planner omits the history flag or chooses
   // a generic answer route; explicit send requests remain on the send path.

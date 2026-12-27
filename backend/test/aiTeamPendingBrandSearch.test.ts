@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { getPendingManagerInteraction } from "../src/services/aiTeamManager.js"
+import { getPendingManagerInteraction, isNewBrandCategoryLookup } from "../src/services/aiTeamManager.js"
 
 const brandId = "507f1f77bcf86cd799439031"
 const recent = () => new Date(Date.now() - 60_000)
@@ -42,4 +42,10 @@ test("Manager does not revive an expired or unrelated brand search task", () => 
     message("user", "Use the template"),
   ] }
   assert.equal(getPendingManagerInteraction(unrelated), null)
+})
+
+test("an explicit category pivot starts a fresh search instead of resuming old outreach results", () => {
+  assert.equal(isNewBrandCategoryLookup("Search again using a different category: Beauty"), true)
+  assert.equal(isNewBrandCategoryLookup("Repete com outra categoria: beleza"), true)
+  assert.equal(isNewBrandCategoryLookup("Use my saved template for all these brands"), false)
 })
