@@ -46,6 +46,18 @@ const AiTeamTaskCheckpointSchema = new Schema({
   nextStep: { type: String, default: "", maxlength: 240 },
   updatedAt: { type: Date, default: Date.now },
 }, { _id: false })
+// Operational task state is server-owned. Recipient addresses stay here (and
+// in pendingActions) only; they are never copied into planner memory.
+const AiTeamTaskOperationalStateSchema = new Schema({
+  stage: { type: String, default: "understanding", maxlength: 60 },
+  brandIds: { type: [Schema.Types.ObjectId], ref: "Brand", default: [] },
+  templateId: { type: Schema.Types.ObjectId, default: null },
+  objective: { type: String, default: "", maxlength: 800 },
+  writingMode: { type: String, enum: ["unspecified", "saved_template", "ai_personalized", "manual"], default: "unspecified" },
+  recipients: { type: [String], default: [] },
+  recipientCount: { type: Number, min: 0, default: 0 },
+  updatedAt: { type: Date, default: Date.now },
+}, { _id: false })
 const AiTeamHubTaskMemorySchema = new Schema({
   taskId: { type: String, default: null, maxlength: 48 },
   status: { type: String, enum: ["active", "awaiting_user", "ready", "completed"], default: "active" },
@@ -69,6 +81,7 @@ const AiTeamActiveWorkflowSchema = new Schema({
   objective: { type: String, default: "", maxlength: 400 },
   interactionKind: { type: String, default: null, maxlength: 60 },
   pendingActionId: { type: String, default: null, maxlength: 48 },
+  operationalState: { type: AiTeamTaskOperationalStateSchema, default: null },
   // Canonical conversational checkpoint for this task. It can help resume
   // intent, but only pendingActions authorize writes or sends.
   checkpoint: { type: AiTeamTaskCheckpointSchema, default: null },
@@ -121,6 +134,7 @@ const AiTeamPendingActionSchema = new Schema({
   brandSendTemplateId: { type: Schema.Types.ObjectId, default: null },
   brandSendTemplateUpdatedAt: { type: Date, default: null },
   brandSendTemplateName: { type: String, default: null, maxlength: 120 },
+  brandSendWritingMode: { type: String, enum: ["unspecified", "saved_template", "ai_personalized", "manual", null], default: null },
   brandSendAllContacts: { type: Boolean, default: false },
   brandSendBatchItems: { type: [AiTeamBrandSendBatchItemSchema], default: [] },
   brandSendUnavailableNames: { type: [String], default: [] },

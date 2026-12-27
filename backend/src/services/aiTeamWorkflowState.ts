@@ -21,6 +21,7 @@ export type AiTeamActiveWorkflow = {
   interactionKind: string | null
   pendingActionId: string | null
   checkpoint?: AiTeamTaskCheckpoint | null
+  operationalState?: AiTeamTaskOperationalState | null
   lastExecutionId: unknown
   lastErrorCode: string | null
   startedAt: Date
@@ -37,6 +38,105 @@ export type AiTeamTaskCheckpoint = {
   openQuestions: Array<{ key: string; question: string }>
   nextStep: string
   updatedAt: Date
+}
+
+export type AiTeamTaskOperationalState = {
+  stage: string
+  brandIds: string[]
+  templateId: string | null
+  objective: string
+  writingMode: "unspecified" | "saved_template" | "ai_personalized" | "manual"
+  /** Server-only values; never copy this into model context or API DTOs. */
+  recipients: string[]
+  recipientCount: number
+  updatedAt: Date
+}
+
+const completedInteractionKinds = new Set([
+  "brand_email_sent", "brand_email_batch_sent", "creator_template_change_decision", "manager_confirmation_decision",
+])
+
+/** Normalize task operation state from trusted pending-action data. */
+export function mergeAiTeamTaskOperationalState(
+  prior: Partial<AiTeamTaskOperationalState> | null | undefined,
+  input: { action?: unknown; objective?: unknown; metadata?: any; pendingAction?: any; now?: Date } = {},
+): AiTeamTaskOperationalState {
+  const metadata = input.metadata && typeof input.metadata === "object" ? input.metadata : {}
+  const pending = input.pendingAction && typeof input.pendingAction === "object" ? input.pendingAction : {}
+  const ids = new Set<string>()
+  const addId = (value: unknown) => {
+    const id = String(value || "").trim()
+    if (/^[a-f\d]{24}$/i.test(id)) ids.add(id)
+  }
+  for (const value of Array.isArray(prior?.brandIds) ? prior.brandIds : []) addId(value)
+  // Normalize legacy singular `brandId` and current plural `brandIds` at the
+  // persistence boundary so downstream workflow code has one canonical shape.
+  addId(pending.brandId)
+  for (const value of Array.isArray(pending.brandIds) ? pending.brandIds : []) addId(value)
+  for (const item of Array.isArray(pending.brandSendBatchItems) ? pending.brandSendBatchItems : []) addId(item?.brandId)
+  addId(metadata.brandId)
+  for (const value of Array.isArray(metadata.brandIds) ? metadata.brandIds : []) addId(value)
+  for (const item of Array.isArray(metadata.sentBrands) ? metadata.sentBrands : []) addId(item?.brandId)
+
+  const recipientSource = Array.isArray(pending.brandSendContactEmails) && pending.brandSendContactEmails.length
+    ? pending.brandSendContactEmails
+    : (Array.isArray(pending.brandSendBatchItems) ? pending.brandSendBatchItems.flatMap((item: any) => item?.eligibleContactEmails || []) : [])
+  const recipients: string[] = recipientSource.length
+    ? Array.from(new Set<string>(recipientSource.map((value: unknown) => String(value || "").trim().toLowerCase()).filter((value: string) => Boolean(value)))).slice(0, 300)
+    : (prior?.recipients || []).map((value: unknown) => String(value || "")).slice(0, 300)
+  const kind = String(metadata.kind || "")
+  const explicitStage = String(metadata.workflowStage || "").trim().slice(0, 60)
+  let stage = explicitStage || String(prior?.stage || "understanding")
+  if (kind === "brand_send_clarification") {
+    const field = String(metadata.field || "details")
+    stage = field === "brand" || field === "brands" ? "brand_selection"
+      : field === "goal" ? "objective" : field === "template" ? "writing_mode" : "details"
+  } else if (kind === "brand_send_contact_picker") stage = "recipient_selection"
+  else if (completedInteractionKinds.has(kind)) stage = "completed"
+  else if (kind === "creator_template_change") stage = "confirmation"
+
+  const rawTemplateId = pending.brandSendTemplateId || pending.templateId || metadata.templateId || prior?.templateId || null
+  const templateId = /^[a-f\d]{24}$/i.test(String(rawTemplateId || "")) ? String(rawTemplateId) : null
+  const hasManualMessage = Boolean(String(pending.brandSendManualBody || "").trim())
+  const explicitWritingMode = String(pending.brandSendWritingMode || metadata.writingMode || "")
+  const writingMode = ["saved_template", "ai_personalized", "manual", "unspecified"].includes(explicitWritingMode)
+    ? explicitWritingMode as AiTeamTaskOperationalState["writingMode"]
+    : hasManualMessage ? "manual"
+    : templateId || pending.brandSendTemplateName ? "saved_template"
+      : prior?.writingMode || "unspecified"
+  const objective = String(pending.brandSendGoal || metadata.objective || input.objective || prior?.objective || "").trim().slice(0, 800)
+  return {
+    stage,
+    brandIds: [...ids].slice(0, 300),
+    templateId,
+    objective,
+    writingMode,
+    recipients,
+    recipientCount: Math.max(recipients.length, Number(pending.brandSendRecipientCount || prior?.recipientCount || 0) || 0),
+    updatedAt: input.now || new Date(),
+  }
+}
+
+/** Resume task context while dropping expired execution authority. */
+export function restorePausedAiTeamWorkflow(
+  savedTask: Partial<AiTeamActiveWorkflow>,
+  pendingActionValid: boolean,
+  now = new Date(),
+): Partial<AiTeamActiveWorkflow> {
+  const expiredConfirmation = Boolean(savedTask.pendingActionId && !pendingActionValid)
+  return {
+    ...savedTask,
+    status: savedTask.pendingActionId && pendingActionValid
+      ? "awaiting_confirmation"
+      : savedTask.interactionKind && !expiredConfirmation ? "awaiting_input" : "active",
+    pendingActionId: expiredConfirmation ? null : savedTask.pendingActionId || null,
+    interactionKind: expiredConfirmation ? null : savedTask.interactionKind || null,
+    operationalState: expiredConfirmation
+      ? { ...(savedTask.operationalState || {}), stage: "confirmation_recreate", updatedAt: now } as AiTeamTaskOperationalState
+      : savedTask.operationalState || null,
+    resumeRequested: true,
+    updatedAt: now,
+  }
 }
 
 export function workflowChecklist(action: unknown, status: AiTeamWorkflowStatus, metadata: any = {}) {
@@ -132,6 +232,10 @@ export function transitionAiTeamWorkflow(input: {
   const currentIsWaiting = current?.status === "awaiting_input"
     || current?.status === "awaiting_confirmation"
     || current?.status === "active"
+    // A failed or blocked attempt is not proof that the user's task is done.
+    // Keep its checkpoint available for a retry or a follow-up explanation.
+    || (current?.status === "failed" || current?.status === "blocked")
+      && current?.operationalState?.stage !== "completed"
     // A paused workflow only becomes the current task when the router chose
     // resume_paused. In that explicit path, retain its task ID and checkpoint.
     || Boolean(input.resumeTask && current?.status === "paused")
@@ -163,11 +267,20 @@ export function transitionAiTeamWorkflow(input: {
     "inbox_thread_preview",
   ])
   let status: AiTeamWorkflowStatus
+  const disposition = String(metadata.workflowDisposition || "")
   if (isAiTeamWorkflowCancellation(input.prompt) && !inputKinds.has(interactionKind || "")) status = "cancelled"
+  else if (["active", "awaiting_input", "awaiting_confirmation", "completed", "paused"].includes(disposition)) status = disposition as AiTeamWorkflowStatus
   else if ((pendingActionId && metadata.pendingAction?.status === "pending") || confirmationKinds.has(interactionKind || "")) status = "awaiting_confirmation"
   else if (inputKinds.has(interactionKind || "")) status = "awaiting_input"
   else if (input.executionStatus === "failed") status = "failed"
   else if (input.executionStatus === "blocked") status = "blocked"
+  else if (input.executionStatus === "partial") status = "active"
+  else if (completedInteractionKinds.has(interactionKind || "")) status = "completed"
+  // A successful turn does not prove that the multi-step user task finished.
+  // Preserve an open operational stage across side questions and non-terminal
+  // answers; only explicit terminal results close it.
+  else if (sameTask && current?.operationalState?.stage && current.operationalState.stage !== "completed"
+    && (action === "answer" || action === "clarify" || action === String(current.action || ""))) status = current.status || "active"
   else status = "completed"
 
   const objective = sameTask && current?.objective
@@ -183,6 +296,7 @@ export function transitionAiTeamWorkflow(input: {
     interactionKind: status === "awaiting_input" || status === "awaiting_confirmation" ? interactionKind : null,
     pendingActionId: status === "awaiting_input" || status === "awaiting_confirmation" ? pendingActionId : null,
     checkpoint: sameTask && current?.checkpoint ? current.checkpoint : null,
+    operationalState: sameTask && current?.operationalState ? current.operationalState : null,
     lastExecutionId: input.executionId || null,
     lastErrorCode: status === "failed" || status === "blocked" ? String(input.errorCode || "ai_execution_failed").slice(0, 100) : null,
     startedAt: sameTask && current?.startedAt ? new Date(current.startedAt) : now,
@@ -209,6 +323,7 @@ export function buildAiTeamTaskCheckpoint(
   proposedMemory?: Record<string, any> | null,
   priorCheckpoint?: Partial<AiTeamTaskCheckpoint> | null,
   now = new Date(),
+  explicitDecisionUpdates: string[] = [],
 ): AiTeamTaskCheckpoint | null {
   if (!workflow?.taskId || !workflow.objective) return null
   const sameTaskProposal = proposedMemory
@@ -227,7 +342,7 @@ export function buildAiTeamTaskCheckpoint(
   for (const item of Array.isArray(sameTaskProposal?.decisions) ? sameTaskProposal.decisions : []) {
     const key = String(item?.key || "").trim().slice(0, 60)
     const value = String(item?.value || "").trim().slice(0, 180)
-    if (key && value) decisions.set(key, { key, value })
+    if (key && value && (!decisions.has(key) || explicitDecisionUpdates.includes(key))) decisions.set(key, { key, value })
   }
   const proposedQuestions = Array.isArray(sameTaskProposal?.openQuestions) ? sameTaskProposal.openQuestions : []
   const priorQuestions = Array.isArray(sameTaskPrior?.openQuestions) ? sameTaskPrior.openQuestions : []
@@ -241,7 +356,11 @@ export function buildAiTeamTaskCheckpoint(
   })
   return {
     taskId: String(workflow.taskId).slice(0, 48),
-    objective: cleanSummary(sameTaskProposal?.objective || sameTaskPrior?.objective || workflow.objective),
+    objective: cleanSummary(
+      sameTaskPrior?.objective && !explicitDecisionUpdates.includes("objective")
+        ? sameTaskPrior.objective
+        : sameTaskProposal?.objective || sameTaskPrior?.objective || workflow.objective,
+    ),
     decisions: [...decisions.values()].slice(-8),
     openQuestions,
     nextStep: String(sameTaskProposal?.nextStep || sameTaskPrior?.nextStep || "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 240),
@@ -261,7 +380,10 @@ export function aiTeamWorkflowMemory(
   const sameTaskMemory = canonical || (savedMemory && (!savedMemory.taskId || String(savedMemory.taskId) === String(workflow.taskId)) ? savedMemory : null)
   return {
     taskId: String(workflow.taskId || "").slice(0, 48) || null,
-    status: workflow.status === "completed" || workflow.status === "cancelled" || workflow.status === "failed" || workflow.status === "blocked" || workflow.status === "superseded"
+    // Failed/blocked describes the last execution attempt, not the task's
+    // conversational lifecycle. Keep that distinction so the Hub can recover
+    // the same task instead of rendering its memory as completed.
+    status: workflow.status === "completed" || workflow.status === "cancelled" || workflow.status === "superseded"
       ? "completed" as const
       : awaiting ? "awaiting_user" as const : "active" as const,
     domain: String(workflow.domain || "other").slice(0, 40),
@@ -272,6 +394,10 @@ export function aiTeamWorkflowMemory(
       : awaiting && workflow.interactionKind
         ? [{ key: String(workflow.interactionKind).replace(/[^a-z0-9_]/gi, "_").slice(0, 60), question: "Continue the pending workflow using the latest user response." }]
       : [],
-    nextStep: String(sameTaskMemory?.nextStep || (awaiting ? "Resolve the current question or confirmation, then continue this task." : workflow.status === "active" ? "Continue the current task." : "")).slice(0, 240),
+    nextStep: String(sameTaskMemory?.nextStep || (awaiting
+      ? "Resolve the current question or confirmation, then continue this task."
+      : ["active", "failed", "blocked"].includes(String(workflow.status))
+        ? "Continue or retry the current task after addressing the last execution result."
+        : "")).slice(0, 240),
   }
 }

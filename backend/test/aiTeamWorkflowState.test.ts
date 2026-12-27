@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { aiTeamWorkflowMemory, buildAiTeamTaskCheckpoint, transitionAiTeamWorkflow } from "../src/services/aiTeamWorkflowState.js"
+import { aiTeamWorkflowMemory, buildAiTeamTaskCheckpoint, mergeAiTeamTaskOperationalState, restorePausedAiTeamWorkflow, transitionAiTeamWorkflow } from "../src/services/aiTeamWorkflowState.js"
 
 const fixedNow = new Date("2026-12-26T12:00:00.000Z")
 
@@ -125,7 +125,35 @@ test("failed tasks keep a stable error checkpoint but never imply authorization"
   }).workflow
   assert.equal(failed.status, "failed")
   assert.equal(failed.lastErrorCode, "provider_timeout")
-  assert.equal(aiTeamWorkflowMemory(failed)?.nextStep, "")
+  assert.match(aiTeamWorkflowMemory(failed)?.nextStep || "", /retry the current task/i)
+})
+
+test("failed execution remains resumable and its task memory is not marked completed", () => {
+  const failed = transitionAiTeamWorkflow({
+    prompt: "Prepare a pitch and send it after review",
+    action: "send_brand_email",
+    executionStatus: "failed",
+    errorCode: "provider_timeout",
+    metadata: null,
+    now: fixedNow,
+  }).workflow
+  failed.operationalState = mergeAiTeamTaskOperationalState(null, {
+    objective: failed.objective,
+    metadata: { workflowStage: "message" },
+    now: fixedNow,
+  })
+  const retry = transitionAiTeamWorkflow({
+    current: failed,
+    prompt: "Tente novamente",
+    action: "send_brand_email",
+    executionStatus: "succeeded",
+    metadata: { kind: "brand_send_contact_picker", pendingActionId: "fresh-action" },
+    now: new Date(fixedNow.getTime() + 1000),
+  }).workflow
+  assert.equal(retry.taskId, failed.taskId)
+  assert.equal(retry.status, "awaiting_input")
+  assert.equal(aiTeamWorkflowMemory(failed)?.status, "active")
+  assert.equal(aiTeamWorkflowMemory(failed)?.taskId, failed.taskId)
 })
 
 test("canonical task checkpoint retains decisions and open questions across turns", () => {
@@ -162,6 +190,95 @@ test("canonical task checkpoint retains decisions and open questions across turn
   assert.equal(nextCheckpoint?.decisions.find((item) => item.key === "goal")?.value, "Pitch organic posts")
   assert.equal(nextCheckpoint?.decisions.find((item) => item.key === "writing_mode")?.value, "personalized pitch per contact")
   assert.equal(nextCheckpoint?.openQuestions[0]?.key, "recipients")
+})
+
+test("saved decisions are stable unless a trusted explicit update names the decision", () => {
+  const workflow = transitionAiTeamWorkflow({ prompt: "Prepare outreach", action: "send_brand_email", executionStatus: "succeeded", metadata: { kind: "brand_send_clarification", field: "template" }, now: fixedNow }).workflow
+  const prior = buildAiTeamTaskCheckpoint(workflow, {
+    taskId: workflow.taskId,
+    decisions: [{ key: "objective", value: "Pitch organic content" }, { key: "brand", value: "Northstar" }],
+  })
+  const unchanged = buildAiTeamTaskCheckpoint(workflow, {
+    taskId: workflow.taskId,
+    decisions: [{ key: "objective", value: "Generic unrelated planner guess" }, { key: "brand", value: "Another brand" }],
+  }, prior)
+  assert.equal(unchanged?.decisions.find((item) => item.key === "objective")?.value, "Pitch organic content")
+  assert.equal(unchanged?.decisions.find((item) => item.key === "brand")?.value, "Northstar")
+  const explicitlyChanged = buildAiTeamTaskCheckpoint(workflow, {
+    taskId: workflow.taskId,
+    decisions: [{ key: "brand", value: "Another brand" }],
+  }, prior, new Date(fixedNow.getTime() + 1000), ["brand"])
+  assert.equal(explicitlyChanged?.decisions.find((item) => item.key === "brand")?.value, "Another brand")
+})
+
+test("operational state normalizes brand/brands and persists the outreach fields", () => {
+  const state = mergeAiTeamTaskOperationalState(null, {
+    objective: "Pitch a product launch",
+    metadata: { kind: "brand_send_contact_picker", brandId: "aaaaaaaaaaaaaaaaaaaaaaaa" },
+    pendingAction: {
+      brandIds: ["bbbbbbbbbbbbbbbbbbbbbbbb"],
+      brandSendTemplateId: "cccccccccccccccccccccccc",
+      brandSendGoal: "Pitch a product launch",
+      brandSendBatchItems: [{ brandId: "dddddddddddddddddddddddd", eligibleContactEmails: ["one@example.com", "two@example.com"] }],
+    },
+    now: fixedNow,
+  })
+  assert.deepEqual(state.brandIds.sort(), ["aaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbb", "dddddddddddddddddddddddd"])
+  assert.equal(state.templateId, "cccccccccccccccccccccccc")
+  assert.equal(state.objective, "Pitch a product launch")
+  assert.equal(state.stage, "recipient_selection")
+  assert.equal(state.writingMode, "saved_template")
+  assert.deepEqual(state.recipients, ["one@example.com", "two@example.com"])
+  assert.equal(state.recipientCount, 2)
+})
+
+test("successful side answer does not complete an unfinished workflow", () => {
+  const current = transitionAiTeamWorkflow({
+    prompt: "Draft and send a pitch after I pick a recipient",
+    action: "send_brand_email_batch",
+    executionStatus: "succeeded",
+    metadata: { kind: "brand_send_contact_picker", pendingAction: { actionId: "action-stage", status: "pending" } },
+    now: fixedNow,
+  }).workflow
+  current.operationalState = mergeAiTeamTaskOperationalState(null, { metadata: { kind: "brand_send_contact_picker" }, objective: current.objective, now: fixedNow })
+  const next = transitionAiTeamWorkflow({
+    current,
+    prompt: "Quick question: what day is it?",
+    action: "answer",
+    executionStatus: "succeeded",
+    metadata: null,
+    now: new Date(fixedNow.getTime() + 1000),
+  }).workflow
+  assert.equal(next.taskId, current.taskId)
+  assert.equal(next.status, "awaiting_confirmation")
+  assert.equal(next.operationalState?.stage, "recipient_selection")
+})
+
+test("partial execution remains open instead of being marked completed", () => {
+  const partial = transitionAiTeamWorkflow({
+    prompt: "Send the approved batch",
+    action: "send_brand_email_batch",
+    executionStatus: "partial",
+    metadata: { kind: "brand_email_batch_sent" },
+    now: fixedNow,
+  }).workflow
+  assert.equal(partial.status, "active")
+  assert.notEqual(partial.completedAt, fixedNow)
+})
+
+test("expired confirmation resumes context but drops the old action authorization", () => {
+  const paused = {
+    taskId: "task-expired", status: "paused" as const, domain: "brand_outreach", action: "send_brand_email",
+    objective: "Pitch Northstar about a paid campaign", pendingActionId: "old-action", interactionKind: "brand_send_contact_picker",
+    operationalState: { stage: "confirmation", brandIds: ["aaaaaaaaaaaaaaaaaaaaaaaa"], templateId: null, objective: "Pitch Northstar about a paid campaign", writingMode: "ai_personalized" as const, recipients: ["creator@example.com"], recipientCount: 1, updatedAt: fixedNow },
+  }
+  const resumed = restorePausedAiTeamWorkflow(paused, false, new Date(fixedNow.getTime() + 1000))
+  assert.equal(resumed.taskId, paused.taskId)
+  assert.equal(resumed.status, "active")
+  assert.equal(resumed.pendingActionId, null)
+  assert.equal(resumed.operationalState?.stage, "confirmation_recreate")
+  assert.deepEqual(resumed.operationalState?.brandIds, paused.operationalState.brandIds)
+  assert.deepEqual(resumed.operationalState?.recipients, paused.operationalState.recipients)
 })
 
 test("checkpoint data never crosses into a new task or another task id", () => {
