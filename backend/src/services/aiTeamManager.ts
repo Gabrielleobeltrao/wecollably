@@ -256,6 +256,7 @@ function selectedTemplateIdFrom(conversation: any, context: ManagerContext = {})
   const messages: any[] = Array.isArray(conversation?.messages) ? conversation.messages : []
   const last = messages[messages.length - 1]
   const previous = messages[messages.length - 2]
+  if (conversation?.__aiTeamTaskScope?.allowHistoricalRecovery === false) return ""
   const pending = previous?.role === "assistant" && last?.role === "user" && previous?.metadata?.kind === "creator_template_detail"
     ? String(previous.metadata?.template?.id || "")
     : ""
@@ -434,22 +435,37 @@ function buildTextChoiceMetadata(input: { choiceTitle?: unknown; choiceHint?: un
 }
 
 export function getPendingManagerInteraction(conversation: any): any {
+  if (conversation?.__aiTeamTaskScope?.allowHistoricalRecovery === false) return null
   const messages: any[] = Array.isArray(conversation?.messages) ? conversation.messages : []
   const lastMessage = messages[messages.length - 1]
   const directPreviousMessage = messages[messages.length - 2]
   if (lastMessage?.role !== "user") return null
   const activeWorkflow = conversation?.activeWorkflow || {}
+  const activeTaskId = String(activeWorkflow.taskId || "")
+  const activeActionId = String(activeWorkflow.pendingActionId || "")
   const isResumingPausedTask = activeWorkflow.resumeRequested === true
-  const matchesResumedTask = (item: any) => item?.role === "assistant"
-    && (String(item?.metadata?.workflowTaskId || "") === String(activeWorkflow.taskId || "")
-      || (activeWorkflow.pendingActionId && String(item?.metadata?.pendingActionId || item?.metadata?.pendingAction?.actionId || "") === String(activeWorkflow.pendingActionId)))
+  const matchesActiveTaskAndAction = (item: any) => {
+    if (item?.role !== "assistant") return false
+    const metadata = item?.metadata || {}
+    const itemTaskId = String(metadata.workflowTaskId || "")
+    const itemActionId = String(metadata.pendingActionId || metadata.pendingAction?.actionId || "")
+    if (activeTaskId && itemTaskId && itemTaskId !== activeTaskId) return false
+    if (activeActionId && itemActionId !== activeActionId) return false
+    if (activeTaskId && itemActionId && !activeActionId) return false
+    if (activeTaskId && !itemTaskId && (!activeActionId || itemActionId !== activeActionId)) return false
+    if (itemActionId) {
+      const action = (conversation?.pendingActions || []).find((entry: any) => String(entry?.actionId || "") === itemActionId)
+      const ownerTaskId = String(action?.workflowTaskId || "")
+      if (ownerTaskId && activeTaskId && ownerTaskId !== activeTaskId) return false
+    }
+    return true
+  }
   const directPreviousAssistant = directPreviousMessage?.role === "assistant" ? directPreviousMessage : null
   const recoverableStatuses = ["active", "awaiting_input", "awaiting_confirmation", "paused"]
-  const taskHasPendingInteraction = recoverableStatuses.includes(String(activeWorkflow.status || ""))
-    && Boolean(activeWorkflow.taskId)
+  const taskHasPendingInteraction = recoverableStatuses.includes(String(activeWorkflow.status || "")) && Boolean(activeTaskId)
   const previousMessage = isResumingPausedTask || taskHasPendingInteraction
-    ? (matchesResumedTask(directPreviousAssistant) ? directPreviousAssistant : [...messages].reverse().find((item) => {
-      if (!matchesResumedTask(item)) return false
+    ? (matchesActiveTaskAndAction(directPreviousAssistant) ? directPreviousAssistant : [...messages].reverse().find((item) => {
+      if (!matchesActiveTaskAndAction(item)) return false
       const itemKind = String(item?.metadata?.kind || "")
       return itemKind === "brand_send_clarification"
         || itemKind === "brand_send_contact_picker"
@@ -479,7 +495,8 @@ export function getPendingManagerInteraction(conversation: any): any {
     if (pendingActionId && pendingTask) return {
       kind: "brand_send_clarification",
       assistantQuestion: String(previousMessage.content || "").slice(0, 900),
-      field: ["brand", "goal", "template"].includes(String(metadata.field)) ? String(metadata.field) : "details",
+      field: ["brand", "brands"].includes(String(metadata.field)) ? "brand"
+        : ["goal", "template"].includes(String(metadata.field)) ? String(metadata.field) : "details",
       pendingActionId,
       originalRequest: redactEmailAddresses(pendingTask?.brandSendOriginalPrompt || "").slice(0, 1200),
       brandNames: (pendingTask?.brandSendBrandNames || []).map((name: unknown) => String(name).slice(0, 160)),
@@ -500,6 +517,9 @@ export function getPendingManagerInteraction(conversation: any): any {
     const pendingActionId = String(metadata.pendingAction?.actionId || "")
     const pending = (conversation.pendingActions || []).find((item: any) => String(item.actionId || "") === pendingActionId
       && ["pending", "expired"].includes(String(item.status || "")))
+    const metadataTaskId = String(metadata.workflowTaskId || "")
+    if ((pending?.workflowTaskId && activeTaskId && String(pending.workflowTaskId) !== activeTaskId)
+      || (metadataTaskId && activeTaskId && metadataTaskId !== activeTaskId)) return null
     const expiresAt = new Date(pending?.expiresAt || metadata.pendingAction?.expiresAt || 0).getTime()
     if (pending && Number.isFinite(expiresAt)) return {
       kind: String(metadata.kind),
@@ -570,7 +590,7 @@ export function getPendingManagerInteraction(conversation: any): any {
   // Only restore it when the user has explicitly asked to send after that
   // search, and only for a short window. The eventual send handler re-queries
   // brand visibility, contact eligibility, permissions, and quotas.
-  const recentMessages = messages.slice(-16)
+  const recentMessages = activeTaskId ? [] : messages.slice(-16)
   const searchIndex = [...recentMessages].map((item: any, index: number) => ({ item, index }))
     .reverse()
     .find(({ item }: any) => item?.role === "assistant" && item?.metadata?.kind === "brand_search_results")?.index
@@ -608,7 +628,7 @@ export function getPendingManagerInteraction(conversation: any): any {
   // after a creator asks to contact search results. Preserve that bounded
   // intent across the answer (including “use my saved templates”) instead of
   // losing the selected brands and asking the same question again.
-  if (/\b(?:send|email)\s+(?:it\s+)?now\??|\b(?:enviar|mande|manda|disparar)\s+(?:agora|isso)\??/i.test(String(previousMessage.content || ""))) {
+  if (!activeTaskId && /\b(?:send|email)\s+(?:it\s+)?now\??|\b(?:enviar|mande|manda|disparar)\s+(?:agora|isso)\??/i.test(String(previousMessage.content || ""))) {
     const priorUser = messages[messages.length - 3]
     const priorUserRequest = priorUser?.role === "user" ? String(priorUser.content || "") : ""
     if (isExplicitChatSendRequest(priorUserRequest)) {
@@ -1981,7 +2001,11 @@ function buildBrandSendClarification({ language, missing, actionId, templateName
     : language === "pt"
       ? "qual template inicial salvo devo usar ou se prefere que o Pitch Writer crie um pitch personalizado para cada marca (não encontrei o template com esse nome)"
       : "which saved initial template to use or whether you want Pitch Writer to create a personalized pitch for each brand (I couldn't find a template with that name)")
-  const metadata: Record<string, any> = { kind: "brand_send_clarification", field: nextMissing[0] || "details", pendingActionId: actionId }
+  const metadata: Record<string, any> = {
+    kind: "brand_send_clarification",
+    field: nextMissing[0] === "brands" ? "brand" : nextMissing[0] || "details",
+    pendingActionId: actionId,
+  }
   if (nextMissing.includes("template") && templateNames.length) {
     const options = [
       ...templateNames.slice(0, 7).map((name) => ({
@@ -7497,7 +7521,9 @@ export async function executeCreatorManagerRequest({
   const allowedLegacyActionId = decision === "resume_paused" || decision === "continue_current"
     ? String(conversation.activeWorkflow?.pendingActionId || "")
     : ""
-  conversation = scopeAiTeamConversationToTask(conversation, handlerTaskId, allowedLegacyActionId ? [allowedLegacyActionId] : [])
+  conversation = scopeAiTeamConversationToTask(conversation, handlerTaskId, allowedLegacyActionId ? [allowedLegacyActionId] : [], {
+    allowHistoricalRecovery: decision !== "start_new" && decision !== "none",
+  })
   const stateTaskId = String((context.operationalState as any)?.taskId || "")
   if (decision !== "resume_paused" && decision !== "continue_current") context = { ...context, operationalState: null }
   else if (stateTaskId && stateTaskId !== handlerTaskId) context = { ...context, operationalState: null }

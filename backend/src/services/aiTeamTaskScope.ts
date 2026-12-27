@@ -7,6 +7,7 @@ export function scopeAiTeamConversationToTask<T extends object>(
   conversation: T,
   taskId: string,
   legacyActionIds: readonly string[] = [],
+  options: { allowHistoricalRecovery?: boolean } = {},
 ): T {
   const normalizedTaskId = String(taskId || "").trim()
   const legacyIds = new Set(legacyActionIds.map(String).filter(Boolean))
@@ -46,6 +47,9 @@ export function scopeAiTeamConversationToTask<T extends object>(
 
   return new Proxy(conversation, {
     get(target, property, receiver) {
+      if (property === "__aiTeamTaskScope") {
+        return { taskId: normalizedTaskId, allowHistoricalRecovery: options.allowHistoricalRecovery !== false }
+      }
       if (property === "pendingActions") return scopedActionsView
       if (property === "save") {
         return async (...args: unknown[]) => {

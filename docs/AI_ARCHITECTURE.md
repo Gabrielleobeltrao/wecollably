@@ -46,3 +46,31 @@ cd backend && npx tsx --test test/aiTeamWorkflowState.test.ts test/aiTeamAgentLo
 ```
 
 Antes de alterar uma permissão ou efeito externo, confira o handler/serviço correspondente e os testes do domínio. Este documento descreve o código atual; ele não substitui a validação dos contratos e das configurações de runtime.
+
+## Checkpoint de validação V1 (2026-12-27)
+
+### Correções deste checkpoint
+
+- A visão de conversa entregue aos handlers contém um marcador interno do limite de tarefa. Em `start_new` e `none`, helpers que tentam recuperar uma interação ou um template pelo histórico não podem fazê-lo. A busca de resultados de marca legada também fica desabilitada quando há uma tarefa ativa sem uma interação vinculada válida. O histórico continua armazenado e disponível para conversa/UI; ele não é fonte de seleção operacional para uma tarefa nova.
+- `getPendingManagerInteraction` valida a tarefa e a ação juntas. Ao atravessar uma pergunta paralela, procura a última mensagem assistente compatível com `activeWorkflow.taskId` e `pendingActionId`; exige que a ação persistida não pertença a outra tarefa. Metadados antigos de confirmação de template também são rejeitados quando tarefa/ação não coincidem.
+- `brands` é alias de entrada somente: a forma canônica persistida e retornada na interação é `brand`. Isso mantém compatibilidade com conversas legadas sem propagar ambiguidade aos seletores.
+- O teste de reply HTTP usa o handler real e provider falso. Seu fixture agora simula a consulta do limitador de burst e a atualização do estado do workflow; confirmou a primeira entrega e o replay idempotente sem segundo envio.
+
+### Validação observada
+
+- `npm --prefix backend run build`: passou.
+- `npm --prefix frontend run build`: passou. Permanecem avisos do Vite sobre import dinâmico/estático de `api.ts` e tamanho de chunks; nenhum impediu o build.
+- O conjunto direcionado de regressões Hub passou: **47/47**.
+- A suíte inteira `npm --prefix backend test` terminou em **75/80**, com cinco falhas. A comparação foi executada contra o pai de `f1286de` (`5cc78a5`): antes destas alterações, as seis falhas já existiam; a falha do teste HTTP de reply foi eliminada ao completar o fixture, e as outras cinco permanecem iguais:
+  1. `aiTeamAutomationMessage.test.ts` importa `appendAutomationMessage`, que não é exportado pelo Manager.
+  2. `aiTeamChatScopeHttp.test.ts` espera `manager_chat_scope_action_forbidden`, mas a requisição é rejeitada antes com `manager_chat_scope_unavailable`.
+  3. `aiTeamPresence.test.ts` espera o creator “Bia”, mas o resultado atual é “Lens”.
+  4. `followupWorkflow.test.ts` expira aguardando `talentrelationships.aggregate()` porque não há Mongo conectado no ambiente de teste.
+  5. `managerAutoReplyDispatch.test.ts` espera duas leituras de settings, mas observa zero.
+- As cinco falhas são anteriores a este checkpoint, mas a suíte vermelha impede afirmar liberação pronta. O teste com timeout precisa de ambiente Mongo antes de ser considerado validado; o descompasso de escopo também deve ser reconciliado com o contrato de autorização antes da liberação. Portanto, o status desta V1 é **NO-GO** até resolver/revalidar essas falhas.
+
+### Liberação e rollback
+
+O sistema já possui `AiTeamPlatformControl.managerChatEnabled` como kill switch global e `User.managerChatEnabledByAdmin` como controle por conta. Para rollback, o administrador pode desabilitar globalmente o Manager Chat; a mudança não faz deploy nem afeta outros recursos fora do Hub. O mecanismo é global, não uma liberação percentual nem uma coorte. Não há migração de schema ou índice neste checkpoint. A versão deve ser publicada manualmente somente depois de uma execução verde da suíte completa e uma verificação em ambiente Mongo compatível.
+
+Os logs de execução acrescentados anteriormente continuam guardando resumo de ferramenta/erro, sem conteúdo de e-mail ou endereços; as alterações deste checkpoint não adicionam dados sensíveis a logs. O frontend não sofreu mudanças: o build verifica compilação dos seletores, enquanto validação visual/real de navegador não foi executada neste checkpoint.

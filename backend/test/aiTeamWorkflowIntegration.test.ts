@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { getPendingManagerInteraction, normalizeManagerRouterOutput, sanitizePendingInteractionForPlanner } from "../src/services/aiTeamManager.js"
 import { mergeAiTeamTaskOperationalState } from "../src/services/aiTeamWorkflowState.js"
+import { scopeAiTeamConversationToTask } from "../src/services/aiTeamTaskScope.js"
 
 const brandId = "507f1f77bcf86cd799439031"
 const templateId = "507f1f77bcf86cd799439032"
@@ -89,6 +90,40 @@ test("recipient-policy text choice survives a side question and remains task-sco
   assert.equal(interaction?.pendingActionId, actionId)
   assert.equal(interaction?.field, "details")
   assert.deepEqual(interaction?.choiceOptions, [{ label: "All eligible", value: "all_eligible_contacts" }])
+})
+
+test("pending interaction recovery selects the latest message for the active task and exact action", () => {
+  const conversation: any = {
+    activeWorkflow: { taskId: "task-current", status: "awaiting_input", interactionKind: "brand_send_clarification", pendingActionId: "action-current" },
+    messages: [
+      { role: "assistant", content: "Which brand?", createdAt: recent(), metadata: { kind: "brand_send_clarification", field: "brands", pendingActionId: "action-old", workflowTaskId: "task-current" } },
+      { role: "assistant", content: "Which brand should I use?", createdAt: recent(), metadata: { kind: "brand_send_clarification", field: "brands", pendingActionId: "action-current", workflowTaskId: "task-current" } },
+      { role: "user", content: "What time is it?", createdAt: recent() },
+      { role: "assistant", content: "It is 3 PM.", createdAt: recent(), metadata: { kind: "date_answer" } },
+      { role: "user", content: "Use Pitch Writer", createdAt: recent() },
+    ],
+    pendingActions: [
+      { actionId: "action-old", type: "brand_email_batch_send", status: "pending", workflowTaskId: "task-current", brandSendBrandNames: ["Old brand"] },
+      { actionId: "action-current", type: "brand_email_batch_send", status: "pending", workflowTaskId: "task-current", brandSendBrandNames: ["Current brand"] },
+    ],
+  }
+  const interaction = getPendingManagerInteraction(conversation)
+  assert.equal(interaction?.pendingActionId, "action-current")
+  assert.equal(interaction?.field, "brand")
+  assert.deepEqual(interaction?.brandNames, ["Current brand"])
+})
+
+test("new task scope blocks old history recovery, including saved brand results", () => {
+  const conversation: any = {
+    activeWorkflow: { taskId: "task-old", status: "awaiting_input", interactionKind: "brand_search_results", pendingActionId: null },
+    messages: [
+      { role: "assistant", content: "I found Northstar.", createdAt: recent(), metadata: { kind: "brand_search_results", workflowTaskId: "task-old", brandCount: 1, availableBrandIds: [brandId], brands: [{ id: brandId, name: "Northstar" }] } },
+      { role: "user", content: "Find new beauty brands", createdAt: recent() },
+    ],
+    pendingActions: [],
+  }
+  const scoped = scopeAiTeamConversationToTask(conversation, "request-new", [], { allowHistoricalRecovery: false })
+  assert.equal(getPendingManagerInteraction(scoped), null)
 })
 
 test("real pending interaction handler retains a contact picker across a parallel exchange for the same task", () => {

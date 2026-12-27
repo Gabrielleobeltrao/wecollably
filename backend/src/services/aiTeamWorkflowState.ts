@@ -140,8 +140,8 @@ export function mergeAiTeamTaskOperationalState(
   const explicitStage = String(metadata.workflowStage || "").trim().slice(0, 60)
   let stage = explicitStage || String(sameTaskPrior?.stage || "understanding")
   if (kind === "brand_send_clarification") {
-    const field = String(metadata.field || "details")
-    stage = field === "brand" || field === "brands" ? "brand_selection"
+    const field = String(metadata.field || "details") === "brands" ? "brand" : String(metadata.field || "details")
+    stage = field === "brand" ? "brand_selection"
       : field === "goal" ? "objective" : field === "template" ? "writing_mode" : "details"
   } else if (kind === "brand_send_contact_picker") stage = "recipient_selection"
   else if (completedInteractionKinds.has(kind)) stage = "completed"
