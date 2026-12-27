@@ -116,9 +116,10 @@ type CreatorAccountManagerOperation = Exclude<AccountOperation, "request_support
 type AccountProfileField = "name" | "bio" | "niche" | "contentStyle" | "languages" | "birthday" | "socialAccounts" | "socialOrder" | "featuredWork" | "profileVisibility" | "notificationPreferences" | "username"
 type SocialPlatform = "instagram" | "tiktok" | "youtube"
 type ManagerPlan = {
-  hubTaskMemory: HubTaskMemory
+  hubTaskMemory: HubTaskMemory | null
   routeConfidence?: "low" | "medium" | "high"
   creatorMemoryUpdates?: CreatorMemoryProposal[]
+  plannerWarnings?: string[]
   workflowAutomationId?: string
   workflowStatus?: "unchanged" | "active" | "paused"
   workflowInboxReplyMode?: "" | "summarize" | "prepare_draft"
@@ -1246,7 +1247,7 @@ function matchesPlanSchema(schema: any, value: any): boolean {
   return false
 }
 
-function normalizeManagerRouterOutput(raw: any): ManagerPlan {
+function normalizeManagerRouterOutput(raw: any, fallbackTaskMemory: HubTaskMemory | null = null): ManagerPlan {
   const base = defaultFromPlanSchema(MANAGER_PLAN_SCHEMA) as ManagerPlan
   const action = String(raw?.action || "unsupported") as ManagerAction
   if (!Object.prototype.hasOwnProperty.call(MANAGER_ACTION_ARGUMENTS, action)) throw new AiTeamError("ai_plan_invalid_action", 502)
@@ -1264,16 +1265,38 @@ function normalizeManagerRouterOutput(raw: any): ManagerPlan {
     if (!allowed.has(key) || !propertySchema || !matchesPlanSchema(propertySchema, value)) throw new AiTeamError("ai_plan_invalid_action_payload", 502)
     ;(base as any)[key] = value
   }
-  const memory = parseObject(raw?.hubTaskMemoryJson, "ai_plan_invalid_memory") as any
-  if (Object.keys(memory).length) {
-    if (!matchesPlanSchema((MANAGER_PLAN_SCHEMA.properties as any).hubTaskMemory, memory)) throw new AiTeamError("ai_plan_invalid_memory", 502)
-    base.hubTaskMemory = memory as HubTaskMemory
+  // These two fields are optional context sidecars. A malformed memory
+  // proposal must never block an otherwise valid route/action. Keep the
+  // previous safe task memory if the new sidecar is malformed; otherwise use
+  // the model's valid value (including an empty object to clear old context).
+  const plannerWarnings: string[] = []
+  try {
+    const memory = parseObject(raw?.hubTaskMemoryJson, "ai_plan_invalid_memory") as any
+    if (!Object.keys(memory).length) {
+      base.hubTaskMemory = null
+    } else if (matchesPlanSchema((MANAGER_PLAN_SCHEMA.properties as any).hubTaskMemory, memory)) {
+      base.hubTaskMemory = memory as HubTaskMemory
+    } else {
+      base.hubTaskMemory = fallbackTaskMemory
+      plannerWarnings.push("hub_task_memory_invalid")
+    }
+  } catch {
+    base.hubTaskMemory = fallbackTaskMemory
+    plannerWarnings.push("hub_task_memory_invalid")
   }
-  let memoryUpdates: unknown
-  try { memoryUpdates = JSON.parse(String(raw?.creatorMemoryUpdatesJson || "[]")) }
-  catch { throw new AiTeamError("ai_plan_invalid_memory", 502) }
-  if (!matchesPlanSchema((MANAGER_PLAN_SCHEMA.properties as any).creatorMemoryUpdates, memoryUpdates)) throw new AiTeamError("ai_plan_invalid_memory", 502)
-  base.creatorMemoryUpdates = memoryUpdates as CreatorMemoryProposal[]
+  try {
+    const memoryUpdates = JSON.parse(String(raw?.creatorMemoryUpdatesJson || "[]"))
+    if (matchesPlanSchema((MANAGER_PLAN_SCHEMA.properties as any).creatorMemoryUpdates, memoryUpdates)) {
+      base.creatorMemoryUpdates = memoryUpdates as CreatorMemoryProposal[]
+    } else {
+      base.creatorMemoryUpdates = []
+      plannerWarnings.push("creator_memory_updates_invalid")
+    }
+  } catch {
+    base.creatorMemoryUpdates = []
+    plannerWarnings.push("creator_memory_updates_invalid")
+  }
+  base.plannerWarnings = plannerWarnings
   base.scopeDecision = raw.scopeDecision
   base.scopeHelpTargetType = raw.scopeHelpTargetType
   base.scopeHelpTargetCollabId = raw.scopeHelpTargetCollabId
@@ -3732,7 +3755,7 @@ async function createManagerPlan(user: any, prompt: string, conversation: any, s
       `${MANAGER_PLANNER_SYSTEM}\n\nReturn the compact envelope exactly. actionArgsJson must be a JSON object string containing only fields relevant to the chosen action. The server will reject unknown or incorrectly typed arguments. routeConfidence describes routing certainty, not permission. Do not infer account data or claim completion.`,
       { agentId: "general-manager", maxCompletionTokens })
     try {
-      return { ...response, value: normalizeManagerRouterOutput(response.value), recoveryAttempts: compact ? 1 + Number(response.providerRetryAttempts || 0) : Number(response.providerRetryAttempts || 0) }
+      return { ...response, value: normalizeManagerRouterOutput(response.value, normalizeHubTaskMemory(conversation?.hubTaskMemory)), recoveryAttempts: compact ? 1 + Number(response.providerRetryAttempts || 0) : Number(response.providerRetryAttempts || 0) }
     } catch (error: any) {
       error.details = {
         inputTokens: response.inputTokens, outputTokens: response.outputTokens,
@@ -3748,8 +3771,22 @@ async function createManagerPlan(user: any, prompt: string, conversation: any, s
   } catch (error: any) {
     const recoverable = ["ai_output_limit_reached", "ai_invalid_response", "ai_empty_response", "ai_plan_invalid_action_payload", "ai_plan_invalid_memory"].includes(String(error?.code || ""))
     if (!recoverable) throw error
-    const recovered = await runPlanner(true, 2600)
     const prior = error?.details || {}
+    let recovered: Awaited<ReturnType<typeof runPlanner>>
+    try {
+      recovered = await runPlanner(true, 2600)
+    } catch (recoveryError: any) {
+      const current = recoveryError?.details || {}
+      recoveryError.details = {
+        inputTokens: Number(current.inputTokens || 0) + Number(prior.inputTokens || 0),
+        outputTokens: Number(current.outputTokens || 0) + Number(prior.outputTokens || 0),
+        totalTokens: Number(current.totalTokens || 0) + Number(prior.totalTokens || 0),
+        creditsCharged: Number(current.creditsCharged || 0) + Number(prior.creditsCharged || 0),
+        estimatedCostUsd: current.estimatedCostUsd == null && prior.estimatedCostUsd == null ? null : Number(current.estimatedCostUsd || 0) + Number(prior.estimatedCostUsd || 0),
+      }
+      recoveryError.recoveryAttempts = Math.min(3, 1 + Number(current.providerRetryAttempts || 0) + Number(error?.recoveryAttempts || prior.providerRetryAttempts || 0))
+      throw recoveryError
+    }
     return {
       ...recovered,
       recoveryAttempts: Math.min(3, 1 + Number(recovered.providerRetryAttempts || 0) + Number(error?.recoveryAttempts || 0)),
@@ -6839,7 +6876,7 @@ export async function executeCreatorManagerRequest({
   execution.steps.push({
     ...baseStep, model: managerPlanResult.model,
     promptSummary: "Understand the user's request, check the active tool registry and route to one supported action.",
-    outputSummary: `Routed the request to ${plan.action.replace(/_/g, " ")} (${plan.routeConfidence || "low"} confidence). No arbitrary model-selected tools are executed.`,
+    outputSummary: `Routed the request to ${plan.action.replace(/_/g, " ")} (${plan.routeConfidence || "low"} confidence). No arbitrary model-selected tools are executed.${plan.plannerWarnings?.length ? ` Ignored invalid optional planner sidecars: ${plan.plannerWarnings.join(", ")}.` : ""}`,
     durationMs: Math.max(0, Date.now() - managerRouteStartedAt),
     inputTokens: managerPlanResult.inputTokens, outputTokens: managerPlanResult.outputTokens,
     creditsCharged: managerPlanResult.creditsCharged, estimatedCostUsd: managerPlanResult.estimatedCostUsd,
