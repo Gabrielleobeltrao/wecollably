@@ -74,6 +74,7 @@ export function serializePublicCreatorProfile(user: any, talentAccess = false) {
       if (!parsed || item?.visible === false || featuredWorkPlatformVisibility[parsed.platform] !== true) return []
       return [{
         ...parsed,
+        caption: String(item?.caption || "").trim().slice(0, 280),
         visible: true,
         verified: item?.source === "official_connection" && item?.verified === true,
       }]

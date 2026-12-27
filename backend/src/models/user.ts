@@ -208,6 +208,7 @@ const CreatorFeaturedWorkSchema = new Schema(
     url: { type: String, required: true, maxlength: 500 },
     platform: { type: String, enum: ["youtube", "tiktok", "instagram"], required: true },
     videoId: { type: String, required: true, maxlength: 64 },
+    caption: { type: String, default: "", maxlength: 280 },
     visible: { type: Boolean, default: true },
     // Creator-submitted links are never verified. A future trusted social
     // connection may set both fields from server-side code only.

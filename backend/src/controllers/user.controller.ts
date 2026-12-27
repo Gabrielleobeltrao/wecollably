@@ -291,6 +291,7 @@ export async function updateMe(req: Request, res: Response) {
         const source = existing?.source === "official_connection" ? "official_connection" : "creator_link"
         featuredWork.push({
           ...parsed,
+          caption: typeof entry?.caption === "string" ? entry.caption.trim().slice(0, 280) : String(existing?.caption || "").slice(0, 280),
           visible: typeof entry?.visible === "boolean" ? entry.visible : existing?.visible !== false,
           source,
           verified: source === "official_connection" && existing?.verified === true,
