@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { getPendingManagerInteraction, isNewBrandCategoryLookup } from "../src/services/aiTeamManager.js"
+import { getPendingManagerInteraction, isNewBrandCategoryLookup, normalizeManagerRouterOutput, shouldResumeVisibleBrandSearchForSend } from "../src/services/aiTeamManager.js"
 
 const brandId = "507f1f77bcf86cd799439031"
 const recent = () => new Date(Date.now() - 60_000)
@@ -48,4 +48,36 @@ test("an explicit category pivot starts a fresh search instead of resuming old o
   assert.equal(isNewBrandCategoryLookup("Search again using a different category: Beauty"), true)
   assert.equal(isNewBrandCategoryLookup("Repete com outra categoria: beleza"), true)
   assert.equal(isNewBrandCategoryLookup("Use my saved template for all these brands"), false)
+})
+
+test("short send confirmations resume one saved brand result without a second search", () => {
+  const pending = { kind: "brand_search_results", brandCount: 1, availableBrandIds: [brandId] }
+  assert.equal(shouldResumeVisibleBrandSearchForSend("send the email", pending), true)
+  assert.equal(shouldResumeVisibleBrandSearchForSend("send it", pending), true)
+  assert.equal(shouldResumeVisibleBrandSearchForSend("don't send the email", pending), false)
+  assert.equal(shouldResumeVisibleBrandSearchForSend("search again using a different category: Beauty", pending), false)
+})
+
+test("sending all saved brand results requires an explicit all signal", () => {
+  const pending = { kind: "brand_search_results", brandCount: 12, availableBrandIds: [brandId, "507f1f77bcf86cd799439032"] }
+  assert.equal(shouldResumeVisibleBrandSearchForSend("SEND TO ALL", pending), true)
+  assert.equal(shouldResumeVisibleBrandSearchForSend("pitch all of them", pending), true)
+  assert.equal(shouldResumeVisibleBrandSearchForSend("send the email", pending), false)
+  assert.equal(shouldResumeVisibleBrandSearchForSend("don't send to all", pending), false)
+})
+
+test("invalid optional planner arguments are ignored instead of failing the route", () => {
+  const plan = normalizeManagerRouterOutput({
+    action: "find_brands",
+    actionArgsJson: JSON.stringify({ searchTerms: ["wellness"], brandResultLimit: "twelve", inboxFolder: "inbox" }),
+    hubTaskMemoryJson: "{}",
+    creatorMemoryUpdatesJson: "[]",
+    response: "I found the matching brands.",
+    responseLanguage: "en",
+    routeConfidence: "high",
+  })
+  assert.equal(plan.action, "find_brands")
+  assert.deepEqual(plan.searchTerms, ["wellness"])
+  assert.equal(plan.brandResultLimit, 0)
+  assert.equal(plan.plannerWarnings?.length, 2)
 })

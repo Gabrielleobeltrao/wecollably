@@ -1288,7 +1288,7 @@ function matchesPlanSchema(schema: any, value: any): boolean {
   return false
 }
 
-function normalizeManagerRouterOutput(raw: any, fallbackTaskMemory: HubTaskMemory | null = null): ManagerPlan {
+export function normalizeManagerRouterOutput(raw: any, fallbackTaskMemory: HubTaskMemory | null = null): ManagerPlan {
   const base = defaultFromPlanSchema(MANAGER_PLAN_SCHEMA) as ManagerPlan
   const action = String(raw?.action || "unsupported") as ManagerAction
   if (!Object.prototype.hasOwnProperty.call(MANAGER_ACTION_ARGUMENTS, action)) throw new AiTeamError("ai_plan_invalid_action", 502)
@@ -1301,16 +1301,25 @@ function normalizeManagerRouterOutput(raw: any, fallbackTaskMemory: HubTaskMemor
   }
   const actionArgs = parseObject(raw?.actionArgsJson, "ai_plan_invalid_action_payload")
   const allowed = new Set(MANAGER_ACTION_ARGUMENTS[action])
+  const plannerWarnings: string[] = []
   for (const [key, value] of Object.entries(actionArgs)) {
     const propertySchema = (MANAGER_PLAN_SCHEMA.properties as any)[key]
-    if (!allowed.has(key) || !propertySchema || !matchesPlanSchema(propertySchema, value)) throw new AiTeamError("ai_plan_invalid_action_payload", 502)
+    // The model sometimes emits optional action arguments with the wrong
+    // shape (or includes an argument from a neighboring route). Dropping that
+    // field is safer than failing the whole turn: domain handlers still apply
+    // their own authorization, recipient, cooldown, and confirmation checks.
+    // Missing required business details then lead to a clarification instead
+    // of a generic planner error.
+    if (!allowed.has(key) || !propertySchema || !matchesPlanSchema(propertySchema, value)) {
+      if (plannerWarnings.length < 12) plannerWarnings.push(`action_arg_ignored:${key.slice(0, 48)}`)
+      continue
+    }
     ;(base as any)[key] = value
   }
   // These two fields are optional context sidecars. A malformed memory
   // proposal must never block an otherwise valid route/action. Keep the
   // previous safe task memory if the new sidecar is malformed; otherwise use
   // the model's valid value (including an empty object to clear old context).
-  const plannerWarnings: string[] = []
   try {
     const memory = parseObject(raw?.hubTaskMemoryJson, "ai_plan_invalid_memory") as any
     if (!Object.keys(memory).length) {
@@ -1586,6 +1595,29 @@ function isExplicitChatSendRequest(prompt: string, brandName = "", hasSelectedBr
   const namesBrand = requestedBrand.length > 2 && value.includes(requestedBrand)
   return /\b(?:send|sending|pitch|pitching|enviar|envia|envie|mandar|manda|mande|disparar|dispara|contact|contacting|contatar|contate|contato)\b/.test(value)
     && (/\b(?:email|e mail|mensagem|message|pitch|marca|brand|contato|contact|isso|esse|essa|esses|essas|eles|elas|delas|deles|it|this|them|these|those)\b/.test(value) || namesBrand || hasSelectedBrand)
+}
+
+/**
+ * Decide whether a short follow-up should continue using the server-owned
+ * result IDs from the immediately pending brand search. Multi-brand sends
+ * require an explicit all/every signal; a generic “send the email” is only
+ * unambiguous when the saved result set contains exactly one brand.
+ */
+export function shouldResumeVisibleBrandSearchForSend(prompt: string, pending: any): boolean {
+  if (pending?.kind !== "brand_search_results" || isNewBrandCategoryLookup(prompt)) return false
+  if (pending.brandSendContinuation === true) return true
+
+  const normalized = String(prompt || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+  if (/\b(?:no|nao|never|do not|dont|don't|don t|cannot|cant|can't|can t)\b.{0,36}\b(?:send|email|pitch|enviar|envia|envie|mandar|manda|mande|disparar)\b/.test(normalized)) return false
+  const allVisible = /\b(?:send|email|pitch|enviar|envia|envie|mandar|manda|mande|disparar)\b.{0,32}\b(?:all|everyone|every one|all of them|all these|all those|to all|todos|todas|todas elas|todos eles|essas marcas|esses brands)\b/.test(normalized)
+    || /\b(?:send|email|pitch|enviar|envia|envie|mandar|manda|mande|disparar)\s+to\s+all\b/.test(normalized)
+  if (allVisible) return true
+
+  const count = Math.max(
+    Number(pending.brandCount || 0),
+    Array.isArray(pending.availableBrandIds) ? pending.availableBrandIds.length : 0,
+  )
+  return count === 1 && isExplicitChatSendRequest(String(prompt || ""))
 }
 
 function brandSendClarification(field: "brand" | "goal", language: "pt" | "en", generatedQuestion = "") {
@@ -6821,11 +6853,7 @@ export async function executeCreatorManagerRequest({
   execution.recoveryAttempts = Math.min(3, Number(managerPlanResult.recoveryAttempts || 0))
   const currentPendingInteraction = getPendingManagerInteraction(conversation)
   const startsOrConfirmsVisibleBrandSend = !chatScopeId
-    && !isNewBrandCategoryLookup(prompt)
-    && currentPendingInteraction?.kind === "brand_search_results"
-    && (currentPendingInteraction?.brandSendContinuation === true
-      ? true
-      : isExplicitChatSendRequest(prompt) && /\b(?:all\s+of\s+them|every(?:thing|one)?|all\s+(?:these|those|them)|(?:these|those)\s+(?:brands|ones)|todas?|todos|essas|esses|aquelas|aqueles|delas|deles)\b/i.test(prompt))
+    && shouldResumeVisibleBrandSearchForSend(prompt, currentPendingInteraction)
   if (startsOrConfirmsVisibleBrandSend) {
     // The creator already asked to contact the visible result set. This turn
     // answers the Hub's single “send now?” question and can add template
