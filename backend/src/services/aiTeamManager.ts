@@ -420,7 +420,7 @@ function buildTextChoiceMetadata(input: { choiceTitle?: unknown; choiceHint?: un
   }
 }
 
-function getPendingManagerInteraction(conversation: any): any {
+export function getPendingManagerInteraction(conversation: any): any {
   const messages: any[] = Array.isArray(conversation?.messages) ? conversation.messages : []
   const lastMessage = messages[messages.length - 1]
   const previousMessage = messages[messages.length - 2]
@@ -435,7 +435,7 @@ function getPendingManagerInteraction(conversation: any): any {
       && item.type === "brand_email_batch_send"
       && item.status === "pending",
     )
-    return {
+    if (pendingActionId && pendingTask) return {
       kind: "brand_send_clarification",
       assistantQuestion: String(previousMessage.content || "").slice(0, 900),
       field: ["brand", "goal", "template"].includes(String(metadata.field)) ? String(metadata.field) : "details",
@@ -490,6 +490,45 @@ function getPendingManagerInteraction(conversation: any): any {
         ...savedIds.map((id: unknown) => String(id || "")),
         ...(Array.isArray(metadata.brands) ? metadata.brands : []).map((brand: any) => String(brand?.id || "")),
       ].filter((id: string) => mongoose.isValidObjectId(id)))],
+    }
+  }
+  // A brand outreach task often takes several turns (search -> clarify goal or
+  // recipients -> choose template). Keep the server-owned result set alive
+  // across those turns instead of relying on model-generated hubTaskMemory.
+  // Only restore it when the user has explicitly asked to send after that
+  // search, and only for a short window. The eventual send handler re-queries
+  // brand visibility, contact eligibility, permissions, and quotas.
+  const recentMessages = messages.slice(-16)
+  const searchIndex = [...recentMessages].map((item: any, index: number) => ({ item, index }))
+    .reverse()
+    .find(({ item }: any) => item?.role === "assistant" && item?.metadata?.kind === "brand_search_results")?.index
+  if (searchIndex !== undefined) {
+    const searchMessage = recentMessages[searchIndex]
+    const searchAt = new Date(searchMessage.createdAt || 0).getTime()
+    const laterMessages = recentMessages.slice(searchIndex + 1)
+    const laterUserMessages = laterMessages.filter((item: any) => item?.role === "user")
+    const originalSendRequest = laterUserMessages.find((item: any) => isExplicitChatSendRequest(String(item?.content || "")))
+    const latestAssistant = [...laterMessages].reverse().find((item: any) => item?.role === "assistant")
+    const hasNewUnrelatedStructuredAction = laterMessages.some((item: any) => {
+      if (item?.role !== "assistant" || !item?.metadata?.kind) return false
+      if (["brand_search_results", "brand_send_clarification", "brand_send_contact_picker"].includes(String(item.metadata.kind))) return false
+      return !(item.metadata.kind === "text_choice" && item.metadata.purpose === "brand_send_recipient_policy")
+    })
+    const wasCancelled = laterUserMessages.some((item: any) => /^(?:cancel|cancelar|cancela|deixa pra la|never mind|nevermind|stop)$/i.test(String(item?.content || "").trim()))
+    const savedIds = Array.isArray(searchMessage?.metadata?.availableBrandIds) ? searchMessage.metadata.availableBrandIds : []
+    if (originalSendRequest && Number.isFinite(searchAt) && Date.now() - searchAt <= 20 * 60_000
+      && !hasNewUnrelatedStructuredAction && !wasCancelled && savedIds.length) {
+      const priorBrands = Array.isArray(searchMessage?.metadata?.brands) ? searchMessage.metadata.brands : []
+      const priorBrandIds = [...new Set(savedIds.map((id: unknown) => String(id || "")).filter((id: string) => mongoose.isValidObjectId(id)))]
+      if (priorBrandIds.length) return {
+        kind: "brand_search_results",
+        assistantQuestion: String(latestAssistant?.content || searchMessage.content || "").slice(0, 900),
+        brandCount: Math.max(priorBrandIds.length, Number(searchMessage?.metadata?.brandCount || 0)),
+        brandNames: priorBrands.map((brand: any) => String(brand?.name || "").slice(0, 160)).filter(Boolean),
+        availableBrandIds: priorBrandIds,
+        brandSendContinuation: true,
+        originalRequest: redactEmailAddresses(String(originalSendRequest.content || "")).slice(0, 1200),
+      }
     }
   }
   // The Hub may ask for one explicit send confirmation in plain language
@@ -1533,11 +1572,11 @@ function parseBrandContactSelectionReply(value: unknown) {
 
 function isExplicitChatSendRequest(prompt: string, brandName = "", hasSelectedBrand = false) {
   const value = String(prompt || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9@.]+/g, " ").trim()
-  if (/\b(?:nao|never|do not|dont|don t|not|no|cannot|cant|can t|could not|couldnt)\b.{0,36}\b(?:send|sending|enviar|envia|envie|mandar|manda|mande|disparar|dispara|contact|contatar|contate|contato)\b/.test(value)) return false
+  if (/\b(?:nao|never|do not|dont|don t|not|no|cannot|cant|can t|could not|couldnt)\b.{0,36}\b(?:send|sending|pitch|pitching|enviar|envia|envie|mandar|manda|mande|disparar|dispara|contact|contatar|contate|contato)\b/.test(value)) return false
   if (/\bnao\b.{0,24}\b(?:consigo|consegue|conseguem|pode|poderia|da)\b.{0,24}\b(?:send|sending|enviar|envia|envie|mandar|manda|mande|disparar|dispara|contact|contatar|contate|contato)\b/.test(value)) return false
   const requestedBrand = tokenize(brandName).join(" ")
   const namesBrand = requestedBrand.length > 2 && value.includes(requestedBrand)
-  return /\b(?:send|sending|enviar|envia|envie|mandar|manda|mande|disparar|dispara|contact|contacting|contatar|contate|contato)\b/.test(value)
+  return /\b(?:send|sending|pitch|pitching|enviar|envia|envie|mandar|manda|mande|disparar|dispara|contact|contacting|contatar|contate|contato)\b/.test(value)
     && (/\b(?:email|e mail|mensagem|message|pitch|marca|brand|contato|contact|isso|esse|essa|esses|essas|eles|elas|delas|deles|it|this|them|these|those)\b/.test(value) || namesBrand || hasSelectedBrand)
 }
 
@@ -6768,8 +6807,8 @@ export async function executeCreatorManagerRequest({
   const startsOrConfirmsVisibleBrandSend = !chatScopeId
     && currentPendingInteraction?.kind === "brand_search_results"
     && (currentPendingInteraction?.brandSendContinuation === true
-      ? /\b(?:yes|yeah|yep|ok|okay|sure|use|using|template|templates|follow.?up|sim|pode|usa|usar|utilize|modelo|modelos|confirmo|confirmar)\b/i.test(prompt)
-      : isExplicitChatSendRequest(prompt) && /\b(?:all\s+)?(?:these|those)\b|\b(?:todas?|essas|aquelas)\b/i.test(prompt))
+      ? true
+      : isExplicitChatSendRequest(prompt) && /\b(?:all\s+of\s+them|every(?:thing|one)?|all\s+(?:these|those|them)|(?:these|those)\s+(?:brands|ones)|todas?|todos|essas|esses|aquelas|aqueles|delas|deles)\b/i.test(prompt))
   if (startsOrConfirmsVisibleBrandSend) {
     // The creator already asked to contact the visible result set. This turn
     // answers the Hub's single “send now?” question and can add template

@@ -1,0 +1,45 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { getPendingManagerInteraction } from "../src/services/aiTeamManager.js"
+
+const brandId = "507f1f77bcf86cd799439031"
+const recent = () => new Date(Date.now() - 60_000)
+
+function message(role: "user" | "assistant", content: string, metadata?: any) {
+  return { role, content, metadata, createdAt: recent() }
+}
+
+test("Manager keeps a server-owned brand search result set through outreach clarifications", () => {
+  const conversation = { messages: [
+    message("assistant", "I found 92 fashion brands.", { kind: "brand_search_results", brandCount: 92, availableBrandIds: [brandId], brands: [{ id: brandId, name: "Example Fashion" }] }),
+    message("user", "Pitch all of them"),
+    message("assistant", "Do you want every contact or selected contacts?", { kind: "text_choice", purpose: "brand_send_recipient_policy" }),
+    message("user", "Every contact"),
+    message("assistant", "Send from your saved template?", { kind: "brand_send_clarification", field: "template" }),
+    message("user", "Use my saved initial template"),
+  ] }
+
+  const pending = getPendingManagerInteraction(conversation)
+  assert.equal(pending?.kind, "brand_search_results")
+  assert.equal(pending?.brandSendContinuation, true)
+  assert.deepEqual(pending?.availableBrandIds, [brandId])
+  assert.match(pending?.originalRequest || "", /Pitch all of them/i)
+})
+
+test("Manager does not revive an expired or unrelated brand search task", () => {
+  const expired = { messages: [
+    { ...message("assistant", "I found a brand.", { kind: "brand_search_results", availableBrandIds: [brandId] }), createdAt: new Date(Date.now() - 21 * 60_000) },
+    message("user", "Send a pitch to all of them"),
+    message("assistant", "Done", null),
+    message("user", "Use the template"),
+  ] }
+  assert.equal(getPendingManagerInteraction(expired), null)
+
+  const unrelated = { messages: [
+    message("assistant", "I found a brand.", { kind: "brand_search_results", availableBrandIds: [brandId] }),
+    message("user", "Send a pitch to all of them"),
+    message("assistant", "Here are inbox results.", { kind: "inbox_search" }),
+    message("user", "Use the template"),
+  ] }
+  assert.equal(getPendingManagerInteraction(unrelated), null)
+})
