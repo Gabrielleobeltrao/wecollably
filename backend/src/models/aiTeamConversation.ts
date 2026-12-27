@@ -38,7 +38,16 @@ const AiTeamTaskQuestionSchema = new Schema({
   key: { type: String, required: true, maxlength: 60 },
   question: { type: String, required: true, maxlength: 240 },
 }, { _id: false })
+const AiTeamTaskCheckpointSchema = new Schema({
+  taskId: { type: String, default: null, maxlength: 48 },
+  objective: { type: String, default: "", maxlength: 400 },
+  decisions: { type: [AiTeamTaskDecisionSchema], default: [] },
+  openQuestions: { type: [AiTeamTaskQuestionSchema], default: [] },
+  nextStep: { type: String, default: "", maxlength: 240 },
+  updatedAt: { type: Date, default: Date.now },
+}, { _id: false })
 const AiTeamHubTaskMemorySchema = new Schema({
+  taskId: { type: String, default: null, maxlength: 48 },
   status: { type: String, enum: ["active", "awaiting_user", "ready", "completed"], default: "active" },
   domain: { type: String, default: "other", maxlength: 40 },
   objective: { type: String, default: "", maxlength: 400 },
@@ -60,6 +69,9 @@ const AiTeamActiveWorkflowSchema = new Schema({
   objective: { type: String, default: "", maxlength: 400 },
   interactionKind: { type: String, default: null, maxlength: 60 },
   pendingActionId: { type: String, default: null, maxlength: 48 },
+  // Canonical conversational checkpoint for this task. It can help resume
+  // intent, but only pendingActions authorize writes or sends.
+  checkpoint: { type: AiTeamTaskCheckpointSchema, default: null },
   lastExecutionId: { type: Schema.Types.ObjectId, ref: "AiTeamExecution", default: null },
   lastErrorCode: { type: String, default: null, maxlength: 100 },
   resumeRequested: { type: Boolean, default: false },
@@ -97,6 +109,9 @@ const AiTeamPendingActionSchema = new Schema({
   // Stable task context for multi-turn, multi-brand outreach. Recipient
   // addresses remain server-side and are never included in planner context.
   brandSendOriginalPrompt: { type: String, default: null, maxlength: 1200 },
+  // Follow-up facts are kept with the pending action so a planner reroute or
+  // temporary topic detour cannot discard details the creator already gave.
+  brandSendUserNotes: { type: [{ type: String, maxlength: 1200 }], default: [] },
   brandSendBrandNames: { type: [String], default: [] },
   brandSendSearchTerms: { type: [String], default: [] },
   brandSendCategories: { type: [String], default: [] },

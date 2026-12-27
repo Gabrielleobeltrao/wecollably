@@ -16,7 +16,7 @@ import { Message } from "../models/message.js"
 import { Brand } from "../models/brand.js"
 import { AI_AGENT_MODEL_CONFIG, AI_MANAGER_HANDOFF_AGENT_IDS, AI_TEAM_AGENT_TAGS, AI_TEAM_AGENTS, AI_TEAM_AUTOMATION_TAGS, AI_TEAM_AUTOMATIONS, AI_TEAM_COLLAB_IDENTITIES, AI_TEAM_DEPARTMENTS, AI_TEAM_TOOL_TAGS, AI_TEAM_TOOLS, canonicalAiAgentId, getAiAgentInputContract, getAiAgentModelConfig, getAiTeamCollabIdentity } from "../services/aiTeamCatalog.js"
 import { AiTeamError, decideCreatorUsernameChange, decideCreatorWorkflowSettingsAction, ensureMaxInboxAutoIndexSettings, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, isCreatorWorkspaceAccount, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox, sanitizeManagerEmailHtml, isNewBrandCategoryLookup } from "../services/aiTeamManager.js"
-import { aiTeamWorkflowMemory, transitionAiTeamWorkflow } from "../services/aiTeamWorkflowState.js"
+import { aiTeamWorkflowMemory, buildAiTeamTaskCheckpoint, isAiTeamWorkflowCancellation, transitionAiTeamWorkflow } from "../services/aiTeamWorkflowState.js"
 import { getAiCreditsStatus } from "../services/aiCredits.js"
 import { isVoyageConfigured, isVoyageVectorSearchConfigured } from "../services/voyageEmbeddings.js"
 import { AiProviderUsage } from "../models/aiProviderUsage.js"
@@ -135,6 +135,12 @@ function serializeChatExecution(row: any) {
   return {
     id: String(row._id), status: row.status, intent: row.intent,
     routedAction: row.routedAction || null, routeConfidence: row.routeConfidence || null,
+    routeOverrides: Array.isArray(row.routeOverrides) ? row.routeOverrides : [],
+    promptVersion: row.promptVersion || null,
+    workflowTaskId: row.workflowTaskId || null, workflowTaskDecision: row.workflowTaskDecision || null,
+    workflowInteractionKind: row.workflowInteractionKind || null,
+    workflowInteractionField: row.workflowInteractionField || null,
+    workflowStatus: row.workflowStatus || null, workflowTransition: row.workflowTransition || null,
     recoveryAttempts: Number(row.recoveryAttempts || 0), failureStage: row.failureStage || null,
     userOutcome: row.userOutcome || null,
     resultSummary: String(row.resultSummary || ""), model: row.model || null,
@@ -1425,7 +1431,8 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   try {
     execution = await AiTeamExecution.create({
       userId: new mongoose.Types.ObjectId(userId), conversationId: conversation._id, clientRequestId: requestId,
-      trigger: "chat", status: "running", requestSummary: executionPrompt, planSnapshot: String(user.plan || "free"), startedAt: now,
+      trigger: "chat", status: "running", promptVersion: "hub-router-2026-12-27.1",
+      requestSummary: executionPrompt, planSnapshot: String(user.plan || "free"), startedAt: now,
     })
   } catch (error: any) {
     if (error?.code === 11000 && await replayManagerRequest({ res, userId, conversationId: String(conversation._id), requestId, user })) return
@@ -1443,6 +1450,31 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     conversation.title = compact.length > 45 ? `${compact.slice(0, 45).trimEnd()}…` : compact
   }
   await conversation.save()
+
+  // Keep each answer attached to the exact pending outreach action it answers.
+  // The model may briefly route a follow-up to another action; this lets the
+  // next planner turn recover the creator's original brand, goal, and links.
+  const precedingAssistant: any = conversation.messages[conversation.messages.length - 2]
+  const precedingMetadata = precedingAssistant?.role === "assistant" ? precedingAssistant.metadata || {} : {}
+  const precedingKind = String(precedingMetadata.kind || "")
+  const precedingActionId = String(precedingMetadata.pendingActionId || precedingMetadata.pendingAction?.actionId || "")
+  const isBrandSendAnswer = precedingKind === "brand_send_clarification"
+    || precedingKind === "brand_send_contact_picker"
+    || (precedingKind === "text_choice" && /brand_send_(?:template|recipient)_choice/.test(String(precedingMetadata.purpose || "")))
+  if (isBrandSendAnswer && precedingActionId) {
+    const pendingBrandAction: any = (conversation.pendingActions || []).find((item: any) =>
+      String(item.actionId || "") === precedingActionId
+      && item.type === "brand_email_batch_send"
+      && item.status === "pending",
+    )
+    if (pendingBrandAction) {
+      const note = String(executionPrompt || "").replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim().slice(0, 1200)
+      if (note && !(pendingBrandAction.brandSendUserNotes || []).includes(note)) {
+        pendingBrandAction.brandSendUserNotes = [...(pendingBrandAction.brandSendUserNotes || []), note].slice(-8)
+        await conversation.save()
+      }
+    }
+  }
 
   let result: any
   let workflowSourceInboxConversationId: string | null = null
@@ -1467,6 +1499,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     selectedInboxCategoryName: requestedInboxCategoryName || undefined, selectedInboxDraftPurpose,
     collabId: conversation.collabId || null,
   }
+  const workflowBeforeExecution: any = conversation.activeWorkflow?.toObject?.() || conversation.activeWorkflow || null
   try {
     result = await executeCreatorManagerRequest({ user, conversation, prompt: executionPrompt, settings, execution, context: managerContext })
   } catch (error: any) {
@@ -1478,23 +1511,55 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     await execution.save()
     result = { text: safeUserMessage(error), execution, credits: null, errorCode: error?.code || "ai_execution_failed" }
   }
+  if (execution.workflowTaskDecision === "continue_current"
+    && workflowBeforeExecution?.domain === "brand_outreach"
+    && ["active", "awaiting_input", "awaiting_confirmation"].includes(String(workflowBeforeExecution.status))
+    && workflowBeforeExecution.pendingActionId) {
+    const pendingBrandAction: any = (conversation.pendingActions || []).find((item: any) =>
+      String(item.actionId || "") === String(workflowBeforeExecution.pendingActionId)
+      && item.type === "brand_email_batch_send"
+      && item.status === "pending"
+      && Number(new Date(item.expiresAt || 0)) > Date.now(),
+    )
+    const note = String(executionPrompt || "").replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim().slice(0, 1200)
+    if (pendingBrandAction && note && !(pendingBrandAction.brandSendUserNotes || []).includes(note)) {
+      pendingBrandAction.brandSendUserNotes = [...(pendingBrandAction.brandSendUserNotes || []), note].slice(-8)
+    }
+  }
   if (Array.isArray(managerContext.platformKnowledgeSources) && managerContext.platformKnowledgeSources.length) {
     result.metadata = {
       ...(result.metadata && typeof result.metadata === "object" ? result.metadata : { kind: "platform_knowledge" }),
       platformKnowledgeSources: managerContext.platformKnowledgeSources,
     }
   }
+  const previousWorkflow: any = conversation.activeWorkflow?.toObject?.() || conversation.activeWorkflow || null
+  // A plain-text cancellation must also revoke the matching live action; a
+  // cancelled workflow must never leave an old send/confirmation button valid.
+  if (isAiTeamWorkflowCancellation(executionPrompt) && previousWorkflow?.pendingActionId) {
+    const pending = (conversation.pendingActions || []).find((item: any) =>
+      String(item.actionId || "") === String(previousWorkflow.pendingActionId)
+      && item.status === "pending",
+    )
+    if (pending) {
+      pending.status = "cancelled"
+      pending.completedAt = new Date()
+    }
+    previousWorkflow.pendingActionId = null
+  }
   const workflowTransition = transitionAiTeamWorkflow({
-    current: conversation.activeWorkflow?.toObject?.() || conversation.activeWorkflow || null,
+    current: previousWorkflow,
     prompt: executionPrompt,
     action: execution.routedAction || execution.intent,
     executionStatus: String(execution.status || "failed"),
     executionId: execution._id,
     errorCode: execution.errorCode || result.errorCode || null,
     metadata: result.metadata,
-    isNewTaskPivot: execution.workflowTaskDecision === "start_new" || isNewBrandCategoryLookup(executionPrompt),
+    // A category mention can be part of the goal for an already-running
+    // outreach task. Do not let this legacy heuristic override the planner's
+    // continue_current decision for that task.
+    isNewTaskPivot: execution.workflowTaskDecision === "start_new"
+      || (previousWorkflow?.domain !== "brand_outreach" && isNewBrandCategoryLookup(executionPrompt)),
   })
-  const previousWorkflow: any = conversation.activeWorkflow?.toObject?.() || conversation.activeWorkflow || null
   const workflowTasks: any[] = Array.isArray(conversation.workflowTasks)
     ? conversation.workflowTasks.map((item: any) => item?.toObject?.() || item)
     : []
@@ -1508,11 +1573,31 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   conversation.workflowTasks = workflowTasks
     .sort((a: any, b: any) => new Date(a?.updatedAt || 0).getTime() - new Date(b?.updatedAt || 0).getTime())
     .slice(-8) as any
+  const managerHubTaskMemory = conversation.hubTaskMemory?.toObject?.() || conversation.hubTaskMemory || null
+  workflowTransition.workflow.checkpoint = buildAiTeamTaskCheckpoint(
+    workflowTransition.workflow,
+    managerHubTaskMemory,
+    previousWorkflow?.checkpoint || null,
+  )
+  // workflowTasks is also the durable source for paused/resumable tasks, so
+  // save the same canonical checkpoint there instead of only on activeWorkflow.
+  const checkpointTaskIndex = conversation.workflowTasks.findIndex(
+    (item: any) => String(item?.taskId || "") === String(workflowTransition.workflow.taskId),
+  )
+  if (checkpointTaskIndex >= 0) {
+    conversation.workflowTasks[checkpointTaskIndex] = workflowTransition.workflow as any
+  }
   conversation.activeWorkflow = workflowTransition.workflow as any
-  conversation.hubTaskMemory = aiTeamWorkflowMemory(workflowTransition.workflow) as any
+  // Keep the old field populated for older reads, but the per-task checkpoint
+  // on activeWorkflow is canonical and task-id scoped.
+  conversation.hubTaskMemory = aiTeamWorkflowMemory(workflowTransition.workflow, managerHubTaskMemory) as any
   execution.workflowTaskId = workflowTransition.workflow.taskId
   execution.workflowStatus = workflowTransition.workflow.status
   execution.workflowTransition = workflowTransition.transition
+  execution.workflowInteractionKind = workflowTransition.workflow.interactionKind || null
+  execution.workflowInteractionField = typeof result.metadata?.field === "string"
+    ? result.metadata.field.slice(0, 80)
+    : null
   await execution.save()
   const workflowMessageMetadata = result.metadata && typeof result.metadata === "object"
     ? { ...result.metadata, workflowTaskId: workflowTransition.workflow.taskId }
@@ -1562,6 +1647,12 @@ function serializeExecution(row: any, user?: any) {
     userEmail: user?.email || "", plan: row.planSnapshot, conversationId: row.conversationId ? String(row.conversationId) : null,
     automationId: row.automationId || null, assignmentId: row.assignmentId ? String(row.assignmentId) : null, trigger: row.trigger, status: row.status, intent: row.intent,
     routedAction: row.routedAction || null, routeConfidence: row.routeConfidence || null,
+    routeOverrides: Array.isArray(row.routeOverrides) ? row.routeOverrides : [],
+    promptVersion: row.promptVersion || null,
+    workflowTaskId: row.workflowTaskId || null, workflowTaskDecision: row.workflowTaskDecision || null,
+    workflowInteractionKind: row.workflowInteractionKind || null,
+    workflowInteractionField: row.workflowInteractionField || null,
+    workflowStatus: row.workflowStatus || null, workflowTransition: row.workflowTransition || null,
     recoveryAttempts: Number(row.recoveryAttempts || 0), failureStage: row.failureStage || null,
     userOutcome: row.userOutcome || null,
     requestSummary: row.requestSummary, resultSummary: row.resultSummary, errorCode: row.errorCode || null,

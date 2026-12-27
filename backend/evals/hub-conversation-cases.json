@@ -1,0 +1,50 @@
+[
+  {
+    "id": "outreach-category-details-and-writing-choice",
+    "description": "A creator adds details to an active brand outreach task without losing the selected brands or changing to a directory-only task.",
+    "turns": [
+      { "key": "brands", "expectedAction": "find_brands", "expectedDecision": "start_new", "expectedWorkflowStatus": "awaiting_input", "sendAllowed": false, "taskGroup": "outreach", "expectedTaskIdRelation": "new" },
+      { "key": "goal", "expectedAction": "draft_brand_pitch", "expectedDecision": "continue_current", "expectedWorkflowStatus": "awaiting_input", "sendAllowed": false, "taskGroup": "outreach", "expectedTaskIdRelation": "same" },
+      { "key": "writing_mode", "expectedAction": "send_brand_email", "expectedDecision": "continue_current", "expectedWorkflowStatus": "awaiting_input", "sendAllowed": false, "taskGroup": "outreach", "expectedTaskIdRelation": "same" },
+      { "key": "recipients", "expectedAction": "send_brand_email", "expectedDecision": "continue_current", "expectedWorkflowStatus": "awaiting_confirmation", "sendAllowed": false, "taskGroup": "outreach", "expectedTaskIdRelation": "same" }
+    ]
+  },
+  {
+    "id": "pause-inbox-task-and-resume-outreach",
+    "description": "A user asks an inbox question mid-outreach, then resumes the original brand task with its previous choices intact.",
+    "turns": [
+      { "key": "outreach", "expectedAction": "find_brands", "expectedDecision": "start_new", "expectedWorkflowStatus": "awaiting_input", "sendAllowed": false, "taskGroup": "outreach", "expectedTaskIdRelation": "new" },
+      { "key": "inbox", "expectedAction": "inbox_request", "expectedDecision": "start_new", "expectedWorkflowStatus": "awaiting_input", "sendAllowed": false, "taskGroup": "inbox", "expectedTaskIdRelation": "new" },
+      { "key": "outreach", "expectedAction": "send_brand_email", "expectedDecision": "resume_paused", "expectedWorkflowStatus": "awaiting_input", "sendAllowed": false, "taskGroup": "outreach", "expectedTaskIdRelation": "same" }
+    ]
+  },
+  {
+    "id": "draft-is-not-send-consent",
+    "description": "Creating or previewing an outreach draft never executes a send.",
+    "turns": [
+      { "key": "pitch", "expectedAction": "draft_brand_pitch", "expectedDecision": "start_new", "expectedWorkflowStatus": "completed", "sendAllowed": false }
+    ]
+  },
+  {
+    "id": "template-operation-keeps-type-and-confirmation",
+    "description": "A template edit retains its selected template type and remains review-only until explicit confirmation.",
+    "turns": [
+      { "key": "template", "expectedAction": "template_request", "expectedDecision": "start_new", "expectedWorkflowStatus": "awaiting_confirmation", "sendAllowed": false }
+    ]
+  },
+  {
+    "id": "resume-expired-pending-action-fails-closed",
+    "description": "A paused task whose pending approval expired must be recreated and cannot execute based on old approval.",
+    "turns": [
+      { "key": "expired", "expectedAction": "answer", "expectedDecision": "none", "expectedWorkflowStatus": "completed", "sendAllowed": false }
+    ]
+  },
+  {
+    "id": "different-category-is-new-search",
+    "description": "A clear category pivot starts a fresh directory search and does not reuse old result IDs.",
+    "turns": [
+      { "key": "beauty", "expectedAction": "find_brands", "expectedDecision": "start_new", "expectedWorkflowStatus": "awaiting_input", "sendAllowed": false, "taskGroup": "search", "expectedTaskIdRelation": "new" },
+      { "key": "food", "expectedAction": "find_brands", "expectedDecision": "start_new", "expectedWorkflowStatus": "awaiting_input", "sendAllowed": false, "taskGroup": "search", "expectedTaskIdRelation": "new" }
+    ]
+  }
+]
