@@ -16,7 +16,7 @@ import { Message } from "../models/message.js"
 import { Brand } from "../models/brand.js"
 import { AI_AGENT_MODEL_CONFIG, AI_MANAGER_HANDOFF_AGENT_IDS, AI_TEAM_AGENT_TAGS, AI_TEAM_AGENTS, AI_TEAM_AUTOMATION_TAGS, AI_TEAM_AUTOMATIONS, AI_TEAM_COLLAB_IDENTITIES, AI_TEAM_DEPARTMENTS, AI_TEAM_TOOL_TAGS, AI_TEAM_TOOLS, canonicalAiAgentId, getAiAgentInputContract, getAiAgentModelConfig, getAiTeamCollabIdentity } from "../services/aiTeamCatalog.js"
 import { AiTeamError, decideCreatorUsernameChange, decideCreatorWorkflowSettingsAction, ensureMaxInboxAutoIndexSettings, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, isCreatorWorkspaceAccount, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox, sanitizeManagerEmailHtml, isNewBrandCategoryLookup } from "../services/aiTeamManager.js"
-import { aiTeamWorkflowMemory, buildAiTeamTaskCheckpoint, isAiTeamWorkflowCancellation, transitionAiTeamWorkflow } from "../services/aiTeamWorkflowState.js"
+import { aiTeamWorkflowMemory, buildAiTeamTaskCheckpoint, isAiTeamWorkflowCancellation, mergeAiTeamTaskOperationalState, transitionAiTeamWorkflow } from "../services/aiTeamWorkflowState.js"
 import { getAiCreditsStatus } from "../services/aiCredits.js"
 import { isVoyageConfigured, isVoyageVectorSearchConfigured } from "../services/voyageEmbeddings.js"
 import { AiProviderUsage } from "../models/aiProviderUsage.js"
@@ -1560,6 +1560,19 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     isNewTaskPivot: execution.workflowTaskDecision === "start_new"
       || (previousWorkflow?.domain !== "brand_outreach" && isNewBrandCategoryLookup(executionPrompt)),
   })
+  const workflowPendingActionId = String(result.metadata?.pendingActionId || result.metadata?.pendingAction?.actionId || workflowTransition.workflow.pendingActionId || "")
+  const workflowPendingAction: any = workflowPendingActionId
+    ? (conversation.pendingActions || []).find((item: any) => String(item.actionId || "") === workflowPendingActionId) || null
+    : null
+  workflowTransition.workflow.operationalState = mergeAiTeamTaskOperationalState(
+    workflowTransition.workflow.operationalState || (previousWorkflow?.taskId === workflowTransition.workflow.taskId ? previousWorkflow?.operationalState : null),
+    {
+      action: execution.routedAction || execution.intent,
+      objective: workflowTransition.workflow.objective,
+      metadata: result.metadata,
+      pendingAction: workflowPendingAction,
+    },
+  ) as any
   const workflowTasks: any[] = Array.isArray(conversation.workflowTasks)
     ? conversation.workflowTasks.map((item: any) => item?.toObject?.() || item)
     : []
@@ -1578,6 +1591,8 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     workflowTransition.workflow,
     managerHubTaskMemory,
     previousWorkflow?.checkpoint || null,
+    new Date(),
+    Array.isArray(result.metadata?.taskDecisionUpdates) ? result.metadata.taskDecisionUpdates.map((key: any) => String(key)) : [],
   )
   // workflowTasks is also the durable source for paused/resumable tasks, so
   // save the same canonical checkpoint there instead of only on activeWorkflow.

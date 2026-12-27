@@ -45,7 +45,7 @@ import { searchAiPlatformKnowledge, type AiKnowledgeHit } from "./aiPlatformKnow
 import { inferInboxSelectionOperation } from "./aiTeamInboxSelection.js"
 import { enqueueClassifiedInboxWorkflowEvents } from "./aiInboxWorkflowRouter.js"
 import { isActiveMaxCreatorPlan, isActiveMaxInboxPlan, isCreatorWorkspaceAccount } from "./creatorPlanEntitlement.js"
-import { aiTeamWorkflowMemory } from "./aiTeamWorkflowState.js"
+import { aiTeamWorkflowMemory, restorePausedAiTeamWorkflow } from "./aiTeamWorkflowState.js"
 
 export { isActiveMaxCreatorPlan, isActiveMaxInboxPlan, isCreatorWorkspaceAccount } from "./creatorPlanEntitlement.js"
 
@@ -467,18 +467,20 @@ export function getPendingManagerInteraction(conversation: any): any {
       userNotes: (pendingTask?.brandSendUserNotes || []).map((note: unknown) => redactEmailAddresses(String(note || "")).slice(0, 1200)).slice(-8),
     }
   }
-  if (metadata.kind === "creator_template_change") {
+  if (["creator_template_change", "pending_username_change", "pending_affiliate_support_change", "workflow_settings_change"].includes(String(metadata.kind || ""))) {
     const pendingActionId = String(metadata.pendingAction?.actionId || "")
     const pending = (conversation.pendingActions || []).find((item: any) => String(item.actionId || "") === pendingActionId
-      && item.type === "template_change" && item.status === "pending")
+      && ["pending", "expired"].includes(String(item.status || "")))
     const expiresAt = new Date(pending?.expiresAt || metadata.pendingAction?.expiresAt || 0).getTime()
-    if (pending && Number.isFinite(expiresAt) && expiresAt > Date.now()) return {
-      kind: "creator_template_change",
+    if (pending && Number.isFinite(expiresAt)) return {
+      kind: String(metadata.kind),
       assistantQuestion: String(previousMessage.content || "").slice(0, 900),
       pendingActionId,
+      pendingType: String(pending.type || ""),
       operation: String(pending.templateOperation || metadata.pendingAction?.operation || "").slice(0, 20),
-      templateName: String(pending.templateName || metadata.pendingAction?.template?.name || "").slice(0, 120),
+      templateName: String(pending.templateName || metadata.pendingAction?.template?.name || pending.requestedUsername || pending.requestedCode || metadata.pendingAction?.workflowName || "").slice(0, 120),
       expiresAt: new Date(expiresAt).toISOString(),
+      expired: expiresAt <= Date.now() || pending.status === "expired",
     }
   }
   if (metadata.kind === "inbox_reply_clarification" || metadata.kind === "inbox_compose_clarification") {
@@ -2800,6 +2802,7 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
     brandSendResultLimit: resultLimit,
     brandSendGoal: goal,
     brandSendTemplateName: templateName,
+    brandSendWritingMode: completeManualCopy ? "manual" : template ? "saved_template" : customWritingRequested ? "ai_personalized" : "unspecified",
     brandSendAllContacts: allContactsRequested,
     brandSendManualSubject: manualSubject,
     brandSendManualBody: manualBody,
@@ -3834,14 +3837,23 @@ function plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable,
     currentRequest: redactEmailAddresses(prompt),
     currentRequestLanguage: managerRequestLanguage(prompt),
     recentConversation: compact ? history.slice(-2).map((item: any) => ({ ...item, content: String(item.content || "").slice(-300) })) : history,
-    activeWorkflow: conversation?.activeWorkflow && ["active", "awaiting_input", "awaiting_confirmation"].includes(String(conversation.activeWorkflow.status)) ? {
+    activeWorkflow: conversation?.activeWorkflow && ["active", "awaiting_input", "awaiting_confirmation", "failed", "blocked"].includes(String(conversation.activeWorkflow.status))
+      && conversation.activeWorkflow.operationalState?.stage !== "completed" ? {
       taskId: String(conversation.activeWorkflow.taskId || "").slice(0, 48),
       status: String(conversation.activeWorkflow.status),
       domain: String(conversation.activeWorkflow.domain || "other").slice(0, 40),
       action: String(conversation.activeWorkflow.action || "").slice(0, 80),
       objective: redactEmailAddresses(conversation.activeWorkflow.objective).slice(0, 400),
+      lastErrorCode: String(conversation.activeWorkflow.lastErrorCode || "").slice(0, 100),
       interactionKind: String(conversation.activeWorkflow.interactionKind || "").slice(0, 60),
       pendingActionId: String(conversation.activeWorkflow.pendingActionId || "").slice(0, 48),
+      operationCheckpoint: conversation.activeWorkflow.operationalState ? {
+        stage: String(conversation.activeWorkflow.operationalState.stage || "").slice(0, 60),
+        brandIds: (Array.isArray(conversation.activeWorkflow.operationalState.brandIds) ? conversation.activeWorkflow.operationalState.brandIds : []).map((id: any) => String(id)).slice(0, 30),
+        templateId: conversation.activeWorkflow.operationalState.templateId ? String(conversation.activeWorkflow.operationalState.templateId) : null,
+        writingMode: String(conversation.activeWorkflow.operationalState.writingMode || "unspecified"),
+        recipientCount: Math.max(0, Number(conversation.activeWorkflow.operationalState.recipientCount || 0)),
+      } : null,
       version: Math.max(1, Number(conversation.activeWorkflow.version) || 1),
     } : null,
     activeWorkflowRules: "activeWorkflow is the server-owned thread checkpoint. Continue its objective only when the current request answers or clearly advances its pending interaction. A new category, new objective, or unrelated request starts a separate task. Do not infer permissions or execution from this state; domain handlers revalidate all access and confirmation. Never claim an action completed from task state alone.",
@@ -3863,12 +3875,20 @@ function plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable,
           status: "paused",
           interactionKind: String(task.interactionKind || "").slice(0, 60),
           pendingActionExpired: pendingExpired,
+          operationCheckpoint: task.operationalState ? {
+            stage: String(task.operationalState.stage || "").slice(0, 60),
+            brandIds: (Array.isArray(task.operationalState.brandIds) ? task.operationalState.brandIds : []).map((id: any) => String(id)).slice(0, 30),
+            templateId: task.operationalState.templateId ? String(task.operationalState.templateId) : null,
+            writingMode: String(task.operationalState.writingMode || "unspecified"),
+            recipientCount: Math.max(0, Number(task.operationalState.recipientCount || 0)),
+          } : null,
           checklist: (Array.isArray(task.checklist) ? task.checklist : []).slice(0, 5),
           updatedAt: task.updatedAt ? new Date(task.updatedAt).toISOString() : null,
         }
       }),
     pausedWorkflowRules: "These are server-saved, paused task summaries from this conversation. Resume only when currentRequest clearly refers to one candidate. If pendingActionExpired is true, do not claim it can continue as-is; offer to recreate its proposal. Never copy sensitive recipient data from task state.",
-    hubTaskMemory: conversation?.activeWorkflow && ["active", "awaiting_input", "awaiting_confirmation"].includes(String(conversation.activeWorkflow.status))
+    hubTaskMemory: conversation?.activeWorkflow && ["active", "awaiting_input", "awaiting_confirmation", "failed", "blocked"].includes(String(conversation.activeWorkflow.status))
+      && conversation.activeWorkflow.operationalState?.stage !== "completed"
       ? aiTeamWorkflowMemory(conversation.activeWorkflow, conversation.hubTaskMemory)
       : null,
     hubTaskMemoryRules: "This is a small context hint derived from the server checkpoint, not authoritative task state. Do not use it to grant permission. Keep user facts and transient task details separate.",
@@ -6771,6 +6791,62 @@ export async function executeCreatorManagerRequest({
     : null
   if (pendingBrandSend) return pendingBrandSend
 
+  // Resolve a template confirmation from its server-owned pending action before
+  // invoking the general planner. A short “yes/no” is meaningful here only
+  // because the immediately preceding assistant message contains this exact
+  // action ID; it cannot authorize any other operation.
+  const pendingInteraction = getPendingManagerInteraction(conversation)
+  const normalizedPendingReply = String(prompt || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim()
+  const confirmsTemplate = /^(?:sim|s|confirmo|confirmar|pode|pode salvar|salva|yes|y|confirm|save it|go ahead)[.! ]*$/.test(normalizedPendingReply)
+  const cancelsTemplate = /^(?:nao|n|cancela|cancelar|deixa|deixa pra la|no|cancel|stop)[.! ]*$/.test(normalizedPendingReply)
+  const isPendingConfirmation = ["creator_template_change", "pending_username_change", "pending_affiliate_support_change", "workflow_settings_change"].includes(String(pendingInteraction?.kind || ""))
+  if (isPendingConfirmation && (confirmsTemplate || cancelsTemplate)) {
+    const label = String(pendingInteraction.templateName || (pendingInteraction.pendingType === "workflow_settings" ? "workflow" : "requested change")).slice(0, 100)
+    const language = managerRequestLanguage(prompt) === "Portuguese" ? "pt" : "en"
+    if (pendingInteraction.expired) {
+      const pending = (conversation.pendingActions || []).find((item: any) => String(item.actionId || "") === String(pendingInteraction.pendingActionId || ""))
+      if (pending && pending.status === "pending") pending.status = "expired"
+      execution.status = "blocked"
+      execution.intent = "pending_confirmation_expired"
+      execution.routedAction = pendingInteraction.pendingType === "workflow_settings" ? "workflow_request" : pendingInteraction.pendingType === "template_change" ? "template_request" : "account_request"
+      execution.errorCode = "manager_action_expired"
+      execution.resultSummary = "The old confirmation expired. No change was applied; a fresh proposal is required."
+      execution.workflowTaskDecision = "continue_current"
+      execution.completedAt = new Date()
+      execution.durationMs = Date.now() - startedAt.getTime()
+      await execution.save()
+      const text = language === "pt"
+        ? `A confirmação de “${label}” expirou. Não fiz nenhuma alteração. Se quiser, peça para eu preparar a mudança novamente e eu mostro uma nova confirmação.`
+        : `The confirmation for “${label}” expired. I didn’t change anything. Ask me to prepare the change again and I’ll show a fresh confirmation.`
+      return { text, execution, credits: null, metadata: { kind: "pending_confirmation_expired", workflowDisposition: "active", workflowStage: "confirmation_recreate", pendingActionId: pendingInteraction.pendingActionId } }
+    }
+    const decision = confirmsTemplate ? "confirm" : "cancel"
+    const changed: any = pendingInteraction.pendingType === "workflow_settings"
+      ? await decideCreatorWorkflowSettingsAction({ userId, conversationId: String(conversation._id), actionId: String(pendingInteraction.pendingActionId || ""), decision })
+      : await decideCreatorUsernameChange({ userId, conversationId: String(conversation._id), actionId: String(pendingInteraction.pendingActionId || ""), decision })
+    execution.routedAction = pendingInteraction.pendingType === "workflow_settings" ? "workflow_request" : pendingInteraction.pendingType === "template_change" ? "template_request" : "account_request"
+    execution.intent = `${String(pendingInteraction.pendingType || "manager").replace(/[^a-z_]/gi, "_")}_confirmation`
+    execution.workflowTaskDecision = "continue_current"
+    execution.status = "succeeded"
+    execution.resultSummary = `The creator ${decision === "confirm" ? "confirmed" : "cancelled"} a pending ${String(changed.operation || "template")} change.`
+    execution.completedAt = new Date()
+    execution.durationMs = Date.now() - startedAt.getTime()
+    execution.steps.push({
+      agentId: pendingInteraction.pendingType === "workflow_settings" ? "workflow-operations-manager" : pendingInteraction.pendingType === "template_change" ? "creator-template-tools" : "account-manager",
+      agentName: pendingInteraction.pendingType === "workflow_settings" ? "Creator Workflow Settings" : pendingInteraction.pendingType === "template_change" ? "Creator Template Tools" : "Creator Account Tools",
+      kind: "tool", toolName: "confirm_pending_manager_action",
+      status: "succeeded", promptSummary: "Apply or cancel only the exact, unexpired action that was just presented for confirmation.",
+      outputSummary: `The ${String(changed.operation || pendingInteraction.pendingType || "change")} proposal for “${String(changed.name || label).slice(0, 100)}” was ${decision === "confirm" ? "confirmed" : "cancelled"}.`,
+      durationMs: 0,
+    })
+    await execution.save()
+    const changedName = String(changed.name || label).slice(0, 100)
+    const text = decision === "confirm"
+      ? language === "pt" ? `Pronto — ${String(changed.operation || "alteração")} de “${changedName}” confirmada e salva.` : `Done — the ${String(changed.operation || "change")} to “${changedName}” is confirmed and saved.`
+      : language === "pt" ? `Cancelei a alteração de “${changedName}”. Nada foi alterado.` : `I cancelled the change to “${changedName}”. Nothing was changed.`
+    return { text, execution, credits: null, metadata: { kind: "manager_confirmation_decision", workflowDisposition: "completed", status: changed.status, operation: changed.operation, name: changedName, templateType: changed.templateType, confirmedType: pendingInteraction.pendingType } }
+  }
+
   if (isDateQuestion(prompt) && chatScopeId) {
     return blockScopedAction("general date question", /\b(?:qual|que|hoje|data|dia|hora)\b/i.test(prompt) ? "pt" : "en")
   }
@@ -7011,20 +7087,19 @@ export async function executeCreatorManagerRequest({
       : null
     const expired = Boolean(savedTask?.pendingActionId && (!savedPending || savedPending.status !== "pending"
       || !savedPending.expiresAt || new Date(savedPending.expiresAt).getTime() <= Date.now()))
-    if (!savedTask || expired) {
+    if (!savedTask) {
       const pt = managerRequestLanguage(prompt) === "Portuguese"
-      overrideRoute("answer", !savedTask ? "paused_task_not_found" : "paused_task_confirmation_expired")
-      plan.response = !savedTask
-        ? (pt ? "Não encontrei essa tarefa pausada nesta conversa. Se você me disser em uma frase o que quer retomar, eu continuo a partir daí." : "I couldn't find that paused task in this conversation. Tell me what you want to resume in one sentence and I’ll pick it up from there.")
-        : (pt ? "Encontrei a tarefa, mas a confirmação anterior expirou. Posso recriar essa etapa para você continuar; diga para retomar." : "I found the task, but its previous confirmation expired. I can recreate that step; tell me to resume and I’ll continue.")
+      overrideRoute("answer", "paused_task_not_found")
+      plan.response = pt ? "Não encontrei essa tarefa pausada nesta conversa. Se você me disser em uma frase o que quer retomar, eu continuo a partir daí." : "I couldn't find that paused task in this conversation. Tell me what you want to resume in one sentence and I’ll pick it up from there."
       plan.workflowTaskDecision = "none"
       plan.workflowResumeTaskId = ""
       execution.workflowTaskDecision = "none"
       execution.workflowResumeTaskId = null
     } else {
-      const restoredStatus = savedTask.pendingActionId
-        ? "awaiting_confirmation"
-        : savedTask.interactionKind ? "awaiting_input" : "active"
+      if (expired && savedPending?.status === "pending") {
+        savedPending.status = "expired"
+        savedPending.completedAt = new Date()
+      }
       const interruptedWorkflow: any = conversation.activeWorkflow?.toObject?.() || conversation.activeWorkflow || null
       if (interruptedWorkflow?.taskId && interruptedWorkflow.taskId !== savedTask.taskId
         && ["active", "awaiting_input", "awaiting_confirmation"].includes(String(interruptedWorkflow.status))) {
@@ -7034,50 +7109,18 @@ export async function executeCreatorManagerRequest({
         else savedTasks.push(paused)
         conversation.workflowTasks = savedTasks.slice(-8) as any
       }
-      conversation.activeWorkflow = {
+      const restoredTask: any = restorePausedAiTeamWorkflow({
         ...(savedTask.toObject?.() || savedTask),
-        status: restoredStatus,
-        resumeRequested: true,
-        updatedAt: new Date(),
-      } as any
+        operationalState: savedTask.operationalState?.toObject?.() || savedTask.operationalState || null,
+      }, !expired, new Date())
+      conversation.activeWorkflow = restoredTask as any
+      const restoredIndex = savedTasks.findIndex((task: any) => String(task.taskId || "") === String(savedTask.taskId || ""))
+      if (restoredIndex >= 0) savedTasks[restoredIndex] = restoredTask
+      else savedTasks.push(restoredTask)
+      conversation.workflowTasks = savedTasks.slice(-8) as any
     }
   }
-  const currentPendingInteraction = getPendingManagerInteraction(conversation)
-  const normalizedPendingReply = String(prompt || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim()
-  const isTemplateConfirm = /^(?:sim|s|confirmo|confirmar|pode|pode salvar|salva|yes|y|confirm|save it|go ahead)[.! ]*$/.test(normalizedPendingReply)
-  const isTemplateCancel = /^(?:nao|n|cancela|cancelar|deixa|deixa pra la|no|cancel|stop)[.! ]*$/.test(normalizedPendingReply)
-  if (currentPendingInteraction?.kind === "creator_template_change" && (isTemplateConfirm || isTemplateCancel)) {
-    const decision = isTemplateConfirm ? "confirm" : "cancel"
-    const changed = await decideCreatorUsernameChange({
-      userId,
-      conversationId: String(conversation._id),
-      actionId: String(currentPendingInteraction.pendingActionId || ""),
-      decision,
-    })
-    execution.routeOverrides = routeOverrides
-    execution.routedAction = "template_request"
-    execution.intent = "template_change_confirmation"
-    execution.workflowTaskDecision = plan.workflowTaskDecision
-    execution.workflowResumeTaskId = plan.workflowResumeTaskId || null
-    execution.status = "succeeded"
-    execution.resultSummary = `The creator ${decision === "confirm" ? "confirmed" : "cancelled"} a pending ${String(changed.operation || "template")} change.`
-    execution.completedAt = new Date()
-    execution.durationMs = Date.now() - startedAt.getTime()
-    addModelUsage(execution, managerPlanResult)
-    execution.steps.push({
-      agentId: "creator-template-tools", agentName: "Creator Template Tools", kind: "tool", toolName: "confirm_creator_template_change",
-      status: "succeeded", promptSummary: "Apply or cancel only the exact, unexpired template proposal the creator just confirmed in this conversation.",
-      outputSummary: `The ${String(changed.operation || "template")} proposal for “${String(changed.name || currentPendingInteraction.templateName || "template").slice(0, 100)}” was ${decision === "confirm" ? "confirmed" : "cancelled"}.`,
-      durationMs: 0,
-    })
-    await execution.save()
-    const label = String(changed.name || currentPendingInteraction.templateName || "template").slice(0, 100)
-    const replyLanguage = plan.responseLanguage === "pt" ? "pt" : "en"
-    const text = decision === "confirm"
-      ? replyLanguage === "pt" ? `Pronto — ${String(changed.operation || "alteração")} de “${label}” confirmada e salva.` : `Done — the ${String(changed.operation || "change")} to “${label}” is confirmed and saved.`
-      : replyLanguage === "pt" ? `Cancelei a alteração de “${label}”. Nada foi alterado.` : `I cancelled the change to “${label}”. Nothing was changed.`
-    return { text, execution, credits: managerPlanResult.credits, metadata: { kind: "creator_template_change_decision", status: changed.status, operation: changed.operation, name: label, templateType: changed.templateType } }
-  }
+  const currentPendingInteraction = pendingInteraction
   const startsOrConfirmsVisibleBrandSend = !chatScopeId
     && shouldResumeVisibleBrandSearchForSend(prompt, currentPendingInteraction)
   if (startsOrConfirmsVisibleBrandSend) {

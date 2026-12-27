@@ -44,6 +44,29 @@ test("Manager does not revive an expired or unrelated brand search task", () => 
   assert.equal(getPendingManagerInteraction(unrelated), null)
 })
 
+test("pending template confirmation is recoverable, and expiry is explicit", () => {
+  const actionId = "template-action-1"
+  const active = {
+    messages: [
+      message("assistant", "Save this template?", { kind: "creator_template_change", pendingAction: { actionId, status: "pending", operation: "update", expiresAt: new Date(Date.now() + 60_000).toISOString() } }),
+      message("user", "sim"),
+    ],
+    pendingActions: [{ actionId, type: "template_change", status: "pending", templateOperation: "update", templateName: "Spring pitch", expiresAt: new Date(Date.now() + 60_000) }],
+  }
+  const pending = getPendingManagerInteraction(active)
+  assert.equal(pending?.kind, "creator_template_change")
+  assert.equal(pending?.pendingActionId, actionId)
+  assert.equal(pending?.expired, false)
+
+  const expiredAction = { ...active.pendingActions[0], status: "expired", expiresAt: new Date(Date.now() - 60_000) }
+  const expired = getPendingManagerInteraction({
+    messages: active.messages,
+    pendingActions: [expiredAction],
+  })
+  assert.equal(expired?.kind, "creator_template_change")
+  assert.equal(expired?.expired, true)
+})
+
 test("an explicit category pivot starts a fresh search instead of resuming old outreach results", () => {
   assert.equal(isNewBrandCategoryLookup("Search again using a different category: Beauty"), true)
   assert.equal(isNewBrandCategoryLookup("Repete com outra categoria: beleza"), true)
