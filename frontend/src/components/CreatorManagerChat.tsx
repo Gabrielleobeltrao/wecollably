@@ -4,14 +4,14 @@ import { useLocation, useNavigate } from "react-router-dom"
 import {
   ArrowLeft, ArrowUp, ArrowUpRight, BookOpen, Bot, Building2, Camera, Check, ChevronDown, CircleHelp, Copy, Database, Eye, EyeOff, FileText, House, Inbox, LoaderCircle, LockKeyhole,
   Maximize2, MessageCircle, MessageSquarePlus, Mic, Monitor, MoreHorizontal, Pencil, Play, Search, Settings2, Smartphone, Square,
-  Mail, Megaphone, Paperclip, Send, Sparkles, Trash2, Upload, UserRound, X,
+  Mail, Megaphone, Paperclip, Send, Sparkles, ThumbsDown, ThumbsUp, Trash2, Upload, UserRound, X,
 } from "lucide-react"
 import {
   createCreatorManagerConversation, deleteCreatorManagerConversation,
   decideCreatorManagerAction,
   API_ORIGIN, deleteMyCreatorProfilePhoto, fetchCurrentUser, getBrand, getCreatorManagerConversation, getCreatorManagerSettings,
   listCreatorManagerConversations, listEmailDrafts, renameCreatorManagerConversation,
-  saveProfile, sendCreatorManagerMessage, transcribeCreatorManagerAudio, updateCreatorManagerSettings, uploadMyCreatorProfilePhoto,
+  saveProfile, sendCreatorManagerMessage, submitCreatorManagerExecutionFeedback, transcribeCreatorManagerAudio, updateCreatorManagerSettings, uploadMyCreatorProfilePhoto,
   type AiTeamChatConversation, type AiTeamChatMessage, type AiTeamCollabIdentity, type AiTeamSettings, type Brand as ApiBrand, type EmailDraft, type ReplyAttachment,
 } from "../lib/api"
 import { aiAgentAvatar, aiAgentDisplayName, aiAgentFunction, aiAgentType, AI_AGENT_DISPLAY_IDENTITIES, aiCollabRoleLabel } from "../lib/aiAgentDisplay"
@@ -1989,7 +1989,22 @@ const KNOWLEDGE_ICON_COMPONENTS = { help: CircleHelp, home: House, profile: User
 
 function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandOutreach, brandPitchDraftEnabled = true, brandComposerLoadingId, onApplyBioDraft, onOpenDraft, onOpenInboxConversation, onSelectInboxConversation, onChooseInboxCategory, onCreateInboxCategory, onIndexNext, onChooseFeaturedWorkAction, onChooseBrandContacts, onChooseTextChoice, onChooseTemplate, onDecideUsername, onUploadProfilePhoto, onRemoveProfilePhoto, onChooseProfileBanner, actionDisabled = false, usernameActionDisabled = false, demoFeaturedWorkPreview = false, demoTextChoicePreview = false, demoTemplatePreview = false, textChoicePending = false, selectorResolved = false, pendingInboxSelectionId = null, demoNotice = "", profilePhotoHasPhoto = false, profilePhotoUrl, profilePhotoBusy = false, profilePhotoNotice = "", bannerBusyId = null, bannerNotice = "" }: { message: ChatMessage; onOpenKnowledgePath?: (path: string) => void; onDraftPitch?: (brand: ManagerBrandSearchResult) => void; onStartBrandOutreach?: (brand: ManagerBrandSearchResult) => void; brandPitchDraftEnabled?: boolean; brandComposerLoadingId?: string | null; onApplyBioDraft?: (bio: string) => void; onOpenDraft?: (draftId: string) => void; onOpenInboxConversation?: (conversationId: string) => void; onSelectInboxConversation?: (conversationId: string, operation: string, requestPrompt?: string, sourceMessageId?: string, subject?: string) => void; onChooseInboxCategory?: (conversationId: string, categoryName: string, sourceMessageId?: string) => void; onCreateInboxCategory?: (name: string) => void; onIndexNext?: () => void; onChooseFeaturedWorkAction?: (url: string, action: "remove" | "hide" | "show") => void; onChooseBrandContacts?: (selection: string[] | Array<{ brandId: string; emails: string[] }>, language: "pt" | "en", groupedBatch?: boolean, sourceMessageId?: string, responseLabel?: string) => void; onChooseTextChoice?: (option: { label: string; value: string }, sourceMessageId?: string) => void; onChooseTemplate?: (id: string, name: string, action: "read" | "update" | "delete") => void; onDecideUsername?: (actionId: string, decision: "confirm" | "cancel", payload?: { subject?: string; html?: string; text?: string; recipientEmails?: string[]; attachments?: ReplyAttachment[] }) => void; onUploadProfilePhoto?: (file?: File) => void; onRemoveProfilePhoto?: () => void; onChooseProfileBanner?: (bannerId: string) => void; actionDisabled?: boolean; usernameActionDisabled?: boolean; demoFeaturedWorkPreview?: boolean; demoTextChoicePreview?: boolean; demoTemplatePreview?: boolean; textChoicePending?: boolean; selectorResolved?: boolean; pendingInboxSelectionId?: string | null; demoNotice?: string; profilePhotoHasPhoto?: boolean; profilePhotoUrl?: string | null; profilePhotoBusy?: boolean; profilePhotoNotice?: string; bannerBusyId?: string | null; bannerNotice?: string }) {
   const [visibleBrandResultCount, setVisibleBrandResultCount] = useState(5)
+  const [feedback, setFeedback] = useState<"helpful" | "needs_improvement" | null>(message.execution?.userOutcome || null)
+  const [feedbackSaving, setFeedbackSaving] = useState(false)
   useEffect(() => setVisibleBrandResultCount(5), [message.id])
+  useEffect(() => setFeedback(message.execution?.userOutcome || null), [message.id, message.execution?.userOutcome])
+  const saveFeedback = async (outcome: "helpful" | "needs_improvement") => {
+    if (!message.execution?.id || feedbackSaving) return
+    setFeedbackSaving(true)
+    try {
+      const result = await submitCreatorManagerExecutionFeedback(message.execution.id, outcome)
+      setFeedback(result.outcome)
+    } catch (error) {
+      console.warn("Could not save Manager response feedback", error)
+    } finally {
+      setFeedbackSaving(false)
+    }
+  }
   if (message.role === "user") return <div className="mb-3 flex justify-end"><div className="max-w-[88%] rounded-2xl rounded-br-md bg-[#67558f] px-4 py-3 text-white shadow-sm"><p className="whitespace-pre-wrap text-sm leading-6">{message.content}</p></div></div>
   const brandResults = message.metadata?.kind === "brand_search_results" ? message.metadata.brands || [] : []
   const totalBrandResultCount = Math.max(brandResults.length, Number(message.metadata?.brandCount || brandResults.length))
@@ -2059,6 +2074,7 @@ function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandO
     {message.metadata?.kind === "email_draft_created" && message.metadata.draftId && <div className="mt-3 rounded-xl border border-emerald-100 bg-emerald-50/70 p-2.5"><p className="text-[11px] font-bold text-emerald-800">Draft ready · {message.metadata.brandName}</p>{message.metadata.subject && <p className="mt-1 truncate text-[12px] text-emerald-800/80">{message.metadata.subject}</p>}<p className="mt-1 text-[12px] leading-4 text-emerald-800/75">No contact is preselected. Review the copy, choose recipients, and set attachments or follow-ups.</p><button type="button" disabled={!!brandComposerLoadingId} onClick={() => onOpenDraft?.(String(message.metadata?.draftId))} className="mt-2 inline-flex h-7 items-center gap-1 rounded-full bg-white px-2.5 text-[12px] font-bold text-[#5e51a8] shadow-sm hover:bg-[#faf8fd] disabled:opacity-50">{brandComposerLoadingId === String(message.metadata.draftId) ? <LoaderCircle size={10} className="animate-spin" /> : <Mail size={10} />} Review email and finish setup <ArrowUpRight size={10} /></button></div>}
     {message.metadata?.kind === "profile_updated" && <div className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-2 text-[12px] font-semibold text-emerald-800">Updated: {(message.metadata.fields || []).join(", ")}</div>}
     {bioDraft && <section className="mt-3 rounded-xl border border-[#e5dcef] bg-[#faf8fd] p-2.5"><p className="text-[12px] font-extrabold text-[#514786]">Bio draft · review before applying</p><p className="mt-1.5 whitespace-pre-wrap text-[11px] leading-4 text-[#514a66]">{bioDraft}</p><button type="button" disabled={actionDisabled} onClick={() => onApplyBioDraft?.(bioDraft)} className="mt-2 inline-flex h-7 items-center gap-1 rounded-full gradient-brand px-3 text-[12px] font-bold text-white disabled:opacity-50"><Check size={10} /> Use this bio</button></section>}
+    {execution?.id && <div className="mt-3 flex flex-wrap items-center justify-end gap-1.5 border-t border-[#f0edf5] pt-2"><span className="mr-auto text-[10px] text-[#9690a4]">{feedback ? "Thanks for the feedback." : "Was this response useful?"}</span><button type="button" disabled={feedbackSaving} aria-label="Mark response as helpful" aria-pressed={feedback === "helpful"} onClick={() => void saveFeedback("helpful")} className={`grid h-7 w-7 place-items-center rounded-full border transition disabled:opacity-50 ${feedback === "helpful" ? "border-[#cfc4e4] bg-[#f2eff8] text-[#5e51a8]" : "border-[#eeeaf4] bg-white text-[#9690a4] hover:bg-[#f8f5fc] hover:text-[#5e51a8]"}`}><ThumbsUp size={12} /></button><button type="button" disabled={feedbackSaving} aria-label="Mark response as needing improvement" aria-pressed={feedback === "needs_improvement"} onClick={() => void saveFeedback("needs_improvement")} className={`grid h-7 w-7 place-items-center rounded-full border transition disabled:opacity-50 ${feedback === "needs_improvement" ? "border-[#e8c8d1] bg-[#fff4f6] text-[#a54661]" : "border-[#eeeaf4] bg-white text-[#9690a4] hover:bg-[#fff4f6] hover:text-[#a54661]"}`}><ThumbsDown size={12} /></button></div>}
     {execution?.steps?.length ? <ExecutionTeamTrace steps={execution.steps} /> : null}
   </div></div>
 }

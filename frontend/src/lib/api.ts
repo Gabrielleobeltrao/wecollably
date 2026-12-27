@@ -1761,7 +1761,7 @@ export type AiTeamChatMessage = {
     inboxDraft?: { conversationId: string | null; recipients: string[]; subject: string; html?: string; text?: string; categoryName?: string }
     messages?: Array<{ direction: "inbound" | "outbound"; body: string; createdAt: string; attachmentCount: number }>
   } | null
-  execution?: Pick<AiTeamExecution, "id" | "status" | "intent" | "resultSummary" | "model" | "inputTokens" | "outputTokens" | "creditsCharged" | "estimatedCostUsd" | "durationMs" | "steps"> | null
+  execution?: Pick<AiTeamExecution, "id" | "status" | "intent" | "routedAction" | "routeConfidence" | "recoveryAttempts" | "failureStage" | "userOutcome" | "resultSummary" | "model" | "inputTokens" | "outputTokens" | "creditsCharged" | "estimatedCostUsd" | "durationMs" | "steps"> | null
   model?: string | null
   inputTokens?: number
   outputTokens?: number
@@ -1820,6 +1820,11 @@ export type AiTeamExecution = {
   trigger: "chat" | "schedule" | "event"
   status: "running" | "succeeded" | "partial" | "failed" | "blocked" | "skipped"
   intent: string
+  routedAction?: string | null
+  routeConfidence?: "low" | "medium" | "high" | null
+  recoveryAttempts?: number
+  failureStage?: string | null
+  userOutcome?: "helpful" | "needs_improvement" | null
   requestSummary: string
   resultSummary: string
   errorCode: string | null
@@ -1938,6 +1943,7 @@ export type AiTeamUsage = {
   byAgent: Array<{ _id: string; label: string; calls: number; inputTokens: number; outputTokens: number; creditsCharged: number; failures: number; averageDurationMs: number; estimatedCostUsd: number | null }>
   byModel: Array<{ _id: string | null; calls: number; inputTokens: number; outputTokens: number; credits: number; estimatedCostUsd: number | null }>
   byWorkflow: Array<{ category: string; trigger: string; intent: string; automationId: string | null; calls: number; inputTokens: number; outputTokens: number; estimatedCostUsd: number | null }>
+  routingOutcomes?: Array<{ action: string; status: string; failureStage: string | null; confidence: string | null; calls: number; recoveryAttempts: number; helpfulFeedback: number; needsImprovementFeedback: number; averageDurationMs: number; totalTokens: number; estimatedCostUsd: number | null }>
   daily: Array<{ _id: string; calls: number; tokens: number; credits: number }>
   byUser: Array<{ userId: string; name: string; email: string; plan: string; calls: number; inputTokens: number; outputTokens: number; totalTokens: number; credits: number; failed: number; estimatedCostUsd: number | null }>
   providerUsage?: {
@@ -2049,6 +2055,12 @@ export function deleteCreatorManagerConversation(id: string) {
 export function sendCreatorManagerMessage(id: string, content: string, requestId: string, context?: { selectedBrandId?: string; selectedBrandIds?: string[]; selectedTemplateId?: string; selectedBrandContactEmails?: string[]; selectedBrandBatchRecipients?: Array<{ brandId: string; emails: string[] }>; selectedInboxConversationId?: string; selectedInboxOperation?: string; selectedInboxRequestPrompt?: string; selectedInboxCategoryName?: string; selectorResponseSourceMessageId?: string; selectorResponseLabel?: string }) {
   return aiTeamRequest<{ conversationId: string; message: AiTeamChatMessage; execution: AiTeamExecution; credits: AiCreditsStatus | null; errorCode: string | null }>(`manager/conversations/${encodeURIComponent(id)}/messages`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content, requestId, context }),
+  })
+}
+
+export function submitCreatorManagerExecutionFeedback(executionId: string, outcome: "helpful" | "needs_improvement") {
+  return aiTeamRequest<{ executionId: string; outcome: "helpful" | "needs_improvement"; updatedAt: string }>(`manager/executions/${encodeURIComponent(executionId)}/feedback`, {
+    method: "PUT", body: JSON.stringify({ outcome }),
   })
 }
 

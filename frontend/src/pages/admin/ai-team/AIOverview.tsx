@@ -43,6 +43,10 @@ export default function AIOverview() {
 
   const summary = usage?.summary
   const providerRows = usage?.providerUsage?.byProvider || []
+  const routingOutcomes = usage?.routingOutcomes || []
+  const recoveredRoutes = routingOutcomes.reduce((sum, row) => sum + row.recoveryAttempts, 0)
+  const helpfulFeedback = routingOutcomes.reduce((sum, row) => sum + row.helpfulFeedback, 0)
+  const needsImprovementFeedback = routingOutcomes.reduce((sum, row) => sum + row.needsImprovementFeedback, 0)
   const voyageUsage = summarizeProvider(providerRows.filter((row) => row.provider === "voyage"))
   const transcriptionUsage = summarizeProvider(providerRows.filter((row) => row.provider === "openai"))
   const externalCost = [voyageUsage.cost, transcriptionUsage.cost].some((value) => value != null)
@@ -64,6 +68,27 @@ export default function AIOverview() {
       <AIMetricCard label="Tokens" value={formatCompact(summary.totalTokens)} detail={`${formatCompact(summary.inputTokens)} in · ${formatCompact(summary.outputTokens)} out`} icon={Sparkles} tone="violet" />
       <AIMetricCard label="Model estimated cost" value={summary.estimatedCostUsd == null ? "Not configured" : formatUsd(summary.estimatedCostUsd)} detail={summary.estimatedCostUsd == null ? "Set model rates on the server to estimate" : "Estimate from configured model token rates"} icon={Coins} tone="pink" />
       <AIMetricCard label="Average duration" value={summary.calls ? formatLatency(summary.averageDurationMs) : "—"} detail="Across recorded executions" icon={Timer} tone="teal" />
+    </div>
+
+    <div className="mt-3">
+      <AIPanel title="Manager routing quality" description="Route outcomes are grouped by action and execution status. A succeeded run is a completion proxy; it does not prove that the user considered the task successful.">
+        {routingOutcomes.length ? <>
+          <div className="mb-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
+            <RouteMetric label="Routed runs" value={formatCompact(routingOutcomes.reduce((sum, row) => sum + row.calls, 0))} />
+            <RouteMetric label="Completed" value={formatCompact(routingOutcomes.filter((row) => row.status === "succeeded").reduce((sum, row) => sum + row.calls, 0))} />
+            <RouteMetric label="Blocked" value={formatCompact(routingOutcomes.filter((row) => row.status === "blocked").reduce((sum, row) => sum + row.calls, 0))} />
+            <RouteMetric label="Helpful votes" value={formatCompact(helpfulFeedback)} />
+            <RouteMetric label="Needs improvement" value={formatCompact(needsImprovementFeedback)} />
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-[#e9e4f0]">
+            <table className="w-full min-w-[650px] text-left text-[9px]">
+              <thead className="bg-[#faf8fd] text-[8px] font-extrabold uppercase tracking-wide text-[#9690a4]"><tr><th className="px-3 py-2">Route</th><th className="px-3 py-2">Outcome</th><th className="px-3 py-2">Stage</th><th className="px-3 py-2">Confidence</th><th className="px-3 py-2 text-right">Runs</th><th className="px-3 py-2 text-right">Avg latency</th></tr></thead>
+              <tbody className="divide-y divide-[#f0edf5]">{routingOutcomes.slice(0, 12).map((row, index) => <tr key={`${row.action}-${row.status}-${row.failureStage || "none"}-${row.confidence || "none"}-${index}`}><td className="px-3 py-2 font-bold text-[#514786]">{row.action.replace(/_/g, " ")}</td><td className="px-3 py-2 capitalize text-[#5d5670]">{row.status}</td><td className="px-3 py-2 text-[#89839a]">{row.failureStage?.replace(/_/g, " ") || "—"}</td><td className="px-3 py-2 capitalize text-[#89839a]">{row.confidence || "—"}</td><td className="px-3 py-2 text-right tabular-nums text-[#5d5670]">{row.calls}</td><td className="px-3 py-2 text-right tabular-nums text-[#5d5670]">{formatLatency(row.averageDurationMs)}</td></tr>)}</tbody>
+            </table>
+          </div>
+          <p className="mt-2 text-[8px] text-[#9690a4]">Recovery attempts recorded: {formatCompact(recoveredRoutes)}. Feedback is optional and only counts for responses users rated.</p>
+        </> : <AIEmptyState title="No routed chat runs recorded" description="New executions will report the selected action, confidence, outcome, recovery count, and latency here." />}
+      </AIPanel>
     </div>
 
     <div className="mt-3">
@@ -105,6 +130,10 @@ export default function AIOverview() {
     {reportOpen && <AiUsageReportModal onClose={() => setReportOpen(false)} />}
     {brandSignalsOpen && <BrandSignalsModal onClose={() => setBrandSignalsOpen(false)} />}
   </>
+}
+
+function RouteMetric({ label, value }: { label: string; value: string }) {
+  return <div className="rounded-xl border border-[#e9e4f0] bg-[#fcfbfe] px-3 py-2"><p className="text-[8px] font-extrabold uppercase tracking-wide text-[#9690a4]">{label}</p><p className="mt-1 text-sm font-extrabold tabular-nums text-[#514786]">{value}</p></div>
 }
 
 function BrandSignalRow({ brand, index }: { brand: AdminBrandIntelligenceRow; index: number }) {
