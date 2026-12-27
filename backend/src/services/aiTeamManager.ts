@@ -1,4 +1,5 @@
 import mongoose from "mongoose"
+import { runAiTeamAgentLoop, type AiTeamToolResult, type AiTeamTypedTool } from "./aiTeamAgentLoop.js"
 import { createHash } from "node:crypto"
 import { User, hasFollowups, hasOpenedNoReply, hasPlanFeature, hasProContacts, normalizePlan } from "../models/user.js"
 import { Conversation } from "../models/conversation.js"
@@ -213,6 +214,11 @@ type ManagerContext = {
   selectedBrandId?: string | null
   selectedBrandIds?: string[]
   selectedTemplateId?: string | null
+  operationalState?: {
+    stage?: string; brandIds?: string[]; templateId?: string | null; objective?: string
+    writingMode?: "unspecified" | "saved_template" | "ai_personalized" | "manual"
+    recipients?: string[]; recipientCount?: number
+  } | null
   selectedBrandContactEmails?: string[]
   selectedBrandBatchRecipients?: Array<{ brandId: string; emails: string[] }>
   selectedInboxConversationId?: string | null
@@ -434,9 +440,18 @@ export function getPendingManagerInteraction(conversation: any): any {
   const matchesResumedTask = (item: any) => item?.role === "assistant"
     && (String(item?.metadata?.workflowTaskId || "") === String(activeWorkflow.taskId || "")
       || (activeWorkflow.pendingActionId && String(item?.metadata?.pendingActionId || item?.metadata?.pendingAction?.actionId || "") === String(activeWorkflow.pendingActionId)))
-  const previousMessage = isResumingPausedTask
-    ? (matchesResumedTask(directPreviousMessage) ? directPreviousMessage : [...messages].reverse().find(matchesResumedTask))
-    : directPreviousMessage?.role === "assistant" ? directPreviousMessage : null
+  const directPreviousAssistant = directPreviousMessage?.role === "assistant" ? directPreviousMessage : null
+  const activePendingInput = activeWorkflow.status === "awaiting_input"
+    && activeWorkflow.interactionKind === "brand_send_clarification"
+    && Boolean(activeWorkflow.pendingActionId)
+  const previousMessage = isResumingPausedTask || activePendingInput
+    ? (matchesResumedTask(directPreviousAssistant) ? directPreviousAssistant : [...messages].reverse().find((item) => {
+      if (!matchesResumedTask(item)) return false
+      const itemKind = String(item?.metadata?.kind || "")
+      return itemKind === "brand_send_clarification"
+        || (itemKind === "text_choice" && item?.metadata?.purpose === "brand_send_template_choice")
+    }))
+    : directPreviousAssistant
   if (previousMessage?.role !== "assistant") return null
   const metadata = previousMessage.metadata || {}
   if (metadata.kind === "brand_send_clarification"
@@ -456,12 +471,14 @@ export function getPendingManagerInteraction(conversation: any): any {
       pendingActionId,
       originalRequest: redactEmailAddresses(pendingTask?.brandSendOriginalPrompt || "").slice(0, 1200),
       brandNames: (pendingTask?.brandSendBrandNames || []).map((name: unknown) => String(name).slice(0, 160)),
+      brandIds: (pendingTask?.brandSendBrandIds || []).map((id: unknown) => String(id)).filter((id: string) => mongoose.isValidObjectId(id)),
       searchTerms: (pendingTask?.brandSendSearchTerms || []).map((term: unknown) => String(term).slice(0, 60)).slice(0, 8),
       brandCategories: (pendingTask?.brandSendCategories || []).map((category: unknown) => String(category).slice(0, 80)).slice(0, 8),
       excludePreviouslyContacted: pendingTask?.brandSendExcludeContacted === true,
       resultLimit: Math.max(0, Math.floor(Number(pendingTask?.brandSendResultLimit) || 0)),
       outreachGoal: String(pendingTask?.brandSendGoal || "").slice(0, 800),
       templateName: String(pendingTask?.brandSendTemplateName || "").slice(0, 120),
+      choiceOptions: Array.isArray(metadata.choiceOptions) ? metadata.choiceOptions.slice(0, 8) : [],
       suppliedSubject: String(pendingTask?.brandSendManualSubject || "").slice(0, 180),
       suppliedBody: String(pendingTask?.brandSendManualBody || "").slice(0, 1200),
       userNotes: (pendingTask?.brandSendUserNotes || []).map((note: unknown) => redactEmailAddresses(String(note || "")).slice(0, 1200)).slice(-8),
@@ -507,6 +524,7 @@ export function getPendingManagerInteraction(conversation: any): any {
       multipleRecipients: true,
       allContacts: pendingBatch?.brandSendAllContacts === true,
       templateName: String(pendingBatch?.brandSendTemplateName || "").slice(0, 120),
+      choiceOptions: Array.isArray(metadata.choiceOptions) ? metadata.choiceOptions.slice(0, 8) : [],
       brandNames: (pendingBatch?.brandSendBrandNames || []).map((name: unknown) => String(name).slice(0, 160)),
     }
   }
@@ -2644,7 +2662,7 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
   }
 
   const rawTargetNames = [...new Set([
-    ...((pendingTask?.brandSendBrandNames || []) as string[]),
+    ...((context.operationalState?.brandIds?.length || pendingTask?.brandSendBrandIds?.length ? [] : pendingTask?.brandSendBrandNames || []) as string[]),
     ...(plan.brandNames || []),
     ...(plan.brandName ? [plan.brandName] : []),
   ].map((name) => String(name || "").trim()).filter((name) => name && !/^(brands?|marcas?|these brands|essas marcas)$/i.test(name)))]
@@ -2689,6 +2707,8 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
     ? (pending.availableBrandIds || [])
     : []
   const requestedIds = [...new Set([
+    ...(context.operationalState?.brandIds || []),
+    ...(pendingTask?.brandSendBrandIds || []),
     ...(context.selectedBrandIds || []),
     ...(context.selectedBrandId ? [context.selectedBrandId] : []),
   ].filter((id) => mongoose.isValidObjectId(id)))]
@@ -2762,7 +2782,8 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
     const name = tokenize(String(item.name || item.title || "")).join(" ")
     return name.length > 0 && normalizedPrompt.includes(name)
   })
-  const freshCopyRequested = !String(plan.templateName || "").trim() && !context.selectedTemplateId
+  const operationalTemplateId = String(context.selectedTemplateId || context.operationalState?.templateId || "").trim()
+  const freshCopyRequested = !String(plan.templateName || "").trim() && !operationalTemplateId && context.operationalState?.writingMode !== "saved_template"
     && /\b(from scratch|new pitch|new email|novo pitch|novo e-mail|do zero|crie um pitch novo|escreva um pitch novo|pitch writer)\b/i.test(prompt)
   const planTemplateName = String(plan.templateName || "").trim()
   const namedTemplateFallback = planTemplateName && prompt.toLocaleLowerCase().includes(planTemplateName.toLocaleLowerCase()) ? planTemplateName : ""
@@ -2771,13 +2792,14 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
   const explicitTemplate = normalizedTemplateName ? (profile.templates || []).find((template: any) =>
     normalizeCreatorTemplateType(template.type) === "initial" && (tokenize(template.name).join(" ") === normalizedTemplateName || tokenize(template.title).join(" ") === normalizedTemplateName),
   ) : null
-  const selectedTemplate = context.selectedTemplateId
-    ? (profile.templates || []).find((template: any) => String(template._id) === String(context.selectedTemplateId) && normalizeCreatorTemplateType(template.type) === "initial")
+  const selectedTemplate = operationalTemplateId
+    ? (profile.templates || []).find((template: any) => String(template._id) === operationalTemplateId && normalizeCreatorTemplateType(template.type) === "initial")
     : null
   const manualSubject = String(plan.pitchSubject || pendingTask?.brandSendManualSubject || "").replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim().slice(0, 150)
   const manualBody = String(plan.pitchBody || pendingTask?.brandSendManualBody || "").trim().slice(0, 2400)
   const hasManualCopy = Boolean(manualSubject || manualBody)
   const customWritingRequested = /\b(custom|personaliz|personalizad[oa]|do zero|from scratch|write a new pitch|new pitch|pitch writer|escrev[a-z]* um pitch|crie um pitch|redig[a-z]*|improve|melhore|reescrev[a-z]*)\b/i.test(prompt)
+    || context.operationalState?.writingMode === "ai_personalized"
   const completeManualCopy = Boolean(manualSubject && manualBody)
   const templateChoice = explicitTemplate
     ? { selected: explicitTemplate, ambiguous: [] as any[], requestedNotFound: false }
@@ -2796,12 +2818,14 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
   const baseFields = {
     brandSendOriginalPrompt: String(pendingTask?.brandSendOriginalPrompt || redactEmailAddresses(prompt)).slice(0, 1200),
     brandSendBrandNames: brands.map((brand) => String(brand.name || "").slice(0, 160)),
+    brandSendBrandIds: brands.map((brand) => brand._id),
     brandSendSearchTerms: searchTerms,
     brandSendCategories: brandCategories,
     brandSendExcludeContacted: excludePreviouslyContacted,
     brandSendResultLimit: resultLimit,
     brandSendGoal: goal,
     brandSendTemplateName: templateName,
+    brandSendTemplateId: template?._id || selectedTemplate?._id || null,
     brandSendWritingMode: completeManualCopy ? "manual" : template ? "saved_template" : customWritingRequested ? "ai_personalized" : "unspecified",
     brandSendAllContacts: allContactsRequested,
     brandSendManualSubject: manualSubject,
@@ -6796,6 +6820,94 @@ export async function executeCreatorManagerRequest({
   // because the immediately preceding assistant message contains this exact
   // action ID; it cannot authorize any other operation.
   const pendingInteraction = getPendingManagerInteraction(conversation)
+  // A typed answer to an active outreach question is a tool input, not a new
+  // open-ended planning request. Resume the existing server-owned action and
+  // let its deterministic workflow ask only for the next missing decision.
+  // The workflow still stops at recipient review; this path cannot send mail.
+  if (pendingInteraction?.kind === "brand_send_clarification"
+    && (!chatScopeId || chatScopeId === "creator-writing-manager")
+    && !isGreeting(prompt) && !isDateQuestion(prompt)
+    && !detectCreatorEmailIdentityRequest(prompt) && !isAffiliateManagerRequest(prompt)
+    && !detectFollowupDraftPurpose(prompt) && !isInboxSearchRequest(prompt)
+    && !parseCategoryCreationRequest(prompt)) {
+    const pendingAction = getPendingBrandSendTask(conversation, String(pendingInteraction.pendingActionId || ""))
+    const expiresAt = new Date(pendingAction?.expiresAt || 0).getTime()
+    const language = managerRequestLanguage(prompt) === "Portuguese" ? "pt" : "en"
+    if (!pendingAction || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+      if (pendingAction && pendingAction.status === "pending") { pendingAction.status = "expired"; pendingAction.completedAt = new Date(); await conversation.save() }
+      execution.status = "blocked"; execution.intent = "brand_outreach_input_expired"
+      execution.errorCode = "manager_action_expired"; execution.workflowTaskDecision = "continue_current"
+      execution.resultSummary = "The saved outreach input expired. Its operational context remains available, but its action must be recreated before continuing."
+      execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+      return { text: language === "pt" ? "Essa etapa do envio expirou. Mantive o contexto da tarefa, mas preciso preparar uma nova revisão antes de continuar. Peça para retomar o envio e eu recrio a etapa sem enviar nada." : "That outreach step expired. I kept the task context, but need to prepare a fresh review before continuing. Ask me to resume the outreach and I’ll recreate the step without sending anything.", execution, credits: null, metadata: { kind: "brand_send_input_expired", workflowDisposition: "active", workflowStage: "confirmation_recreate" } }
+    }
+    const field = String(pendingInteraction.field || "details")
+    const state = conversation.activeWorkflow?.operationalState?.toObject?.() || conversation.activeWorkflow?.operationalState || {}
+    const nextContext: ManagerContext = { ...context, operationalState: {
+      stage: String(state.stage || "understanding"), brandIds: (pendingInteraction.brandIds || state.brandIds || []).map((id: unknown) => String(id)),
+      templateId: state.templateId ? String(state.templateId) : null, objective: String(pendingInteraction.outreachGoal || state.objective || ""),
+      writingMode: state.writingMode || "unspecified", recipients: Array.isArray(state.recipients) ? state.recipients : [], recipientCount: Number(state.recipientCount || 0),
+    } }
+    const nextPlan = defaultFromPlanSchema(MANAGER_PLAN_SCHEMA) as ManagerPlan
+    nextPlan.action = "send_brand_email"
+    nextPlan.workflowTaskDecision = "continue_current"
+    nextPlan.responseLanguage = language
+    nextPlan.brandOutreachGoal = field === "goal" ? String(prompt).trim().slice(0, 800) : String(pendingInteraction.outreachGoal || state.objective || "")
+    nextPlan.searchTerms = (pendingInteraction.searchTerms || []).slice(0, 8)
+    nextPlan.brandCategories = (pendingInteraction.brandCategories || []).slice(0, 8)
+    nextPlan.excludePreviouslyContacted = pendingInteraction.excludePreviouslyContacted === true
+    nextPlan.brandResultLimit = Number(pendingInteraction.resultLimit || 0)
+    if (field === "brand" || field === "brands") {
+      pendingAction.brandSendBrandNames = [String(prompt).trim().slice(0, 160)]
+      pendingAction.brandSendBrandIds = []
+      nextPlan.brandName = String(prompt).trim().slice(0, 160)
+      nextPlan.brandNames = [nextPlan.brandName]
+      nextContext.selectedBrandId = null
+      nextContext.selectedBrandIds = []
+      nextContext.operationalState = { ...nextContext.operationalState!, brandIds: [] }
+    } else if (field === "goal") {
+      pendingAction.brandSendGoal = nextPlan.brandOutreachGoal
+      nextContext.operationalState = { ...nextContext.operationalState!, objective: nextPlan.brandOutreachGoal }
+    } else if (field === "template") {
+      const normalizedReply = String(prompt).trim().toLocaleLowerCase()
+      const selectedChoice = (pendingInteraction.choiceOptions || []).find((choice: any) =>
+        String(choice?.value || "").trim().toLocaleLowerCase() === normalizedReply
+        || String(choice?.label || "").trim().toLocaleLowerCase() === normalizedReply)
+      const selectedTemplateName = String(selectedChoice?.value || prompt).trim().slice(0, 120)
+      const isPitchWriterChoice = selectedTemplateName.toLocaleLowerCase() === "pitch writer"
+      pendingAction.brandSendTemplateName = isPitchWriterChoice ? null : selectedTemplateName
+      pendingAction.brandSendTemplateId = null
+      pendingAction.brandSendWritingMode = isPitchWriterChoice ? "ai_personalized" : "saved_template"
+      nextPlan.templateName = isPitchWriterChoice ? "" : selectedTemplateName
+      nextContext.selectedTemplateId = null
+      nextContext.operationalState = { ...nextContext.operationalState!, templateId: null, writingMode: isPitchWriterChoice ? "ai_personalized" : "saved_template" }
+    }
+    await conversation.save()
+
+    type ResumeState = { pendingActionId: string }
+    const resumeTool: AiTeamTypedTool<ResumeState, any> = {
+      name: "resume_brand_outreach",
+      permission: "brand_chat_send",
+      idempotencyKey: (value) => `${value.pendingActionId}:${String(execution._id)}`,
+      execute: async () => {
+        const toolResult = await executeBrandEmailSendWorkflow({ user, prompt, conversation, settings, execution, plan: nextPlan, managerPlanResult: { credits: null }, startedAt, context: nextContext })
+        const kind = String(toolResult?.metadata?.kind || "")
+        const disposition = kind === "brand_send_clarification" ? "needs_input"
+          : kind === "brand_send_contact_picker" ? "awaiting_confirmation"
+            : execution.status === "failed" || execution.status === "blocked" ? "failed" : "completed"
+        return { disposition, value: toolResult } satisfies AiTeamToolResult<any>
+      },
+    }
+    const loop = await runAiTeamAgentLoop({
+      initialTool: resumeTool.name, state: { pendingActionId: String(pendingInteraction.pendingActionId) },
+      tools: new Map([[resumeTool.name, resumeTool]]), maxSteps: 4,
+      canRun: (permission) => permission === "brand_chat_send" && settings?.brandChatSendEnabled === true,
+    })
+    const resumed = loop.steps[loop.steps.length - 1]?.value
+    execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "workflow", toolName: "resume_brand_outreach", status: loop.disposition === "failed" ? "failed" : "succeeded", promptSummary: "Resolve the active typed workflow input from server-owned operational state before the general planner. Permission checks and recipient confirmation remain mandatory.", outputSummary: `Agent loop stopped at ${loop.disposition} after ${loop.steps.length} bounded tool step(s) (${loop.stopReason}).`, durationMs: 0 })
+    await execution.save()
+    return resumed || { text: language === "pt" ? "Não consegui continuar essa etapa com segurança. Nenhum e-mail foi enviado; tente responder novamente à pergunta anterior." : "I couldn’t continue that step safely. No email was sent; please answer the previous question again.", execution, credits: null, metadata: { kind: "brand_send_clarification", field, pendingActionId: pendingInteraction.pendingActionId } }
+  }
   const normalizedPendingReply = String(prompt || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim()
   const confirmsTemplate = /^(?:sim|s|confirmo|confirmar|pode|pode salvar|salva|yes|y|confirm|save it|go ahead)[.! ]*$/.test(normalizedPendingReply)
   const cancelsTemplate = /^(?:nao|n|cancela|cancelar|deixa|deixa pra la|no|cancel|stop)[.! ]*$/.test(normalizedPendingReply)

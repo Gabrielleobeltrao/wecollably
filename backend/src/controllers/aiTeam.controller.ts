@@ -1494,6 +1494,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   }
   const managerContext: any = {
     selectedBrandId: requestedBrandId || null, selectedBrandIds, selectedTemplateId: requestedTemplateId || null,
+    operationalState: conversation.activeWorkflow?.operationalState?.toObject?.() || conversation.activeWorkflow?.operationalState || null,
     selectedBrandContactEmails, selectedBrandBatchRecipients, selectedInboxConversationId: selectedInboxConversationId || workflowSourceInboxConversationId,
     selectedInboxOperation: requestedInboxOperation || inferredInboxOperation || null, selectedInboxRequestPrompt: requestedInboxPrompt || undefined,
     selectedInboxCategoryName: requestedInboxCategoryName || undefined, selectedInboxDraftPurpose,

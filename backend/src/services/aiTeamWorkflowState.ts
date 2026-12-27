@@ -52,6 +52,23 @@ export type AiTeamTaskOperationalState = {
   updatedAt: Date
 }
 
+export type AiTeamSelectionChange<T> = { mode: "replace" | "add" | "remove"; values: T[] }
+
+function cleanObjectIds(values: unknown): string[] {
+  const source = Array.isArray(values) ? values : values == null ? [] : [values]
+  return [...new Set(source.map((value) => String(value || "").trim()).filter((id) => /^[a-f\d]{24}$/i.test(id)))].slice(0, 300)
+}
+
+function applySelectionChange<T>(prior: T[], change: AiTeamSelectionChange<T> | undefined, normalize: (value: unknown) => T[]) {
+  if (!change) return prior
+  const values = normalize(change.values)
+  if (change.mode === "replace") return values
+  const priorSet = new Set(prior.map(String))
+  if (change.mode === "add") return [...prior, ...values.filter((value) => !priorSet.has(String(value)))].slice(0, 300)
+  const removed = new Set(values.map(String))
+  return prior.filter((value) => !removed.has(String(value)))
+}
+
 const completedInteractionKinds = new Set([
   "brand_email_sent", "brand_email_batch_sent", "creator_template_change_decision", "manager_confirmation_decision",
 ])
@@ -59,31 +76,54 @@ const completedInteractionKinds = new Set([
 /** Normalize task operation state from trusted pending-action data. */
 export function mergeAiTeamTaskOperationalState(
   prior: Partial<AiTeamTaskOperationalState> | null | undefined,
-  input: { action?: unknown; objective?: unknown; metadata?: any; pendingAction?: any; now?: Date } = {},
+  input: {
+    action?: unknown; objective?: unknown; metadata?: any; pendingAction?: any; now?: Date
+    brandIdsChange?: AiTeamSelectionChange<string>; templateIdChange?: { mode: "replace" | "remove"; value?: string | null }
+    recipientsChange?: AiTeamSelectionChange<string>
+  } = {},
 ): AiTeamTaskOperationalState {
   const metadata = input.metadata && typeof input.metadata === "object" ? input.metadata : {}
   const pending = input.pendingAction && typeof input.pendingAction === "object" ? input.pendingAction : {}
-  const ids = new Set<string>()
-  const addId = (value: unknown) => {
-    const id = String(value || "").trim()
-    if (/^[a-f\d]{24}$/i.test(id)) ids.add(id)
-  }
-  for (const value of Array.isArray(prior?.brandIds) ? prior.brandIds : []) addId(value)
-  // Normalize legacy singular `brandId` and current plural `brandIds` at the
-  // persistence boundary so downstream workflow code has one canonical shape.
-  addId(pending.brandId)
-  for (const value of Array.isArray(pending.brandIds) ? pending.brandIds : []) addId(value)
-  for (const item of Array.isArray(pending.brandSendBatchItems) ? pending.brandSendBatchItems : []) addId(item?.brandId)
-  addId(metadata.brandId)
-  for (const value of Array.isArray(metadata.brandIds) ? metadata.brandIds : []) addId(value)
-  for (const item of Array.isArray(metadata.sentBrands) ? metadata.sentBrands : []) addId(item?.brandId)
+  // A newly resolved task replaces the previous task's selection. Within the
+  // same task, an explicit change can add/remove; otherwise the newest trusted
+  // pending action or result is canonical. This prevents stale brandIds from
+  // surviving a replacement while keeping legacy singular `brandId` support.
+  const pendingHasBrandSelection = Object.prototype.hasOwnProperty.call(pending, "brandId")
+    || Object.prototype.hasOwnProperty.call(pending, "brandIds")
+    || Object.prototype.hasOwnProperty.call(pending, "brandSendBrandIds")
+    || Object.prototype.hasOwnProperty.call(pending, "brandSendBatchItems")
+  const metadataHasBrandSelection = Object.prototype.hasOwnProperty.call(metadata, "brandId")
+    || Object.prototype.hasOwnProperty.call(metadata, "brandIds")
+    || Object.prototype.hasOwnProperty.call(metadata, "sentBrands")
+  const pendingBrandIds = cleanObjectIds([
+    pending.brandId,
+    ...(Array.isArray(pending.brandIds) ? pending.brandIds : []),
+    ...(Array.isArray(pending.brandSendBrandIds) ? pending.brandSendBrandIds : []),
+    ...(Array.isArray(pending.brandSendBatchItems) ? pending.brandSendBatchItems.map((item: any) => item?.brandId) : []),
+  ])
+  const metadataBrandIds = cleanObjectIds([
+    metadata.brandId,
+    ...(Array.isArray(metadata.brandIds) ? metadata.brandIds : []),
+    ...(Array.isArray(metadata.sentBrands) ? metadata.sentBrands.map((item: any) => item?.brandId) : []),
+  ])
+  // Prefer the durable pending action over response metadata. Combining both
+  // can resurrect an old selection after a user replaces or removes a brand.
+  const incomingBrandIds = pendingHasBrandSelection ? pendingBrandIds : metadataBrandIds
+  let brandIds = Array.isArray(prior?.brandIds) ? cleanObjectIds(prior.brandIds) : []
+  if (input.brandIdsChange) brandIds = applySelectionChange(brandIds, input.brandIdsChange, cleanObjectIds)
+  else if (pendingHasBrandSelection || metadataHasBrandSelection) brandIds = incomingBrandIds
 
-  const recipientSource = Array.isArray(pending.brandSendContactEmails) && pending.brandSendContactEmails.length
+  const recipientSource = Object.prototype.hasOwnProperty.call(pending, "brandSendContactEmails")
     ? pending.brandSendContactEmails
-    : (Array.isArray(pending.brandSendBatchItems) ? pending.brandSendBatchItems.flatMap((item: any) => item?.eligibleContactEmails || []) : [])
-  const recipients: string[] = recipientSource.length
-    ? Array.from(new Set<string>(recipientSource.map((value: unknown) => String(value || "").trim().toLowerCase()).filter((value: string) => Boolean(value)))).slice(0, 300)
-    : (prior?.recipients || []).map((value: unknown) => String(value || "")).slice(0, 300)
+    : (Array.isArray(pending.brandSendBatchItems) ? pending.brandSendBatchItems.flatMap((item: any) => item?.eligibleContactEmails || []) : undefined)
+  const normalizeRecipients = (values: unknown): string[] => {
+    const source = Array.isArray(values) ? values : values == null ? [] : [values]
+    return [...new Set(source.map((value) => String(value || "").trim().toLowerCase()).filter(Boolean))].slice(0, 300)
+  }
+  const recipients: string[] = input.recipientsChange
+    ? applySelectionChange(normalizeRecipients(prior?.recipients), input.recipientsChange, normalizeRecipients)
+    : recipientSource !== undefined ? normalizeRecipients(recipientSource)
+      : normalizeRecipients(prior?.recipients)
   const kind = String(metadata.kind || "")
   const explicitStage = String(metadata.workflowStage || "").trim().slice(0, 60)
   let stage = explicitStage || String(prior?.stage || "understanding")
@@ -95,24 +135,32 @@ export function mergeAiTeamTaskOperationalState(
   else if (completedInteractionKinds.has(kind)) stage = "completed"
   else if (kind === "creator_template_change") stage = "confirmation"
 
-  const rawTemplateId = pending.brandSendTemplateId || pending.templateId || metadata.templateId || prior?.templateId || null
+  const pendingHasTemplate = Object.prototype.hasOwnProperty.call(pending, "brandSendTemplateId") || Object.prototype.hasOwnProperty.call(pending, "templateId")
+  const metadataHasTemplate = Object.prototype.hasOwnProperty.call(metadata, "templateId")
+  const rawTemplateId = input.templateIdChange
+    ? input.templateIdChange.mode === "remove" ? null : input.templateIdChange.value
+    : pendingHasTemplate ? (Object.prototype.hasOwnProperty.call(pending, "brandSendTemplateId") ? pending.brandSendTemplateId : pending.templateId)
+      : metadataHasTemplate ? metadata.templateId
+        : prior?.templateId || null
   const templateId = /^[a-f\d]{24}$/i.test(String(rawTemplateId || "")) ? String(rawTemplateId) : null
   const hasManualMessage = Boolean(String(pending.brandSendManualBody || "").trim())
-  const explicitWritingMode = String(pending.brandSendWritingMode || metadata.writingMode || "")
+  const explicitWritingMode = String(pending.brandSendWritingMode ?? metadata.writingMode ?? "")
   const writingMode = ["saved_template", "ai_personalized", "manual", "unspecified"].includes(explicitWritingMode)
     ? explicitWritingMode as AiTeamTaskOperationalState["writingMode"]
+    : input.templateIdChange?.mode === "remove" ? "unspecified"
     : hasManualMessage ? "manual"
+    : pendingHasTemplate || metadataHasTemplate ? templateId ? "saved_template" : "unspecified"
     : templateId || pending.brandSendTemplateName ? "saved_template"
       : prior?.writingMode || "unspecified"
   const objective = String(pending.brandSendGoal || metadata.objective || input.objective || prior?.objective || "").trim().slice(0, 800)
   return {
     stage,
-    brandIds: [...ids].slice(0, 300),
+    brandIds,
     templateId,
     objective,
     writingMode,
     recipients,
-    recipientCount: Math.max(recipients.length, Number(pending.brandSendRecipientCount || prior?.recipientCount || 0) || 0),
+    recipientCount: Math.max(recipients.length, Number(pending.brandSendRecipientCount || (recipientSource !== undefined || input.recipientsChange ? 0 : prior?.recipientCount) || 0) || 0),
     updatedAt: input.now || new Date(),
   }
 }
@@ -269,12 +317,12 @@ export function transitionAiTeamWorkflow(input: {
   let status: AiTeamWorkflowStatus
   const disposition = String(metadata.workflowDisposition || "")
   if (isAiTeamWorkflowCancellation(input.prompt) && !inputKinds.has(interactionKind || "")) status = "cancelled"
+  else if (input.executionStatus === "partial") status = "active"
+  else if (input.executionStatus === "failed") status = "failed"
+  else if (input.executionStatus === "blocked") status = "blocked"
   else if (["active", "awaiting_input", "awaiting_confirmation", "completed", "paused"].includes(disposition)) status = disposition as AiTeamWorkflowStatus
   else if ((pendingActionId && metadata.pendingAction?.status === "pending") || confirmationKinds.has(interactionKind || "")) status = "awaiting_confirmation"
   else if (inputKinds.has(interactionKind || "")) status = "awaiting_input"
-  else if (input.executionStatus === "failed") status = "failed"
-  else if (input.executionStatus === "blocked") status = "blocked"
-  else if (input.executionStatus === "partial") status = "active"
   else if (completedInteractionKinds.has(interactionKind || "")) status = "completed"
   // A successful turn does not prove that the multi-step user task finished.
   // Preserve an open operational stage across side questions and non-terminal

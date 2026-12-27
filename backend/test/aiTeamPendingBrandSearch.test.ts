@@ -67,6 +67,28 @@ test("pending template confirmation is recoverable, and expiry is explicit", () 
   assert.equal(expired?.expired, true)
 })
 
+test("an active outreach question survives an intervening side exchange and is recoverable by its action id", () => {
+  const actionId = "brand-send-active-1"
+  const conversation = {
+    activeWorkflow: { status: "awaiting_input", interactionKind: "brand_send_clarification", pendingActionId: actionId, taskId: "task-outreach-1" },
+    messages: [
+      message("assistant", "Which saved template should I use?", { kind: "brand_send_clarification", field: "template", pendingActionId: actionId, workflowTaskId: "task-outreach-1" }),
+      message("user", "One quick question: what time is it?"),
+      message("assistant", "It is 3 PM.", { kind: "date_answer" }),
+      message("user", "Use Pitch Writer"),
+    ],
+    pendingActions: [{
+      actionId, type: "brand_email_batch_send", status: "pending", expiresAt: new Date(Date.now() + 60_000),
+      brandSendBrandIds: [brandId], brandSendBrandNames: ["Example Fashion"], brandSendGoal: "Pitch a paid partnership",
+    }],
+  }
+  const pending = getPendingManagerInteraction(conversation)
+  assert.equal(pending?.kind, "brand_send_clarification")
+  assert.equal(pending?.pendingActionId, actionId)
+  assert.deepEqual(pending?.brandIds, [brandId])
+  assert.equal(pending?.outreachGoal, "Pitch a paid partnership")
+})
+
 test("an explicit category pivot starts a fresh search instead of resuming old outreach results", () => {
   assert.equal(isNewBrandCategoryLookup("Search again using a different category: Beauty"), true)
   assert.equal(isNewBrandCategoryLookup("Repete com outra categoria: beleza"), true)

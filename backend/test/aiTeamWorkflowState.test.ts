@@ -223,13 +223,38 @@ test("operational state normalizes brand/brands and persists the outreach fields
     },
     now: fixedNow,
   })
-  assert.deepEqual(state.brandIds.sort(), ["aaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbb", "dddddddddddddddddddddddd"])
+  assert.deepEqual(state.brandIds.sort(), ["bbbbbbbbbbbbbbbbbbbbbbbb", "dddddddddddddddddddddddd"])
   assert.equal(state.templateId, "cccccccccccccccccccccccc")
   assert.equal(state.objective, "Pitch a product launch")
   assert.equal(state.stage, "recipient_selection")
   assert.equal(state.writingMode, "saved_template")
   assert.deepEqual(state.recipients, ["one@example.com", "two@example.com"])
   assert.equal(state.recipientCount, 2)
+})
+
+test("operational selections support replacement, addition, removal, and explicit template clearing", () => {
+  const first = mergeAiTeamTaskOperationalState(null, {
+    pendingAction: { brandSendBrandIds: ["aaaaaaaaaaaaaaaaaaaaaaaa"], brandSendTemplateId: "bbbbbbbbbbbbbbbbbbbbbbbb", brandSendWritingMode: "saved_template", brandSendContactEmails: ["first@example.com", "second@example.com"] },
+    metadata: { brandIds: ["cccccccccccccccccccccccc"] }, now: fixedNow,
+  })
+  assert.deepEqual(first.brandIds, ["aaaaaaaaaaaaaaaaaaaaaaaa"])
+  const added = mergeAiTeamTaskOperationalState(first, {
+    brandIdsChange: { mode: "add", values: ["dddddddddddddddddddddddd"] },
+    recipientsChange: { mode: "remove", values: ["first@example.com"] },
+    templateIdChange: { mode: "remove" }, now: fixedNow,
+  })
+  assert.deepEqual(added.brandIds.sort(), ["aaaaaaaaaaaaaaaaaaaaaaaa", "dddddddddddddddddddddddd"])
+  assert.equal(added.templateId, null)
+  assert.equal(added.writingMode, "unspecified")
+  assert.deepEqual(added.recipients, ["second@example.com"])
+  const replaced = mergeAiTeamTaskOperationalState(added, {
+    brandIdsChange: { mode: "replace", values: ["eeeeeeeeeeeeeeeeeeeeeeee"] },
+    pendingAction: { brandSendBrandIds: ["eeeeeeeeeeeeeeeeeeeeeeee"], brandSendTemplateId: null, brandSendWritingMode: "ai_personalized", brandSendContactEmails: ["third@example.com"] },
+    now: fixedNow,
+  })
+  assert.deepEqual(replaced.brandIds, ["eeeeeeeeeeeeeeeeeeeeeeee"])
+  assert.equal(replaced.writingMode, "ai_personalized")
+  assert.deepEqual(replaced.recipients, ["third@example.com"])
 })
 
 test("successful side answer does not complete an unfinished workflow", () => {

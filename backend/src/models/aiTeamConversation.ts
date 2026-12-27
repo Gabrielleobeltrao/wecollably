@@ -126,6 +126,7 @@ const AiTeamPendingActionSchema = new Schema({
   // temporary topic detour cannot discard details the creator already gave.
   brandSendUserNotes: { type: [{ type: String, maxlength: 1200 }], default: [] },
   brandSendBrandNames: { type: [String], default: [] },
+  brandSendBrandIds: { type: [Schema.Types.ObjectId], ref: "Brand", default: [] },
   brandSendSearchTerms: { type: [String], default: [] },
   brandSendCategories: { type: [String], default: [] },
   brandSendExcludeContacted: { type: Boolean, default: false },
