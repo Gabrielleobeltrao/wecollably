@@ -4,6 +4,7 @@ export type AiTeamWorkflowStatus =
   | "active"
   | "awaiting_input"
   | "awaiting_confirmation"
+  | "paused"
   | "completed"
   | "cancelled"
   | "failed"
@@ -24,6 +25,55 @@ export type AiTeamActiveWorkflow = {
   startedAt: Date
   updatedAt: Date
   completedAt: Date | null
+  resumeRequested?: boolean
+  checklist?: Array<{ key: string; label: string; state: "pending" | "current" | "complete" }>
+}
+
+export function workflowChecklist(action: unknown, status: AiTeamWorkflowStatus, metadata: any = {}) {
+  const normalizedAction = String(action || "").toLowerCase()
+  const interactionKind = String(metadata?.kind || "")
+  let stages: Array<{ key: string; label: string }>
+  if (/send_brand_email|draft_brand_pitch|find_brands|brand/.test(normalizedAction)) {
+    stages = [
+      { key: "scope", label: "Choose brands and goal" },
+      { key: "message", label: "Choose or write the message" },
+      { key: "recipients", label: "Choose recipients" },
+      { key: "confirmation", label: "Review and confirm sending" },
+    ]
+  } else if (/template|signature/.test(normalizedAction)) {
+    stages = [
+      { key: "operation", label: "Choose template action and type" },
+      { key: "content", label: "Prepare the content" },
+      { key: "review", label: "Review the proposed changes" },
+      { key: "confirmation", label: "Confirm saving" },
+    ]
+  } else {
+    stages = [
+      { key: "goal", label: "Understand the goal" },
+      { key: "details", label: "Gather required details" },
+      { key: "review", label: "Review any proposed action" },
+      { key: "finish", label: "Complete the request" },
+    ]
+  }
+
+  if (status === "completed") return stages.map((stage) => ({ ...stage, state: "complete" as const }))
+  if (["cancelled", "failed", "blocked", "superseded"].includes(status)) {
+    return stages.map((stage) => ({ ...stage, state: "pending" as const }))
+  }
+
+  let currentKey = "details"
+  if (interactionKind === "brand_send_clarification") {
+    const field = String(metadata?.field || "")
+    currentKey = field === "template" ? "message" : field === "brand" || field === "goal" ? "scope" : "recipients"
+  } else if (interactionKind === "text_choice") currentKey = /brand|send/.test(normalizedAction) ? "message" : /template|signature/.test(normalizedAction) ? "operation" : "details"
+  else if (interactionKind === "brand_send_contact_picker") currentKey = "recipients"
+  else if (interactionKind === "creator_template_change" || interactionKind === "pending_template_change") currentKey = "confirmation"
+  else if (interactionKind) currentKey = "details"
+  else if (status === "awaiting_confirmation") currentKey = "confirmation"
+  else currentKey = "finish"
+
+  const currentIndex = Math.max(0, stages.findIndex((stage) => stage.key === currentKey))
+  return stages.map((stage, index) => ({ ...stage, state: index < currentIndex ? "complete" as const : index === currentIndex ? "current" as const : "pending" as const }))
 }
 
 function cleanSummary(value: unknown, limit = 400) {
@@ -61,13 +111,14 @@ export function transitionAiTeamWorkflow(input: {
   errorCode?: string | null
   metadata?: any
   isNewTaskPivot?: boolean
+  resumeTask?: Partial<AiTeamActiveWorkflow> | null
   now?: Date
 }): { workflow: AiTeamActiveWorkflow; transition: string } {
   const now = input.now || new Date()
   const metadata = input.metadata && typeof input.metadata === "object" ? input.metadata : {}
   const action = String(input.action || "").slice(0, 80)
   const inferredDomain = aiTeamWorkflowDomain(action)
-  const current = input.current || null
+  const current = input.resumeTask || input.current || null
   const currentIsWaiting = current?.status === "awaiting_input" || current?.status === "awaiting_confirmation" || current?.status === "active"
   const domain = inferredDomain === "other" && currentIsWaiting ? String(current?.domain || "other") : inferredDomain
   const sameTask = Boolean(currentIsWaiting && !input.isNewTaskPivot && (!current?.domain || current.domain === domain))
@@ -120,11 +171,13 @@ export function transitionAiTeamWorkflow(input: {
     startedAt: sameTask && current?.startedAt ? new Date(current.startedAt) : now,
     updatedAt: now,
     completedAt: status === "completed" || status === "cancelled" || status === "failed" || status === "blocked" ? now : null,
+    resumeRequested: false,
+    checklist: workflowChecklist(action, status, metadata),
   }
   const transition = sameTask
     ? `${String(current?.status || "active")}->${status}`
     : input.isNewTaskPivot && currentIsWaiting
-      ? `superseded->${status}`
+      ? `paused->${status}`
       : `started->${status}`
   return { workflow, transition }
 }
