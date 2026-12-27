@@ -1487,22 +1487,39 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   const workflowTransition = transitionAiTeamWorkflow({
     current: conversation.activeWorkflow?.toObject?.() || conversation.activeWorkflow || null,
     prompt: executionPrompt,
-    action: execution.intent,
+    action: execution.routedAction || execution.intent,
     executionStatus: String(execution.status || "failed"),
     executionId: execution._id,
     errorCode: execution.errorCode || result.errorCode || null,
     metadata: result.metadata,
-    isNewTaskPivot: isNewBrandCategoryLookup(executionPrompt),
+    isNewTaskPivot: execution.workflowTaskDecision === "start_new" || isNewBrandCategoryLookup(executionPrompt),
   })
+  const previousWorkflow: any = conversation.activeWorkflow?.toObject?.() || conversation.activeWorkflow || null
+  const workflowTasks: any[] = Array.isArray(conversation.workflowTasks)
+    ? conversation.workflowTasks.map((item: any) => item?.toObject?.() || item)
+    : []
+  if (previousWorkflow?.taskId && previousWorkflow.taskId !== workflowTransition.workflow.taskId
+    && ["active", "awaiting_input", "awaiting_confirmation"].includes(String(previousWorkflow.status))) {
+    workflowTasks.push({ ...previousWorkflow, status: "paused", resumeRequested: false, updatedAt: new Date() })
+  }
+  const currentTaskIndex = workflowTasks.findIndex((item: any) => String(item.taskId || "") === workflowTransition.workflow.taskId)
+  if (currentTaskIndex >= 0) workflowTasks[currentTaskIndex] = workflowTransition.workflow
+  else workflowTasks.push(workflowTransition.workflow)
+  conversation.workflowTasks = workflowTasks
+    .sort((a: any, b: any) => new Date(a?.updatedAt || 0).getTime() - new Date(b?.updatedAt || 0).getTime())
+    .slice(-8) as any
   conversation.activeWorkflow = workflowTransition.workflow as any
   conversation.hubTaskMemory = aiTeamWorkflowMemory(workflowTransition.workflow) as any
   execution.workflowTaskId = workflowTransition.workflow.taskId
   execution.workflowStatus = workflowTransition.workflow.status
   execution.workflowTransition = workflowTransition.transition
   await execution.save()
+  const workflowMessageMetadata = result.metadata && typeof result.metadata === "object"
+    ? { ...result.metadata, workflowTaskId: workflowTransition.workflow.taskId }
+    : { workflowTaskId: workflowTransition.workflow.taskId }
   conversation.messages.push({
     role: "assistant", content: String(result.text || "").slice(0, 6000), executionId: execution._id,
-    metadata: result.metadata || null,
+    metadata: workflowMessageMetadata,
     model: execution.model || null, inputTokens: execution.inputTokens || 0, outputTokens: execution.outputTokens || 0,
     creditsCharged: execution.creditsCharged || 0, estimatedCostUsd: execution.estimatedCostUsd ?? null, createdAt: new Date(),
   })
