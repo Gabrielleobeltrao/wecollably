@@ -103,6 +103,10 @@ function safeUserMessage(error: any) {
   if (code === "ai_provider_timeout") return "The inbox review took too long. No inbox changes were made; please try again."
   if (code === "ai_output_limit_reached") return "The AI response hit its output limit before it could finish planning. No email was sent and no account changes were made. Please try again with a shorter request."
   if (code === "ai_empty_response") return "The AI service returned an empty planning response. No email was sent and no account changes were made. Please try again in a moment."
+  if (code === "manager_chat_scope_action_forbidden") return "This chat is limited to a specific area, so it did not run that action. Open the suggested Manager or specialist chat to continue. No changes were made."
+  if (code === "ai_plan_invalid_action_payload") return "I understood the request, but could not safely validate its action details. No changes were made. Please restate the request with the exact item or choice."
+  if (code === "ai_plan_invalid_memory") return "I couldn’t safely preserve the task details for the next step. Nothing was changed; please repeat the last instruction."
+  if (code === "ai_invalid_response") return "The AI response could not be validated after one recovery attempt. No email was sent and no account changes were made. Please try again with one clear action."
   return "I couldn’t complete that request. No email was sent and no account changes were made. Please try again."
 }
 
@@ -129,6 +133,9 @@ function serializeMessage(message: any, execution?: any) {
 function serializeChatExecution(row: any) {
   return {
     id: String(row._id), status: row.status, intent: row.intent,
+    routedAction: row.routedAction || null, routeConfidence: row.routeConfidence || null,
+    recoveryAttempts: Number(row.recoveryAttempts || 0), failureStage: row.failureStage || null,
+    userOutcome: row.userOutcome || null,
     resultSummary: String(row.resultSummary || ""), model: row.model || null,
     inputTokens: Number(row.inputTokens || 0), outputTokens: Number(row.outputTokens || 0),
     creditsCharged: Number(row.creditsCharged || 0), estimatedCostUsd: row.estimatedCostUsd == null ? null : Number(row.estimatedCostUsd),
@@ -1508,11 +1515,29 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   })
 }
 
+export async function submitCreatorManagerExecutionFeedback(req: Request, res: Response) {
+  const userId = uid(req)
+  const executionId = String(req.params.executionId || "")
+  const outcome = req.body?.outcome
+  if (!mongoose.isValidObjectId(executionId)) return res.status(400).json({ error: "ai_execution_id_invalid" })
+  if (!["helpful", "needs_improvement"].includes(outcome)) return res.status(400).json({ error: "ai_execution_feedback_invalid" })
+  const execution: any = await AiTeamExecution.findOneAndUpdate(
+    { _id: new mongoose.Types.ObjectId(executionId), userId: new mongoose.Types.ObjectId(userId), trigger: "chat", status: { $ne: "running" } },
+    { $set: { userOutcome: outcome, userOutcomeAt: new Date() } },
+    { new: true, projection: { _id: 1, userOutcome: 1, userOutcomeAt: 1 } },
+  ).lean()
+  if (!execution) return res.status(404).json({ error: "ai_execution_not_found" })
+  return res.json({ executionId: String(execution._id), outcome: execution.userOutcome, updatedAt: execution.userOutcomeAt })
+}
+
 function serializeExecution(row: any, user?: any) {
   return {
     id: String(row._id), userId: String(row.userId), userName: [user?.firstName, user?.lastName].filter(Boolean).join(" ") || user?.name || "Creator",
     userEmail: user?.email || "", plan: row.planSnapshot, conversationId: row.conversationId ? String(row.conversationId) : null,
     automationId: row.automationId || null, assignmentId: row.assignmentId ? String(row.assignmentId) : null, trigger: row.trigger, status: row.status, intent: row.intent,
+    routedAction: row.routedAction || null, routeConfidence: row.routeConfidence || null,
+    recoveryAttempts: Number(row.recoveryAttempts || 0), failureStage: row.failureStage || null,
+    userOutcome: row.userOutcome || null,
     requestSummary: row.requestSummary, resultSummary: row.resultSummary, errorCode: row.errorCode || null,
     model: row.model || null, inputTokens: Number(row.inputTokens || 0), outputTokens: Number(row.outputTokens || 0),
     totalTokens: Number(row.inputTokens || 0) + Number(row.outputTokens || 0), creditsCharged: Number(row.creditsCharged || 0),
@@ -1681,7 +1706,7 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
     $nor: [EMPTY_AUTO_CATEGORIZATION_EXECUTION],
   }
   const providerMatch = window === "all" ? {} : { createdAt: { $gte: windowStart || new Date(Date.now() - days * 24 * 60 * MINUTE) } }
-  const [totals, byAgent, daily, byModel, byWorkflow, byUserRows, providerRows, providerUserRows] = await Promise.all([
+  const [totals, byAgent, daily, byModel, byWorkflow, byUserRows, providerRows, providerUserRows, byRoute] = await Promise.all([
     AiTeamExecution.aggregate([{ $match: match }, { $group: { _id: null, calls: { $sum: 1 }, succeeded: { $sum: { $cond: [{ $eq: ["$status", "succeeded"] }, 1, 0] } }, failed: { $sum: { $cond: [{ $in: ["$status", ["failed", "partial"]] }, 1, 0] } }, inputTokens: { $sum: "$inputTokens" }, outputTokens: { $sum: "$outputTokens" }, credits: { $sum: "$creditsCharged" }, estimatedCostUsd: { $sum: "$estimatedCostUsd" }, knownCostExecutions: { $sum: { $cond: [{ $isNumber: "$estimatedCostUsd" }, 1, 0] } }, averageDurationMs: { $avg: "$durationMs" } } }]),
     AiTeamExecution.aggregate([
       { $match: match }, { $unwind: "$steps" },
@@ -1784,6 +1809,21 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
       } },
       { $sort: { estimatedCostUsd: -1, calls: -1 } },
     ]),
+    AiTeamExecution.aggregate([
+      { $match: { ...match, trigger: "chat", routedAction: { $type: "string", $ne: "" } } },
+      { $group: {
+        _id: { action: "$routedAction", status: "$status", failureStage: "$failureStage", confidence: "$routeConfidence" },
+        calls: { $sum: 1 },
+        recoveryAttempts: { $sum: "$recoveryAttempts" },
+        averageDurationMs: { $avg: "$durationMs" },
+        totalTokens: { $sum: { $add: ["$inputTokens", "$outputTokens"] } },
+        helpfulFeedback: { $sum: { $cond: [{ $eq: ["$userOutcome", "helpful"] }, 1, 0] } },
+        needsImprovementFeedback: { $sum: { $cond: [{ $eq: ["$userOutcome", "needs_improvement"] }, 1, 0] } },
+        estimatedCostUsd: { $sum: "$estimatedCostUsd" },
+        knownCostExecutions: { $sum: { $cond: [{ $isNumber: "$estimatedCostUsd" }, 1, 0] } },
+      } },
+      { $sort: { calls: -1, "_id.action": 1 } },
+    ]),
   ])
   const row: any = totals[0] || {}
   const canonicalByAgent = new Map<string, any>()
@@ -1874,11 +1914,24 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
       estimatedCostUsd: Number(item.knownCostCalls || 0) ? Number(item.estimatedCostUsd || 0) : null,
     }
   })
+  const routingOutcomes = byRoute.map((item: any) => ({
+    action: String(item._id?.action || "unknown"),
+    status: String(item._id?.status || "unknown"),
+    failureStage: item._id?.failureStage ? String(item._id.failureStage) : null,
+    confidence: item._id?.confidence ? String(item._id.confidence) : null,
+    calls: Number(item.calls || 0),
+    recoveryAttempts: Number(item.recoveryAttempts || 0),
+    helpfulFeedback: Number(item.helpfulFeedback || 0),
+    needsImprovementFeedback: Number(item.needsImprovementFeedback || 0),
+    averageDurationMs: Math.round(Number(item.averageDurationMs || 0)),
+    totalTokens: Number(item.totalTokens || 0),
+    estimatedCostUsd: Number(item.knownCostExecutions || 0) ? Number(item.estimatedCostUsd || 0) : null,
+  }))
   return res.json({
     days,
     window,
     summary: { calls: Number(row.calls || 0), succeeded: Number(row.succeeded || 0), failed: Number(row.failed || 0), inputTokens: Number(row.inputTokens || 0), outputTokens: Number(row.outputTokens || 0), totalTokens: Number(row.inputTokens || 0) + Number(row.outputTokens || 0), credits: Number(row.credits || 0), estimatedCostUsd: Number(row.knownCostExecutions || 0) ? Number(row.estimatedCostUsd || 0) : null, averageDurationMs: Math.round(Number(row.averageDurationMs || 0)) },
-    byAgent: canonicalAgentUsage, byModel, byWorkflow: workflowUsage, daily, byUser: userUsage,
+    byAgent: canonicalAgentUsage, byModel, byWorkflow: workflowUsage, routingOutcomes, daily, byUser: userUsage,
     providerUsage: {
       calls: externalProviderUsage.reduce((sum: number, item: any) => sum + item.calls, 0),
       estimatedCostUsd: providerCostKnown ? providerEstimatedCostUsd : null,

@@ -16,11 +16,24 @@ function looksSensitive(value: string) {
     || /(?:\+?\d[\d ().-]{7,}\d)/.test(value)
 }
 
-export async function getCreatorMemoryContext(userId: string, limit = 20) {
+function memoryTokens(value: unknown) {
+  return new Set(String(value || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .split(/[^a-z0-9]+/).filter((token) => token.length >= 3))
+}
+
+export async function getCreatorMemoryContext(userId: string, limit = 20, relevanceQuery = "") {
   if (!mongoose.isValidObjectId(userId)) return []
   const rows: any[] = await AiCreatorMemory.find({ userId: new mongoose.Types.ObjectId(userId), status: "active" })
-    .sort({ updatedAt: -1 }).limit(Math.min(20, Math.max(1, limit))).select({ key: 1, category: 1, value: 1, confidence: 1 }).lean()
-  return rows.map((row) => ({ key: row.key, category: row.category, value: row.value, confidence: row.confidence }))
+    .sort({ updatedAt: -1 }).limit(100).select({ key: 1, category: 1, value: 1, confidence: 1, updatedAt: 1 }).lean()
+  const queryTokens = memoryTokens(relevanceQuery)
+  const ranked = rows.map((row) => {
+    const tokens = memoryTokens(`${row.key} ${row.category} ${row.value}`)
+    let matches = 0
+    for (const token of queryTokens) if (tokens.has(token)) matches += 1
+    const updatedAt = new Date(row.updatedAt || 0).getTime()
+    return { row, matches, updatedAt }
+  }).sort((a, b) => b.matches - a.matches || b.updatedAt - a.updatedAt || Number(b.row.confidence || 0) - Number(a.row.confidence || 0))
+  return ranked.slice(0, Math.min(20, Math.max(1, limit))).map(({ row }) => ({ key: row.key, category: row.category, value: row.value, confidence: row.confidence }))
 }
 
 export async function applyCreatorMemoryProposals(input: {

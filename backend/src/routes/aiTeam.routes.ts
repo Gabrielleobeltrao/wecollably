@@ -22,6 +22,7 @@ import {
   listCreatorManagerConversations,
   renameCreatorManagerConversation,
   sendCreatorManagerMessage,
+  submitCreatorManagerExecutionFeedback,
   transcribeCreatorManagerAudio,
   updateAdminAiTeamPlatformControl,
   updateCreatorManagerSettings,
@@ -88,6 +89,7 @@ router.patch("/manager/conversations/:id", requireAuth, managerWriteLimiter, ren
 router.delete("/manager/conversations/:id", requireAuth, managerWriteLimiter, deleteCreatorManagerConversation)
 router.post("/manager/conversations/:id/actions/:actionId", requireAuth, managerWriteLimiter, decideCreatorManagerAction)
 router.post("/manager/conversations/:id/messages", requireAuth, managerWriteLimiter, sendCreatorManagerMessage)
+router.put("/manager/executions/:executionId/feedback", requireAuth, managerWriteLimiter, submitCreatorManagerExecutionFeedback)
 router.post("/manager/transcribe", requireAuth, managerTranscriptionLimiter, handleManagerAudioUpload, transcribeCreatorManagerAudio)
 
 router.get("/admin/catalog", requireAuth, requireAdm, getAdminAiTeamCatalog)
