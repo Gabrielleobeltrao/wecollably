@@ -66,7 +66,7 @@ test("Inbox category changes persist safe account-scoped presence events", async
     assert.equal(event.entityType, "inbox_conversation")
     assert.equal(event.changeType, "categorized")
     assert.equal(event.entityLabel, "Team Team")
-    assert.equal(event.collabName, "Bia")
+    assert.equal(event.collabName, "Lens", "activity uses the catalog identity for the Inbox Classifier Collab")
     assert.equal(event.streamSequence, 41)
     assert.equal(event.sequence, 1)
     assert.ok(event.expiresAt.getTime() > event.createdAt.getTime())

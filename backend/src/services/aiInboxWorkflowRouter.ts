@@ -62,7 +62,7 @@ function localDateAtNineUtc(dateOnly: string, timezone: string) {
   } catch { return null }
 }
 
-async function tryAutoReplyPublicSocial(input: { userId: string; event: any; analysis: any; settings: any }) {
+export async function tryAutoReplyPublicSocial(input: { userId: string; event: any; analysis: any; settings: any }) {
   const { userId, event, analysis, settings } = input
   const triage = analysis?.replyTriage || {}
   const eligible = settings?.autoReplyPublicSocialEnabled === true
@@ -95,7 +95,7 @@ async function tryAutoReplyPublicSocial(input: { userId: string; event: any; ana
   const [conversation, latest, user]: any[] = await Promise.all([
     Conversation.findOne({ _id: event.conversationId, userId: event.userId, deletedAt: null, status: { $in: ["open", "replied"] } }).select({ subject: 1, brandEmail: 1 }).lean(),
     Message.findOne({ userId: event.userId, conversationId: event.conversationId }).sort({ createdAt: -1, _id: -1 }).select({ _id: 1, direction: 1 }).lean(),
-    User.findById(event.userId).select({ firstName: 1, socialAccounts: 1 }).lean(),
+    User.findById(event.userId).select({ firstName: 1, socialAccounts: 1, role: 1, plan: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1 }).lean(),
   ])
   if (!conversation || !latest || String(latest._id) !== String(event.messageId) || latest.direction !== "inbound" || !user) {
     return { attempted: false, sent: false, code: "auto_reply_thread_changed" }
@@ -109,6 +109,21 @@ async function tryAutoReplyPublicSocial(input: { userId: string; event: any; ana
     return row?.connected === true && /^[A-Za-z0-9._]{1,50}$/.test(handle) ? [`${labels[platform]}: @${handle}`] : []
   })
   if (!handles.length || !conversation.brandEmail) return { attempted: false, sent: false, code: "public_handle_unavailable" }
+
+  // Recheck opt-ins and the global automation switch at the delivery boundary.
+  // Classification and queueing may have happened before an admin or creator
+  // disabled the feature; stale queue state must never authorize a reply.
+  const [latestSettings, platformControl] = await Promise.all([
+    AiTeamSettings.findOne({ userId: event.userId }).lean(),
+    getAiTeamPlatformControl(),
+  ])
+  if (!isActiveMaxCreatorPlan(user)
+    || platformControl?.automationsEnabled === false
+    || latestSettings?.autoReplyPublicSocialEnabled !== true
+    || latestSettings?.inboxReplyEnabled !== true
+    || latestSettings?.inboxReplyWorkflowEnabled !== true) {
+    return { attempted: false, sent: false, code: "auto_reply_permission_changed" }
+  }
 
   const language = triage.responseLanguage === "pt" ? "pt" : "en"
   const greeting = language === "pt" ? "Oi! Você pode me encontrar por aqui:" : "Hi! You can find me here:"

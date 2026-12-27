@@ -7,6 +7,19 @@ import { appendAutomationMessage } from "../src/services/aiTeamManager.js"
 const userId = "507f1f77bcf86cd799439031"
 const executionId = new mongoose.Types.ObjectId("507f1f77bcf86cd799439032")
 
+test("Hub conversation schema keeps durable system-thread uniqueness without restricting creator Collab chats", () => {
+  const indexes = AiTeamConversation.schema.indexes()
+  const systemThreadIndex = indexes.find(([keys, options]: any) =>
+    keys.userId === 1 && keys.systemKey === 1 && options?.unique === true,
+  )
+  assert.ok(systemThreadIndex, "account-scoped automation thread key must be unique")
+  assert.deepEqual((systemThreadIndex as any)[1].partialFilterExpression, { systemKey: { $type: "string" } })
+  const collabIndex = indexes.find(([keys, options]: any) =>
+    keys.userId === 1 && keys.collabId === 1 && options?.unique !== true,
+  )
+  assert.ok(collabIndex, "a creator can own multiple conversations for one Collab")
+})
+
 test("proactive Manager messages are account-scoped and deduplicated across retries", async (t) => {
   const existingThread = {
     _id: new mongoose.Types.ObjectId("507f1f77bcf86cd799439033"),

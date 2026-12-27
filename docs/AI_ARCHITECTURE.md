@@ -56,21 +56,25 @@ Antes de alterar uma permissão ou efeito externo, confira o handler/serviço co
 - `brands` é alias de entrada somente: a forma canônica persistida e retornada na interação é `brand`. Isso mantém compatibilidade com conversas legadas sem propagar ambiguidade aos seletores.
 - O teste de reply HTTP usa o handler real e provider falso. Seu fixture agora simula a consulta do limitador de burst e a atualização do estado do workflow; confirmou a primeira entrega e o replay idempotente sem segundo envio.
 
+### Fechamento da V1 (continuação, 2026-12-27)
+
+- Resultados de busca de marcas são gravados com `workflowTaskId` da tarefa ativa. Depois de uma pergunta paralela, `getPendingManagerInteraction` pode recuperar o resultado mesmo sem `pendingActionId`, mas exige que o resultado pertença à tarefa atual. Uma regressão separada garante que resultado de tarefa anterior não seja reutilizado.
+- As cinco falhas que constavam como preexistentes em `PROGRESS.md` foram fechadas preservando os contratos reais: `appendAutomationMessage` agora usa chave de thread única por conta e chave de dedupe por mensagem; o cenário de escopo HTTP testa a workflow visível de auto-categorização; a presença esperada usa o nome canônico Lens; os testes de follow-up removem dependência acidental de Mongo para fixtures de Creator; e a checagem de auto-reply agora é exercitada pelo router público-social real na fronteira de despacho. Nenhuma permissão de produção foi ampliada para fazer os testes passarem.
+- A validação do schema confirma índice único parcial `{ userId: 1, systemKey: 1 }` para conversas de sistema e índice não único `{ userId: 1, collabId: 1 }` para conversas normais. `server.ts` chama a rotina de migração/criação dos índices antes de receber tráfego. Isso valida definição e bootstrap no código, não o conteúdo atual do catálogo de índices no Mongo de produção.
+- O auto-reply social consulta consentimento, habilitação global e elegibilidade atual antes do despacho. Testes com serviço/provider simulado verificam que opt-out tardio não envia.
+
 ### Validação observada
 
 - `npm --prefix backend run build`: passou.
-- `npm --prefix frontend run build`: passou. Permanecem avisos do Vite sobre import dinâmico/estático de `api.ts` e tamanho de chunks; nenhum impediu o build.
-- O conjunto direcionado de regressões Hub passou: **47/47**.
-- A suíte inteira `npm --prefix backend test` terminou em **75/80**, com cinco falhas. A comparação foi executada contra o pai de `f1286de` (`5cc78a5`): antes destas alterações, as seis falhas já existiam; a falha do teste HTTP de reply foi eliminada ao completar o fixture, e as outras cinco permanecem iguais:
-  1. `aiTeamAutomationMessage.test.ts` importa `appendAutomationMessage`, que não é exportado pelo Manager.
-  2. `aiTeamChatScopeHttp.test.ts` espera `manager_chat_scope_action_forbidden`, mas a requisição é rejeitada antes com `manager_chat_scope_unavailable`.
-  3. `aiTeamPresence.test.ts` espera o creator “Bia”, mas o resultado atual é “Lens”.
-  4. `followupWorkflow.test.ts` expira aguardando `talentrelationships.aggregate()` porque não há Mongo conectado no ambiente de teste.
-  5. `managerAutoReplyDispatch.test.ts` espera duas leituras de settings, mas observa zero.
-- As cinco falhas são anteriores a este checkpoint, mas a suíte vermelha impede afirmar liberação pronta. O teste com timeout precisa de ambiente Mongo antes de ser considerado validado; o descompasso de escopo também deve ser reconciliado com o contrato de autorização antes da liberação. Portanto, o status desta V1 é **NO-GO** até resolver/revalidar essas falhas.
+- `npm --prefix frontend run build`: passou. Vite reporta import dinâmico/estático de `api.ts` e chunks maiores que 500 kB; sem falha.
+- Regressões do Hub: **57/57 passaram**.
+- Suíte completa `npm --prefix backend test`: **83/83 passaram**.
+- O teste `aiTeamAutomationMessage` verifica o formato dos índices no schema; `aiTeamWorkflowIntegration`, `aiTeamReplyApprovalHttp` e `followupWorkflow` verificam isolamento, autorização e idempotência usando serviços externos simulados. Não houve integração com Mongo de produção nem envio real a email/provider.
+- Há um aviso Mongoose preexistente de índice duplicado para `relationshipId`; não falhou build/test e não é alteração deste escopo.
+- A validação de browser dos seletores não foi executada; o frontend não mudou neste checkpoint e o TypeScript/Vite build passou.
 
 ### Liberação e rollback
 
-O sistema já possui `AiTeamPlatformControl.managerChatEnabled` como kill switch global e `User.managerChatEnabledByAdmin` como controle por conta. Para rollback, o administrador pode desabilitar globalmente o Manager Chat; a mudança não faz deploy nem afeta outros recursos fora do Hub. O mecanismo é global, não uma liberação percentual nem uma coorte. Não há migração de schema ou índice neste checkpoint. A versão deve ser publicada manualmente somente depois de uma execução verde da suíte completa e uma verificação em ambiente Mongo compatível.
+O sistema já possui `AiTeamPlatformControl.managerChatEnabled` como kill switch global e `User.managerChatEnabledByAdmin` como controle por conta. Para rollback, o administrador pode desabilitar globalmente o Manager Chat; o mecanismo é global, não uma liberação percentual nem uma coorte. A aplicação faz bootstrap dos índices necessários antes de iniciar tráfego. Como não houve acesso ao Mongo de produção nesta validação, o release controlado exige conferir os índices efetivos e logs de startup no primeiro canário antes de ampliar tráfego.
 
 Os logs de execução acrescentados anteriormente continuam guardando resumo de ferramenta/erro, sem conteúdo de e-mail ou endereços; as alterações deste checkpoint não adicionam dados sensíveis a logs. O frontend não sofreu mudanças: o build verifica compilação dos seletores, enquanto validação visual/real de navegador não foi executada neste checkpoint.

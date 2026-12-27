@@ -59,6 +59,49 @@ const MAX_MESSAGE_CHARS = 650
 const MAX_CATEGORIES_PER_RUN = 5
 const MAX_CATEGORIES_PER_USER = 40
 
+/** Append one account-scoped system message, deduplicated across scheduler retries. */
+export async function appendAutomationMessage(input: {
+  userId: string | mongoose.Types.ObjectId
+  systemKey: string
+  title: string
+  text: string
+  executionId?: mongoose.Types.ObjectId | string | null
+  metadata?: Record<string, unknown> | null
+  dedupeKey: string
+}) {
+  const rawUserId = String(input.userId || "")
+  if (!mongoose.isValidObjectId(rawUserId)) throw new Error("automation_message_user_invalid")
+  const userId = new mongoose.Types.ObjectId(rawUserId)
+  const systemKey = String(input.systemKey || "").trim().slice(0, 380)
+  const dedupeKey = String(input.dedupeKey || "").trim().slice(0, 180)
+  if (!systemKey || !dedupeKey) throw new Error("automation_message_key_required")
+  const title = String(input.title || "Manager update").replace(/[\r\n\t]+/g, " ").trim().slice(0, 80) || "Manager update"
+  const content = String(input.text || "").slice(0, 6000)
+  const executionId = input.executionId && mongoose.isValidObjectId(String(input.executionId))
+    ? new mongoose.Types.ObjectId(String(input.executionId))
+    : null
+  const metadata = input.metadata && typeof input.metadata === "object" && !Array.isArray(input.metadata)
+    ? { ...input.metadata, dedupeKey }
+    : { dedupeKey }
+  try {
+    return await AiTeamConversation.findOneAndUpdate(
+      { userId, systemKey, "messages.metadata.dedupeKey": { $ne: dedupeKey } },
+      {
+        $setOnInsert: { userId, systemKey, title, collabId: null },
+        $push: { messages: { role: "assistant", content, executionId, metadata, createdAt: new Date() } },
+        $inc: { unreadCount: 1 },
+      },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    )
+  } catch (error: any) {
+    // Two workers can race past the message-level dedupe predicate on an
+    // upsert. The unique account/systemKey index makes one win; the loser
+    // returns that account's durable thread instead of creating another.
+    if (error?.code !== 11000) throw error
+    return AiTeamConversation.findOne({ userId, systemKey })
+  }
+}
+
 async function createAutomationExecution(user: any, automationId: string) {
   const userId = userIdOf(user)
   return AiTeamExecution.create({
@@ -7804,7 +7847,13 @@ export async function executeCreatorManagerRequest({
     const resultPreview = results.slice(0, 10)
     return {
       text, execution, credits: managerPlanResult.credits,
-      metadata: { kind: "brand_search_results", brands: resultPreview, brandCount: results.length, availableBrandIds: resultIds },
+      metadata: {
+        kind: "brand_search_results",
+        workflowTaskId: String(conversation?.activeWorkflow?.taskId || "").slice(0, 48) || undefined,
+        brands: resultPreview,
+        brandCount: results.length,
+        availableBrandIds: resultIds,
+      },
     }
   }
 

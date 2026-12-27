@@ -89,6 +89,41 @@ test("an active outreach question survives an intervening side exchange and is r
   assert.equal(pending?.outreachGoal, "Pitch a paid partnership")
 })
 
+test("brand search results resume after a parallel question when the active task has no pending action", () => {
+  const taskId = "task-brand-search-1"
+  const conversation = {
+    activeWorkflow: { status: "active", taskId, pendingActionId: null },
+    messages: [
+      message("assistant", "I found one brand.", {
+        kind: "brand_search_results", workflowTaskId: taskId,
+        availableBrandIds: [brandId], brands: [{ id: brandId, name: "Example Fashion" }],
+      }),
+      message("user", "Quick question: what time is it?"),
+      message("assistant", "It is 3 PM.", { kind: "date_answer" }),
+      message("user", "Send a pitch to all of them"),
+    ],
+    pendingActions: [],
+  }
+  const pending = getPendingManagerInteraction(conversation)
+  assert.equal(pending?.kind, "brand_search_results")
+  assert.deepEqual(pending?.availableBrandIds, [brandId])
+  assert.equal(shouldResumeVisibleBrandSearchForSend("Send a pitch to all of them", pending), true)
+})
+
+test("a no-action task cannot recover brand results owned by a different task", () => {
+  const conversation = {
+    activeWorkflow: { status: "active", taskId: "task-current", pendingActionId: null },
+    messages: [
+      message("assistant", "I found one brand.", {
+        kind: "brand_search_results", workflowTaskId: "task-previous", availableBrandIds: [brandId],
+      }),
+      message("user", "Send a pitch to all of them"),
+    ],
+    pendingActions: [],
+  }
+  assert.equal(getPendingManagerInteraction(conversation), null)
+})
+
 test("a pending outreach answer cannot be consumed by another task's action", () => {
   const actionId = "brand-send-task-bound"
   const conversation = {
