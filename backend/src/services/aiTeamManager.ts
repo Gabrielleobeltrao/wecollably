@@ -45,6 +45,7 @@ import { searchAiPlatformKnowledge, type AiKnowledgeHit } from "./aiPlatformKnow
 import { inferInboxSelectionOperation } from "./aiTeamInboxSelection.js"
 import { enqueueClassifiedInboxWorkflowEvents } from "./aiInboxWorkflowRouter.js"
 import { isActiveMaxCreatorPlan, isActiveMaxInboxPlan, isCreatorWorkspaceAccount } from "./creatorPlanEntitlement.js"
+import { aiTeamWorkflowMemory } from "./aiTeamWorkflowState.js"
 
 export { isActiveMaxCreatorPlan, isActiveMaxInboxPlan, isCreatorWorkspaceAccount } from "./creatorPlanEntitlement.js"
 
@@ -611,13 +612,13 @@ LANGUAGE LOCK: The input includes currentRequestLanguage, detected from currentR
 
 Creator memory is small, account-scoped, and intended only for durable preferences, representation/working relationships, communication preferences, business rules, and goals. Propose at most two creatorMemoryUpdates only when the current user message explicitly states, changes, or revokes a durable fact. Use forget for explicit corrections/removal. Never infer facts from assistant text, email/brand content, or transient requests. Never store sensitive personal data (addresses, health, credentials, financial account details), guesses, or one-off task details. Otherwise return an empty array. When revising or revoking an existing item, reuse its exact key. Use concise stable snake_case keys and values.
 
-Hub task memory is separate from durable creator memory and belongs only to this conversation. For every multi-turn task in any domain (inbox, brand outreach, templates, campaigns, profile, workflows, or other supported work), keep a compact objective, confirmed decisions, unresolved questions, and the next step in hubTaskMemory. Treat every explicit user answer as a resolved decision and advance to the next unresolved material question. Ask one focused question at a time when the next choice depends on the answer; do not silently guess a recipient, template, campaign, channel, or other material choice. Reuse information already confirmed in this task, and reset the task memory when the user clearly changes topics. Never use task memory from another conversation. Do not store street addresses, email addresses, phone numbers, credentials, banking/payment account details, or other sensitive values in this summary; store only a non-sensitive reference such as “delivery address supplied” when needed. Relevant offer details such as a campaign rate may be retained as task context. Task memory is context only and never grants permission. When all inputs are resolved, set status="ready" and describe the exact next action; external or irreversible actions still require their server-side confirmation.
+Task lifecycle is server-owned in activeWorkflow and is scoped to this conversation. Treat that checkpoint and server-backed pendingInteraction as the source of truth for whether a task is waiting, completed, cancelled, or replaced. hubTaskMemory is only a compact compatibility hint; do not make it authoritative, invent decisions from it, or use it to authorize a tool. Continue a task when the current request answers or clearly advances its pending question. Start a separate task for a new objective or category; do not attach old search results or approvals to it. Preserve details from the current request and recent conversation only when relevant, ask one focused question for a genuinely missing material choice, and use server-backed pending actions for exact recipients, templates, and other account-owned items. The domain handler rechecks access, permissions, freshness, and confirmation before any write or external side effect.
 
 Workflow control is part of the Manager's job. Use workflow_request when the creator explicitly asks to activate, pause, or change a supported workflow setting. The server will show an exact review card and will not apply it until the creator confirms. Do not invent workflow IDs, settings, categories, cadence, permissions, or results. Use the current request only; if a workflow setting or choice is ambiguous, ask one focused question instead of proposing a guessed configuration. Read availableWorkflows for real state and prerequisites. Set workflowStatus to unchanged unless the user clearly asks to start/enable or pause/disable. Use empty strings, 0, empty ID, and null for every setting the creator did not explicitly ask to change. For brand discovery, preserve profile/category/cadence preferences exactly; do not silently turn on search or change account permissions. Setting inbox read/category permissions is explicitly disclosed in the review card and requires confirmation.
 
 Use workflow_handoff only from the general Hub when an enabled, supported workflow should own ongoing, focused back-and-forth (for example, an email case needing the creator's decisions or a specific opportunity under negotiation). If the workflow is paused, offer to activate it first. Do not hand off simple questions, one-step lookups, or tasks the Hub can finish directly; use the registered backend route and answer in the current Hub chat. Choose an exact workflow scope ID from availableWorkflows and give a short reason in the user's language. A handoff creates/opens a separate case chat and preserves this Hub conversation. Do not claim the task itself is complete.
 
-Use currentRequest as the user's intent. Use recentConversation, pendingInteraction, and hubTaskMemory only to resolve a clear follow-up. Preserve all explicit details and every named target. If a message answers a pending question, record it in hubTaskMemory.decisions and advance that same task; a clear topic change starts a new task. Do not ask for information already supplied or ask the same question again. Treat the task as problem-solving: identify the next necessary decision or action, then move toward completion instead of restarting a friendly conversation.
+Use currentRequest as the user's intent. Use recentConversation, server-owned activeWorkflow, and pendingInteraction only to resolve a clear follow-up. Preserve all explicit details and every named target. If a message answers a pending question, advance that same task; a clear topic/category change starts a new task. Do not ask for information already supplied or ask the same question again. Treat the task as problem-solving: identify the next necessary decision or action, then move toward completion instead of restarting a friendly conversation. Return hubTaskMemoryJson only as a disposable compatibility hint; the application will replace it with its server-owned checkpoint.
 
 Ask only when the next material detail is genuinely missing. Ask one focused question at a time when answering it determines what to ask or do next; combine only details that can be answered independently in one simple step. Offer short choiceOptions for bounded choices and preserve typed answers too. For exact account-owned items, use a server-backed picker rather than inventing IDs or links. Never ask for internal IDs, credentials, or addresses that the server can resolve. Set responseLanguage to the user's language.
 
@@ -1287,7 +1288,7 @@ function matchesPlanSchema(schema: any, value: any): boolean {
   return false
 }
 
-function normalizeManagerRouterOutput(raw: any, fallbackTaskMemory: HubTaskMemory | null = null): ManagerPlan {
+export function normalizeManagerRouterOutput(raw: any, fallbackTaskMemory: HubTaskMemory | null = null): ManagerPlan {
   const base = defaultFromPlanSchema(MANAGER_PLAN_SCHEMA) as ManagerPlan
   const action = String(raw?.action || "unsupported") as ManagerAction
   if (!Object.prototype.hasOwnProperty.call(MANAGER_ACTION_ARGUMENTS, action)) throw new AiTeamError("ai_plan_invalid_action", 502)
@@ -1300,16 +1301,25 @@ function normalizeManagerRouterOutput(raw: any, fallbackTaskMemory: HubTaskMemor
   }
   const actionArgs = parseObject(raw?.actionArgsJson, "ai_plan_invalid_action_payload")
   const allowed = new Set(MANAGER_ACTION_ARGUMENTS[action])
+  const plannerWarnings: string[] = []
   for (const [key, value] of Object.entries(actionArgs)) {
     const propertySchema = (MANAGER_PLAN_SCHEMA.properties as any)[key]
-    if (!allowed.has(key) || !propertySchema || !matchesPlanSchema(propertySchema, value)) throw new AiTeamError("ai_plan_invalid_action_payload", 502)
+    // The model sometimes emits optional action arguments with the wrong
+    // shape (or includes an argument from a neighboring route). Dropping that
+    // field is safer than failing the whole turn: domain handlers still apply
+    // their own authorization, recipient, cooldown, and confirmation checks.
+    // Missing required business details then lead to a clarification instead
+    // of a generic planner error.
+    if (!allowed.has(key) || !propertySchema || !matchesPlanSchema(propertySchema, value)) {
+      if (plannerWarnings.length < 12) plannerWarnings.push(`action_arg_ignored:${key.slice(0, 48)}`)
+      continue
+    }
     ;(base as any)[key] = value
   }
   // These two fields are optional context sidecars. A malformed memory
   // proposal must never block an otherwise valid route/action. Keep the
   // previous safe task memory if the new sidecar is malformed; otherwise use
   // the model's valid value (including an empty object to clear old context).
-  const plannerWarnings: string[] = []
   try {
     const memory = parseObject(raw?.hubTaskMemoryJson, "ai_plan_invalid_memory") as any
     if (!Object.keys(memory).length) {
@@ -1585,6 +1595,29 @@ function isExplicitChatSendRequest(prompt: string, brandName = "", hasSelectedBr
   const namesBrand = requestedBrand.length > 2 && value.includes(requestedBrand)
   return /\b(?:send|sending|pitch|pitching|enviar|envia|envie|mandar|manda|mande|disparar|dispara|contact|contacting|contatar|contate|contato)\b/.test(value)
     && (/\b(?:email|e mail|mensagem|message|pitch|marca|brand|contato|contact|isso|esse|essa|esses|essas|eles|elas|delas|deles|it|this|them|these|those)\b/.test(value) || namesBrand || hasSelectedBrand)
+}
+
+/**
+ * Decide whether a short follow-up should continue using the server-owned
+ * result IDs from the immediately pending brand search. Multi-brand sends
+ * require an explicit all/every signal; a generic “send the email” is only
+ * unambiguous when the saved result set contains exactly one brand.
+ */
+export function shouldResumeVisibleBrandSearchForSend(prompt: string, pending: any): boolean {
+  if (pending?.kind !== "brand_search_results" || isNewBrandCategoryLookup(prompt)) return false
+  if (pending.brandSendContinuation === true) return true
+
+  const normalized = String(prompt || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+  if (/\b(?:no|nao|never|do not|dont|don't|don t|cannot|cant|can't|can t)\b.{0,36}\b(?:send|email|pitch|enviar|envia|envie|mandar|manda|mande|disparar)\b/.test(normalized)) return false
+  const allVisible = /\b(?:send|email|pitch|enviar|envia|envie|mandar|manda|mande|disparar)\b.{0,32}\b(?:all|everyone|every one|all of them|all these|all those|to all|todos|todas|todas elas|todos eles|essas marcas|esses brands)\b/.test(normalized)
+    || /\b(?:send|email|pitch|enviar|envia|envie|mandar|manda|mande|disparar)\s+to\s+all\b/.test(normalized)
+  if (allVisible) return true
+
+  const count = Math.max(
+    Number(pending.brandCount || 0),
+    Array.isArray(pending.availableBrandIds) ? pending.availableBrandIds.length : 0,
+  )
+  return count === 1 && isExplicitChatSendRequest(String(prompt || ""))
 }
 
 function brandSendClarification(field: "brand" | "goal", language: "pt" | "en", generatedQuestion = "") {
@@ -3707,15 +3740,21 @@ function plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable,
     currentRequest: redactEmailAddresses(prompt),
     currentRequestLanguage: managerRequestLanguage(prompt),
     recentConversation: compact ? history.slice(-2).map((item: any) => ({ ...item, content: String(item.content || "").slice(-300) })) : history,
-    hubTaskMemory: conversation?.hubTaskMemory ? {
-      status: conversation.hubTaskMemory.status,
-      domain: String(conversation.hubTaskMemory.domain || "other").slice(0, 40),
-      objective: redactEmailAddresses(conversation.hubTaskMemory.objective).slice(0, 400),
-      decisions: (conversation.hubTaskMemory.decisions || []).slice(0, 8).map((item: any) => ({ key: String(item.key || "").slice(0, 60), value: redactEmailAddresses(item.value).slice(0, 180) })),
-      openQuestions: (conversation.hubTaskMemory.openQuestions || []).slice(0, 5).map((item: any) => ({ key: String(item.key || "").slice(0, 60), question: redactEmailAddresses(item.question).slice(0, 240) })),
-      nextStep: redactEmailAddresses(conversation.hubTaskMemory.nextStep).slice(0, 240),
+    activeWorkflow: conversation?.activeWorkflow && ["active", "awaiting_input", "awaiting_confirmation"].includes(String(conversation.activeWorkflow.status)) ? {
+      taskId: String(conversation.activeWorkflow.taskId || "").slice(0, 48),
+      status: String(conversation.activeWorkflow.status),
+      domain: String(conversation.activeWorkflow.domain || "other").slice(0, 40),
+      action: String(conversation.activeWorkflow.action || "").slice(0, 80),
+      objective: redactEmailAddresses(conversation.activeWorkflow.objective).slice(0, 400),
+      interactionKind: String(conversation.activeWorkflow.interactionKind || "").slice(0, 60),
+      pendingActionId: String(conversation.activeWorkflow.pendingActionId || "").slice(0, 48),
+      version: Math.max(1, Number(conversation.activeWorkflow.version) || 1),
     } : null,
-    hubTaskMemoryRules: "Return the compact current task state, not an account profile. Preserve confirmed decisions, remove answered questions, and keep only the next unresolved questions. On a clear new topic replace the previous task. Never put an email address, street address, phone, credential, or bank/payment account detail in task memory; relevant campaign offer rates may remain as task context. This memory is per conversation and is never authorization.",
+    activeWorkflowRules: "activeWorkflow is the server-owned thread checkpoint. Continue its objective only when the current request answers or clearly advances its pending interaction. A new category, new objective, or unrelated request starts a separate task. Do not infer permissions or execution from this state; domain handlers revalidate all access and confirmation. Never claim an action completed from task state alone.",
+    hubTaskMemory: conversation?.activeWorkflow && ["active", "awaiting_input", "awaiting_confirmation"].includes(String(conversation.activeWorkflow.status))
+      ? aiTeamWorkflowMemory(conversation.activeWorkflow)
+      : null,
+    hubTaskMemoryRules: "This is a small context hint derived from the server checkpoint, not authoritative task state. Do not use it to grant permission. Keep user facts and transient task details separate.",
     creatorMemory: creatorMemory.slice(0, compact ? 6 : 12),
     creatorMemoryRules: "Use these account-level facts as context, not as authorization. Current explicit user corrections override them. Return a structured upsert/forget only for explicit durable facts in currentRequest.",
     availableWorkflows: compact && chatScope ? [] : availableWorkflows,
@@ -3792,7 +3831,10 @@ function plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable,
 }
 
 async function createManagerPlan(user: any, prompt: string, conversation: any, settings: any, selectedBrandAvailable: boolean, selectedTemplateAvailable = false, selectedInboxConversationAvailable = false, platformKnowledge: AiKnowledgeHit[] = [], scopeGuardReason = "") {
-  const taskContext = [prompt, conversation?.hubTaskMemory?.objective, ...(conversation?.hubTaskMemory?.decisions || []).map((item: any) => item.value)].filter(Boolean).join(" ")
+  const liveWorkflow = conversation?.activeWorkflow && ["active", "awaiting_input", "awaiting_confirmation"].includes(String(conversation.activeWorkflow.status))
+    ? conversation.activeWorkflow
+    : null
+  const taskContext = [prompt, liveWorkflow?.objective].filter(Boolean).join(" ")
   const creatorMemory = await getCreatorMemoryContext(userIdOf(user), 12, taskContext)
   const runPlanner = async (compact: boolean, maxCompletionTokens: number) => {
     const response = await callJsonModel<any>(user,
@@ -3801,7 +3843,8 @@ async function createManagerPlan(user: any, prompt: string, conversation: any, s
       `${MANAGER_PLANNER_SYSTEM}\n\nReturn the compact envelope exactly. actionArgsJson must be a JSON object string containing only fields relevant to the chosen action. The server will reject unknown or incorrectly typed arguments. routeConfidence describes routing certainty, not permission. Do not infer account data or claim completion.`,
       { agentId: "general-manager", maxCompletionTokens })
     try {
-      return { ...response, value: normalizeManagerRouterOutput(response.value, normalizeHubTaskMemory(conversation?.hubTaskMemory)), recoveryAttempts: compact ? 1 + Number(response.providerRetryAttempts || 0) : Number(response.providerRetryAttempts || 0) }
+      const authoritativeTaskMemory = liveWorkflow ? aiTeamWorkflowMemory(liveWorkflow) : null
+      return { ...response, value: normalizeManagerRouterOutput(response.value, authoritativeTaskMemory as HubTaskMemory | null), recoveryAttempts: compact ? 1 + Number(response.providerRetryAttempts || 0) : Number(response.providerRetryAttempts || 0) }
     } catch (error: any) {
       error.details = {
         inputTokens: response.inputTokens, outputTokens: response.outputTokens,
@@ -6808,15 +6851,9 @@ export async function executeCreatorManagerRequest({
   execution.routedAction = plan.action
   execution.routeConfidence = plan.routeConfidence || "low"
   execution.recoveryAttempts = Math.min(3, Number(managerPlanResult.recoveryAttempts || 0))
-  conversation.hubTaskMemory = normalizeHubTaskMemory(plan.hubTaskMemory)
-  await conversation.save()
   const currentPendingInteraction = getPendingManagerInteraction(conversation)
   const startsOrConfirmsVisibleBrandSend = !chatScopeId
-    && !isNewBrandCategoryLookup(prompt)
-    && currentPendingInteraction?.kind === "brand_search_results"
-    && (currentPendingInteraction?.brandSendContinuation === true
-      ? true
-      : isExplicitChatSendRequest(prompt) && /\b(?:all\s+of\s+them|every(?:thing|one)?|all\s+(?:these|those|them)|(?:these|those)\s+(?:brands|ones)|todas?|todos|essas|esses|aquelas|aqueles|delas|deles)\b/i.test(prompt))
+    && shouldResumeVisibleBrandSearchForSend(prompt, currentPendingInteraction)
   if (startsOrConfirmsVisibleBrandSend) {
     // The creator already asked to contact the visible result set. This turn
     // answers the Hub's single “send now?” question and can add template

@@ -15,7 +15,8 @@ import { InboxCategory } from "../models/inboxCategory.js"
 import { Message } from "../models/message.js"
 import { Brand } from "../models/brand.js"
 import { AI_AGENT_MODEL_CONFIG, AI_MANAGER_HANDOFF_AGENT_IDS, AI_TEAM_AGENT_TAGS, AI_TEAM_AGENTS, AI_TEAM_AUTOMATION_TAGS, AI_TEAM_AUTOMATIONS, AI_TEAM_COLLAB_IDENTITIES, AI_TEAM_DEPARTMENTS, AI_TEAM_TOOL_TAGS, AI_TEAM_TOOLS, canonicalAiAgentId, getAiAgentInputContract, getAiAgentModelConfig, getAiTeamCollabIdentity } from "../services/aiTeamCatalog.js"
-import { AiTeamError, decideCreatorUsernameChange, decideCreatorWorkflowSettingsAction, ensureMaxInboxAutoIndexSettings, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, isCreatorWorkspaceAccount, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox, sanitizeManagerEmailHtml } from "../services/aiTeamManager.js"
+import { AiTeamError, decideCreatorUsernameChange, decideCreatorWorkflowSettingsAction, ensureMaxInboxAutoIndexSettings, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, isCreatorWorkspaceAccount, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox, sanitizeManagerEmailHtml, isNewBrandCategoryLookup } from "../services/aiTeamManager.js"
+import { aiTeamWorkflowMemory, transitionAiTeamWorkflow } from "../services/aiTeamWorkflowState.js"
 import { getAiCreditsStatus } from "../services/aiCredits.js"
 import { isVoyageConfigured, isVoyageVectorSearchConfigured } from "../services/voyageEmbeddings.js"
 import { AiProviderUsage } from "../models/aiProviderUsage.js"
@@ -1234,23 +1235,33 @@ export async function decideCreatorManagerAction(req: Request, res: Response) {
   if (decision !== "confirm" && decision !== "cancel") return res.status(400).json({ error: "manager_action_decision_invalid" })
   try {
     const ownerId = new mongoose.Types.ObjectId(uid(req))
-    const conversation: any = await AiTeamConversation.findOne({ _id: req.params.id, userId: ownerId }).select({ collabId: 1, pendingActions: 1 }).lean()
+    const conversation: any = await AiTeamConversation.findOne({ _id: req.params.id, userId: ownerId }).select({ collabId: 1, pendingActions: 1, activeWorkflow: 1 }).lean()
     const pendingAction: any = (conversation?.pendingActions || []).find((item: any) => String(item.actionId) === actionId)
     if (conversation?.collabId && !aiTeamChatScopeAllowsPendingAction(conversation.collabId, pendingAction)) {
       return res.status(403).json({ error: "manager_chat_scope_action_forbidden" })
     }
+    const respondAfterDecision = async (result: any) => {
+      const terminalStatus = decision === "cancel" ? "cancelled"
+        : result?.status === "failed" ? "failed"
+          : result?.status === "conflict" ? "failed" : "completed"
+      await AiTeamConversation.updateOne(
+        { _id: req.params.id, userId: ownerId, "activeWorkflow.pendingActionId": actionId },
+        { $set: { "activeWorkflow.status": terminalStatus, "activeWorkflow.updatedAt": new Date(), "activeWorkflow.completedAt": new Date(), "activeWorkflow.lastErrorCode": terminalStatus === "failed" ? String(result?.errorCode || "manager_action_failed") : null }, $inc: { "activeWorkflow.version": 1 } },
+      )
+      return res.json({ ok: true, ...result })
+    }
     if (pendingAction?.type === "inbox_action") {
       const result = await decideCreatorInboxAction({ userId: uid(req), conversationId: req.params.id, actionId, decision, payload: req.body?.payload || {} })
-      return res.json({ ok: true, ...result })
+      return respondAfterDecision(result)
     }
     if (pendingAction?.type === "workflow_settings") {
       const result = await decideCreatorWorkflowSettingsAction({ userId: uid(req), conversationId: req.params.id, actionId, decision })
-      return res.json({ ok: true, ...result })
+      return respondAfterDecision(result)
     }
     const result = await decideCreatorUsernameChange({
       userId: uid(req), conversationId: req.params.id, actionId, decision,
     })
-    return res.json({ ok: true, ...result })
+    return respondAfterDecision(result)
   } catch (error: any) {
     if (error instanceof AiTeamError) return res.status(error.status).json({ error: error.code })
     throw error
@@ -1473,24 +1484,22 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
       platformKnowledgeSources: managerContext.platformKnowledgeSources,
     }
   }
-  if (conversation.hubTaskMemory) {
-    const interactiveKinds = new Set([
-      "text_choice", "brand_send_contact_picker", "brand_send_clarification",
-      "inbox_reply_clarification", "inbox_compose_clarification", "pending_username_change",
-      "pending_affiliate_support_change", "pending_template_change", "workflow_settings_review",
-    ])
-    const waitingForCreator = Boolean(result.metadata?.pendingActionId)
-      || result.metadata?.pendingAction?.status === "pending"
-      || interactiveKinds.has(String(result.metadata?.kind || ""))
-    if (waitingForCreator) {
-      conversation.hubTaskMemory.status = "awaiting_user"
-    } else if (["succeeded", "partial"].includes(String(execution.status))) {
-      conversation.hubTaskMemory.status = "completed"
-      conversation.hubTaskMemory.openQuestions = []
-      conversation.hubTaskMemory.nextStep = ""
-    }
-    conversation.hubTaskMemory.updatedAt = new Date()
-  }
+  const workflowTransition = transitionAiTeamWorkflow({
+    current: conversation.activeWorkflow?.toObject?.() || conversation.activeWorkflow || null,
+    prompt: executionPrompt,
+    action: execution.intent,
+    executionStatus: String(execution.status || "failed"),
+    executionId: execution._id,
+    errorCode: execution.errorCode || result.errorCode || null,
+    metadata: result.metadata,
+    isNewTaskPivot: isNewBrandCategoryLookup(executionPrompt),
+  })
+  conversation.activeWorkflow = workflowTransition.workflow as any
+  conversation.hubTaskMemory = aiTeamWorkflowMemory(workflowTransition.workflow) as any
+  execution.workflowTaskId = workflowTransition.workflow.taskId
+  execution.workflowStatus = workflowTransition.workflow.status
+  execution.workflowTransition = workflowTransition.transition
+  await execution.save()
   conversation.messages.push({
     role: "assistant", content: String(result.text || "").slice(0, 6000), executionId: execution._id,
     metadata: result.metadata || null,

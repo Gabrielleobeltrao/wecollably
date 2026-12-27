@@ -48,6 +48,25 @@ const AiTeamHubTaskMemorySchema = new Schema({
   updatedAt: { type: Date, default: Date.now },
 }, { _id: false })
 
+// Server-owned lifecycle for the current multi-turn task. This is deliberately
+// separate from hubTaskMemory: model-produced memory is useful context, but it
+// must not decide whether a pending action is live or authorized.
+const AiTeamActiveWorkflowSchema = new Schema({
+  taskId: { type: String, required: true, maxlength: 48 },
+  version: { type: Number, min: 1, default: 1 },
+  status: { type: String, enum: ["active", "awaiting_input", "awaiting_confirmation", "completed", "cancelled", "failed", "blocked", "superseded"], required: true },
+  domain: { type: String, default: "other", maxlength: 40 },
+  action: { type: String, default: "", maxlength: 80 },
+  objective: { type: String, default: "", maxlength: 400 },
+  interactionKind: { type: String, default: null, maxlength: 60 },
+  pendingActionId: { type: String, default: null, maxlength: 48 },
+  lastExecutionId: { type: Schema.Types.ObjectId, ref: "AiTeamExecution", default: null },
+  lastErrorCode: { type: String, default: null, maxlength: 100 },
+  startedAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now },
+  completedAt: { type: Date, default: null },
+}, { _id: false })
+
 const AiTeamPendingActionSchema = new Schema({
   actionId: { type: String, required: true, maxlength: 48 },
   type: { type: String, enum: ["username_change", "affiliate_support_change", "template_change", "brand_email_send", "brand_email_batch_send", "inbox_action", "workflow_settings"], required: true },
@@ -117,6 +136,7 @@ const AiTeamConversationSchema = new Schema({
   // A compact, per-conversation working memory for the active Hub task.
   // Durable creator preferences live separately in the account memory store.
   hubTaskMemory: { type: AiTeamHubTaskMemorySchema, default: null },
+  activeWorkflow: { type: AiTeamActiveWorkflowSchema, default: null },
   // Pending chat workflows. Account mutations use explicit confirmation;
   // brand sends wait for an explicit set of eligible contact selections when needed.
   pendingActions: { type: [AiTeamPendingActionSchema], default: [] },
