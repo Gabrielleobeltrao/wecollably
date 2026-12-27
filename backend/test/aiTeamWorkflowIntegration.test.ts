@@ -54,6 +54,41 @@ test("real routing normalizer replaces old brand and choice aliases with canonic
   assert.equal(routed.brandName, "Northstar")
   assert.deepEqual(routed.brandNames, ["Northstar"])
   assert.deepEqual(routed.choiceOptions, [{ label: "Custom pitch", value: "ai_personalized", description: "" }])
+
+  const singular = normalizeManagerRouterOutput({
+    action: "send_brand_email",
+    actionArgsJson: JSON.stringify({ brand: { name: "Northstar" }, choice: ["All eligible contacts", "Choose contacts"] }),
+    response: "Choose recipients.",
+    responseLanguage: "en",
+  })
+  assert.equal(singular.brandName, "Northstar")
+  assert.deepEqual(singular.brandNames, ["Northstar"])
+  assert.deepEqual(singular.choiceOptions.map((choice: any) => choice.value), ["All eligible contacts", "Choose contacts"])
+})
+
+test("recipient-policy text choice survives a side question and remains task-scoped", () => {
+  const actionId = "recipient-policy-task"
+  const taskId = "task-recipient-policy"
+  const conversation: any = {
+    activeWorkflow: { taskId, status: "awaiting_input", interactionKind: "text_choice", pendingActionId: actionId },
+    messages: [
+      { role: "assistant", content: "Send to all eligible contacts or choose specific contacts?", createdAt: recent(), metadata: { kind: "text_choice", purpose: "brand_send_recipient_policy", pendingActionId: actionId, workflowTaskId: taskId, choices: [{ label: "All eligible", value: "all_eligible_contacts" }] } },
+      { role: "user", content: "What is the weather?", createdAt: recent() },
+      { role: "assistant", content: "I can’t check live weather here.", createdAt: recent(), metadata: { kind: "answer" } },
+      { role: "user", content: "All eligible contacts", createdAt: recent() },
+    ],
+    pendingActions: [{
+      actionId, type: "brand_email_batch_send", status: "pending", workflowTaskId: taskId,
+      expiresAt: new Date(Date.now() + 60_000), brandSendBrandIds: [brandId], brandSendBrandNames: ["Northstar"],
+      brandSendBatchItems: [{ brandId, brandName: "Northstar", eligibleContactEmails: ["private@example.com"] }],
+    }],
+  }
+
+  const interaction = getPendingManagerInteraction(conversation)
+  assert.equal(interaction?.kind, "brand_send_clarification")
+  assert.equal(interaction?.pendingActionId, actionId)
+  assert.equal(interaction?.field, "details")
+  assert.deepEqual(interaction?.choiceOptions, [{ label: "All eligible", value: "all_eligible_contacts" }])
 })
 
 test("real pending interaction handler retains a contact picker across a parallel exchange for the same task", () => {

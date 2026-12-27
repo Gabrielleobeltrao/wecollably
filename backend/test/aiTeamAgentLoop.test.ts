@@ -127,6 +127,48 @@ test("durable idempotency replays completed results across separate loop executi
   assert.equal(sideEffects, 1, "durable replay returns the prior receipt without invoking the side effect")
 })
 
+test("durable idempotency stores a compact receipt while returning the full UI payload", async () => {
+  const records = new Map<string, any>()
+  const durable = {
+    async begin({ toolName, key }: { toolName: string; key: string }) {
+      const saved = records.get(`${toolName}:${key}`)
+      return saved ? { status: "completed" as const, result: saved } : { status: "claimed" as const }
+    },
+    async complete({ toolName, key, result }: { toolName: string; key: string; result: any }) {
+      records.set(`${toolName}:${key}`, result)
+    },
+  }
+  const privateAddress = "private.creator@example.com"
+  const fullUiPayload = {
+    kind: "brand_send_contact_picker",
+    pendingActionId: "action-private-1",
+    choices: [{ label: privateAddress, value: privateAddress }],
+  }
+  const tool: AiTeamTypedTool<{ actionId: string }> = {
+    name: "prepare_contact_picker", permission: "outreach.prepare", idempotencyKey: (state) => state.actionId,
+    execute: async () => ({
+      disposition: "awaiting_confirmation",
+      value: { text: "Choose a recipient", metadata: fullUiPayload },
+      receiptValue: { text: "Choose a recipient", metadata: { kind: fullUiPayload.kind, pendingActionId: fullUiPayload.pendingActionId } },
+    }),
+  }
+  const run = () => runAiTeamAgentLoop({
+    initialTool: tool.name, state: { actionId: "action-private-1" }, tools: new Map([[tool.name, tool]]),
+    canRun: () => true, persistentIdempotency: durable,
+  })
+
+  const first = await run()
+  const persisted = records.get("prepare_contact_picker:action-private-1")
+  assert.deepEqual(first.steps[0]?.value, { text: "Choose a recipient", metadata: fullUiPayload })
+  assert.equal(JSON.stringify(persisted).includes(privateAddress), false)
+  assert.deepEqual(persisted.value, {
+    text: "Choose a recipient",
+    metadata: { kind: "brand_send_contact_picker", pendingActionId: "action-private-1" },
+  })
+  const replay = await run()
+  assert.deepEqual(replay.steps[0]?.value, persisted.value)
+})
+
 test("durable continuation receipts resume the remaining typed tool chain", async () => {
   const records = new Map<string, any>()
   const durable = {

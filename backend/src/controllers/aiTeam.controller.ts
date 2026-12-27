@@ -1451,31 +1451,6 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   }
   await conversation.save()
 
-  // Keep each answer attached to the exact pending outreach action it answers.
-  // The model may briefly route a follow-up to another action; this lets the
-  // next planner turn recover the creator's original brand, goal, and links.
-  const precedingAssistant: any = conversation.messages[conversation.messages.length - 2]
-  const precedingMetadata = precedingAssistant?.role === "assistant" ? precedingAssistant.metadata || {} : {}
-  const precedingKind = String(precedingMetadata.kind || "")
-  const precedingActionId = String(precedingMetadata.pendingActionId || precedingMetadata.pendingAction?.actionId || "")
-  const isBrandSendAnswer = precedingKind === "brand_send_clarification"
-    || precedingKind === "brand_send_contact_picker"
-    || (precedingKind === "text_choice" && /brand_send_(?:template|recipient)_choice/.test(String(precedingMetadata.purpose || "")))
-  if (isBrandSendAnswer && precedingActionId) {
-    const pendingBrandAction: any = (conversation.pendingActions || []).find((item: any) =>
-      String(item.actionId || "") === precedingActionId
-      && item.type === "brand_email_batch_send"
-      && item.status === "pending",
-    )
-    if (pendingBrandAction) {
-      const note = String(executionPrompt || "").replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim().slice(0, 1200)
-      if (note && !(pendingBrandAction.brandSendUserNotes || []).includes(note)) {
-        pendingBrandAction.brandSendUserNotes = [...(pendingBrandAction.brandSendUserNotes || []), note].slice(-8)
-        await conversation.save()
-      }
-    }
-  }
-
   let result: any
   let workflowSourceInboxConversationId: string | null = null
   const workflowSourceMessageId = conversation.origin?.sourceType === "inbox_email" ? String(conversation.origin?.sourceId || "") : ""
@@ -1558,7 +1533,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     // A category mention can be part of the goal for an already-running
     // outreach task. Do not let this legacy heuristic override the planner's
     // continue_current decision for that task.
-    isNewTaskPivot: execution.workflowTaskDecision === "start_new"
+    isNewTaskPivot: execution.workflowTaskDecision === "start_new" || execution.workflowTaskDecision === "none"
       || (previousWorkflow?.domain !== "brand_outreach" && isNewBrandCategoryLookup(executionPrompt)),
   })
   const workflowPendingActionId = String(result.metadata?.pendingActionId || result.metadata?.pendingAction?.actionId || workflowTransition.workflow.pendingActionId || "")
@@ -1578,6 +1553,19 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
       pendingAction: workflowPendingAction,
     },
   ) as any
+  const operationalState: any = workflowTransition.workflow.operationalState || {}
+  // Keep workflow status and its operational stage aligned. A partial tool
+  // result may carry a completed-looking interaction payload, but it must not
+  // persist a terminal stage while the task itself is still active.
+  if (workflowTransition.workflow.status === "completed") {
+    operationalState.stage = "completed"
+  } else if (operationalState.stage === "completed") {
+    operationalState.stage = workflowTransition.workflow.status === "awaiting_confirmation"
+      ? "confirmation"
+      : workflowTransition.workflow.status === "awaiting_input"
+        ? workflowTransition.workflow.interactionKind === "brand_send_contact_picker" ? "recipient_selection" : "details"
+        : "execution"
+  }
   const workflowTasks: any[] = Array.isArray(conversation.workflowTasks)
     ? conversation.workflowTasks.map((item: any) => item?.toObject?.() || item)
     : []

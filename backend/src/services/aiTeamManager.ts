@@ -48,6 +48,7 @@ import { inferInboxSelectionOperation } from "./aiTeamInboxSelection.js"
 import { enqueueClassifiedInboxWorkflowEvents } from "./aiInboxWorkflowRouter.js"
 import { isActiveMaxCreatorPlan, isActiveMaxInboxPlan, isCreatorWorkspaceAccount } from "./creatorPlanEntitlement.js"
 import { aiTeamWorkflowMemory, isAiTeamWorkflowCancellation, restorePausedAiTeamWorkflow } from "./aiTeamWorkflowState.js"
+import { scopeAiTeamConversationToTask } from "./aiTeamTaskScope.js"
 
 export { isActiveMaxCreatorPlan, isActiveMaxInboxPlan, isCreatorWorkspaceAccount } from "./creatorPlanEntitlement.js"
 
@@ -216,7 +217,7 @@ type ManagerContext = {
   selectedBrandIds?: string[]
   selectedTemplateId?: string | null
   operationalState?: {
-    stage?: string; brandIds?: string[]; templateId?: string | null; objective?: string
+    taskId?: string | null; stage?: string; brandIds?: string[]; templateId?: string | null; objective?: string
     writingMode?: "unspecified" | "saved_template" | "ai_personalized" | "manual"
     recipients?: string[]; recipientCount?: number
   } | null
@@ -443,25 +444,28 @@ export function getPendingManagerInteraction(conversation: any): any {
     && (String(item?.metadata?.workflowTaskId || "") === String(activeWorkflow.taskId || "")
       || (activeWorkflow.pendingActionId && String(item?.metadata?.pendingActionId || item?.metadata?.pendingAction?.actionId || "") === String(activeWorkflow.pendingActionId)))
   const directPreviousAssistant = directPreviousMessage?.role === "assistant" ? directPreviousMessage : null
-  const activePendingInput = ["awaiting_input", "awaiting_confirmation", "paused"].includes(String(activeWorkflow.status || ""))
-    && ["brand_send_clarification", "brand_send_contact_picker"].includes(String(activeWorkflow.interactionKind || ""))
-    && Boolean(activeWorkflow.pendingActionId)
-  const previousMessage = isResumingPausedTask || activePendingInput
+  const recoverableStatuses = ["active", "awaiting_input", "awaiting_confirmation", "paused"]
+  const taskHasPendingInteraction = recoverableStatuses.includes(String(activeWorkflow.status || ""))
+    && Boolean(activeWorkflow.taskId)
+  const previousMessage = isResumingPausedTask || taskHasPendingInteraction
     ? (matchesResumedTask(directPreviousAssistant) ? directPreviousAssistant : [...messages].reverse().find((item) => {
       if (!matchesResumedTask(item)) return false
       const itemKind = String(item?.metadata?.kind || "")
       return itemKind === "brand_send_clarification"
         || itemKind === "brand_send_contact_picker"
-        || (itemKind === "text_choice" && item?.metadata?.purpose === "brand_send_template_choice")
+        || itemKind === "brand_search_results"
+        || itemKind === "inbox_reply_clarification"
+        || itemKind === "inbox_compose_clarification"
+        || (itemKind === "text_choice" && ["brand_send_template_choice", "brand_send_recipient_policy"].includes(String(item?.metadata?.purpose || "")))
     }))
     : directPreviousAssistant
   if (previousMessage?.role !== "assistant") return null
   const metadata = previousMessage.metadata || {}
   if (metadata.kind === "brand_send_clarification"
-    || (metadata.kind === "text_choice" && metadata.purpose === "brand_send_template_choice")) {
+    || (metadata.kind === "text_choice" && ["brand_send_template_choice", "brand_send_recipient_policy"].includes(String(metadata.purpose || "")))) {
     const previousAt = new Date(previousMessage.createdAt || 0).getTime()
     if (!Number.isFinite(previousAt) || (!isResumingPausedTask && Date.now() - previousAt > 20 * 60_000)) return null
-    const pendingActionId = String(metadata.pendingActionId || "")
+    const pendingActionId = String(metadata.pendingActionId || metadata.pendingAction?.actionId || "")
     const pendingTask = (conversation.pendingActions || []).find((item: any) =>
       String(item.actionId || "") === pendingActionId
       && item.type === "brand_email_batch_send"
@@ -1400,21 +1404,24 @@ export function normalizeManagerRouterOutput(raw: any, fallbackTaskMemory: HubTa
   const actionArgs = parseObject(raw?.actionArgsJson, "ai_plan_invalid_action_payload")
   // Normalize known singular/plural and legacy UI aliases once at the planner
   // boundary. Domain handlers receive only the canonical plural fields.
-  if (!Object.prototype.hasOwnProperty.call(actionArgs, "brandNames")) {
-    const brands = actionArgs.brands ?? actionArgs.brandNames
-    if (Array.isArray(brands)) actionArgs.brandNames = brands.map((brand: any) => typeof brand === "string" ? brand : String(brand?.name || "")).filter(Boolean)
-    else if (brands != null) actionArgs.brandNames = [typeof brands === "string" ? brands : String((brands as any)?.name || "")].filter(Boolean)
+  const rawBrands = actionArgs.brandNames ?? actionArgs.brands ?? actionArgs.brand
+  if (rawBrands !== undefined) {
+    const values = Array.isArray(rawBrands) ? rawBrands : [rawBrands]
+    actionArgs.brandNames = [...new Set(values.map((brand: any) => typeof brand === "string" ? brand.trim() : String(brand?.name || brand?.value || "").trim()).filter(Boolean))].slice(0, 300)
   }
-  if (!Object.prototype.hasOwnProperty.call(actionArgs, "brandName") && actionArgs.brand != null) {
-    actionArgs.brandName = typeof actionArgs.brand === "string" ? actionArgs.brand : String((actionArgs.brand as any)?.name || "")
+  if (actionArgs.brandName === undefined) {
+    const singular = actionArgs.brand
+    const first = Array.isArray(actionArgs.brandNames) ? actionArgs.brandNames[0] : ""
+    actionArgs.brandName = typeof singular === "string" ? singular.trim() : String((singular as any)?.name || (singular as any)?.value || first || "").trim()
   }
-  if (!Object.prototype.hasOwnProperty.call(actionArgs, "choiceOptions")) {
-    const choices = actionArgs.choices
-    if (Array.isArray(choices)) actionArgs.choiceOptions = choices.map((choice: any) => ({
-      label: String(choice?.label || choice?.name || choice?.value || ""),
-      value: String(choice?.value || choice?.id || choice?.name || ""),
-      description: String(choice?.description || ""),
-    }))
+  const rawChoices = actionArgs.choiceOptions ?? actionArgs.choices ?? actionArgs.choice
+  if (rawChoices !== undefined) {
+    const values = Array.isArray(rawChoices) ? rawChoices : [rawChoices]
+    actionArgs.choiceOptions = values.map((choice: any) => {
+      const label = typeof choice === "string" ? choice.trim() : String((choice as any)?.label || (choice as any)?.name || (choice as any)?.value || (choice as any)?.id || "").trim()
+      const value = typeof choice === "string" ? choice.trim() : String((choice as any)?.value || (choice as any)?.id || (choice as any)?.name || (choice as any)?.label || "").trim()
+      return { label, value, description: typeof choice === "object" && choice ? String(choice.description || "") : "" }
+    }).filter((choice: any) => choice.label && choice.value).slice(0, 16)
   }
   const allowed = new Set([...MANAGER_ACTION_ARGUMENTS[action], "choiceTitle", "choiceHint", "choiceOptions"])
   const plannerWarnings: string[] = []
@@ -6860,6 +6867,8 @@ export async function executeCreatorManagerRequest({
       outputSummary: "Continued the selected inbox workflow directly from the user's choice; the original request was preserved and the inbox planner was not called again.",
       durationMs: 0,
     })
+    conversation = scopeAiTeamConversationToTask(conversation, `request_${String(execution?._id || "inbox")}`)
+    context = { ...context, operationalState: null }
     return executeInboxManagerRequest({ user, prompt, conversation, settings, execution, plan: directInboxPlan, context, managerPlanResult: { credits: null }, startedAt })
   }
 
@@ -6873,7 +6882,7 @@ export async function executeCreatorManagerRequest({
     return executeCreatorEmailIdentityRequest({ userId, request: emailIdentityRequest, prompt, execution, startedAt })
   }
 
-  const pendingInteraction = getPendingManagerInteraction(conversation)
+  let pendingInteraction = getPendingManagerInteraction(conversation)
   let precomputedManagerPlanResult: Awaited<ReturnType<typeof createManagerPlan>> | null = null
   let resumePendingOutreachInput = false
   let resolvePendingBrandPicker = false
@@ -7014,10 +7023,17 @@ export async function executeCreatorManagerRequest({
         // Contact-picker metadata can contain recipient addresses. The durable
         // receipt stores only a compact replay envelope; the pending action is
         // still the sole server authority for recipients and confirmation.
-        const safeMetadata = toolResult?.metadata && typeof toolResult.metadata === "object"
-          ? Object.fromEntries(Object.entries(toolResult.metadata).filter(([key]) => !/choices|recipient|email|contact/i.test(key)))
-          : null
-        return { disposition, value: { text: String(toolResult?.text || "").slice(0, 1600), metadata: safeMetadata } } satisfies AiTeamToolResult<any>
+        const metadata: any = toolResult?.metadata && typeof toolResult.metadata === "object" ? toolResult.metadata : null
+        const interfaceReceipt = {
+          kind: String(metadata?.kind || ""),
+          purpose: String(metadata?.purpose || ""),
+          pendingActionId: String(metadata?.pendingActionId || metadata?.pendingAction?.actionId || ""),
+        }
+        return {
+          disposition,
+          value: { text: String(toolResult?.text || "").slice(0, 1600), metadata },
+          receiptValue: { text: String(toolResult?.text || "").slice(0, 1600), metadata: interfaceReceipt },
+        } satisfies AiTeamToolResult<any>
       },
     }
     // The loop first validates the server-owned action against the current
@@ -7059,7 +7075,19 @@ export async function executeCreatorManagerRequest({
           } catch (error: any) {
             if (error?.code !== 11000) throw error
             const existing: any = await AiTeamToolInvocation.findOne(scope).lean()
-            if (existing?.status === "completed" && existing.result) return { status: "completed" as const, result: existing.result as AiTeamToolResult }
+            if (existing?.status === "completed" && existing.result) {
+              const receiptResult = existing.result as AiTeamToolResult<any>
+              const pendingActionId = String(receiptResult?.value?.metadata?.pendingActionId || "")
+              const persistedUiMessage = pendingActionId
+                ? [...(conversation.messages || [])].reverse().find((message: any) => message?.role === "assistant"
+                  && String(message?.metadata?.pendingActionId || message?.metadata?.pendingAction?.actionId || "") === pendingActionId
+                  && (!message?.metadata?.workflowTaskId || String(message.metadata.workflowTaskId) === String((receipt.state as ResumeState).taskId || "")))
+                : null
+              const hydratedResult = persistedUiMessage
+                ? { ...receiptResult, value: { ...receiptResult.value, metadata: persistedUiMessage.metadata } }
+                : receiptResult
+              return { status: "completed" as const, result: hydratedResult }
+            }
             const retryFailed = await AiTeamToolInvocation.updateOne(
               { ...scope, status: "failed" },
               { $set: { status: "processing", createdAt: new Date(), completedAt: null }, $unset: { result: 1 } },
@@ -7363,6 +7391,13 @@ export async function executeCreatorManagerRequest({
     throw error
   }
   const plan = managerPlanResult.value
+  // Apply the planner's task boundary before dispatching any domain handler.
+  // The controller persists the transition after this function returns, which
+  // is too late to protect handlers from a previous task's selections.
+  if (plan.workflowTaskDecision === "start_new" || plan.workflowTaskDecision === "none") {
+    context = { ...context, operationalState: null }
+    plan.usePreviousBrandResults = false
+  }
   const routeOverrides: Array<{ from: string; to: string; reason: string }> = []
   const overrideRoute = (action: ManagerAction, reason: string) => {
     const from = String(plan.action || "").slice(0, 80)
@@ -7380,7 +7415,9 @@ export async function executeCreatorManagerRequest({
     const savedPending = savedTask?.pendingActionId
       ? (conversation.pendingActions || []).find((item: any) => String(item.actionId || "") === String(savedTask.pendingActionId))
       : null
-    const expired = Boolean(savedTask?.pendingActionId && (!savedPending || savedPending.status !== "pending"
+    const savedPendingBelongsToTask = Boolean(savedPending && (!savedPending.workflowTaskId
+      || String(savedPending.workflowTaskId) === String(savedTask?.taskId || "")))
+    const expired = Boolean(savedTask?.pendingActionId && (!savedPendingBelongsToTask || savedPending.status !== "pending"
       || !savedPending.expiresAt || new Date(savedPending.expiresAt).getTime() <= Date.now()))
     if (!savedTask) {
       const pt = managerRequestLanguage(prompt) === "Portuguese"
@@ -7391,7 +7428,7 @@ export async function executeCreatorManagerRequest({
       execution.workflowTaskDecision = "none"
       execution.workflowResumeTaskId = null
     } else {
-      if (expired && savedPending?.status === "pending") {
+      if (expired && savedPendingBelongsToTask && savedPending?.status === "pending") {
         savedPending.status = "expired"
         savedPending.completedAt = new Date()
       }
@@ -7409,12 +7446,62 @@ export async function executeCreatorManagerRequest({
         operationalState: savedTask.operationalState?.toObject?.() || savedTask.operationalState || null,
       }, !expired, new Date())
       conversation.activeWorkflow = restoredTask as any
+      // A resume command is a control instruction, not fresh task input.
+      // Restore only the saved task's operational state; do not let selections
+      // attached to this HTTP request replace its brands, template or targets.
+      context = {
+        collabId: conversation.collabId || null,
+        platformKnowledge: context.platformKnowledge,
+        platformKnowledgeSources: context.platformKnowledgeSources,
+        operationalState: restoredTask.operationalState?.toObject?.() || restoredTask.operationalState || null,
+        selectedBrandId: null,
+        selectedBrandIds: [],
+        selectedTemplateId: null,
+        selectedBrandContactEmails: undefined,
+        selectedBrandBatchRecipients: undefined,
+        selectedInboxConversationId: null,
+        selectedInboxOperation: null,
+        selectedInboxRequestPrompt: undefined,
+        selectedInboxCategoryName: undefined,
+        selectedInboxDraftPurpose: undefined,
+      }
+      const restoredAction = String(savedTask.action || "")
+      if (Object.prototype.hasOwnProperty.call(MANAGER_ACTION_ARGUMENTS, restoredAction)) {
+        plan.action = restoredAction as ManagerAction
+      } else {
+        plan.action = "answer"
+        plan.response = managerRequestLanguage(prompt) === "Portuguese"
+          ? "Restaurei a tarefa salva. Diga para continuar e eu retomo usando somente as decisões que já estavam registradas."
+          : "I restored the saved task. Tell me to continue and I’ll resume using only its saved decisions."
+      }
+      plan.brandName = ""
+      plan.brandNames = []
+      plan.brandCategories = []
+      plan.searchTerms = []
+      plan.usePreviousBrandResults = false
+      plan.brandOutreachGoal = String(context.operationalState?.objective || savedTask.objective || "").slice(0, 800)
+      plan.templateName = ""
       const restoredIndex = savedTasks.findIndex((task: any) => String(task.taskId || "") === String(savedTask.taskId || ""))
       if (restoredIndex >= 0) savedTasks[restoredIndex] = restoredTask
       else savedTasks.push(restoredTask)
       conversation.workflowTasks = savedTasks.slice(-8) as any
     }
   }
+  // Task choice is the boundary for every handler below. A standalone/new
+  // request sees no pending actions from prior tasks; a continuation/resume
+  // sees only actions owned by its task (plus its exact legacy action ID).
+  const decision = String(plan.workflowTaskDecision || "none")
+  const restoredTaskId = decision === "resume_paused" ? String(conversation.activeWorkflow?.taskId || "") : ""
+  const continuingTaskId = decision === "continue_current" ? String(conversation.activeWorkflow?.taskId || "") : ""
+  const handlerTaskId = restoredTaskId || continuingTaskId || `request_${String(execution?._id || "new")}`
+  const allowedLegacyActionId = decision === "resume_paused" || decision === "continue_current"
+    ? String(conversation.activeWorkflow?.pendingActionId || "")
+    : ""
+  conversation = scopeAiTeamConversationToTask(conversation, handlerTaskId, allowedLegacyActionId ? [allowedLegacyActionId] : [])
+  const stateTaskId = String((context.operationalState as any)?.taskId || "")
+  if (decision !== "resume_paused" && decision !== "continue_current") context = { ...context, operationalState: null }
+  else if (stateTaskId && stateTaskId !== handlerTaskId) context = { ...context, operationalState: null }
+  if (decision !== "continue_current") pendingInteraction = null
   const currentPendingInteraction = pendingInteraction
   const startsOrConfirmsVisibleBrandSend = !chatScopeId
     && shouldResumeVisibleBrandSearchForSend(prompt, currentPendingInteraction)

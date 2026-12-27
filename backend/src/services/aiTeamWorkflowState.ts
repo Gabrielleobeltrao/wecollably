@@ -303,7 +303,9 @@ export function transitionAiTeamWorkflow(input: {
   const domain = inferredDomain === "other" && currentIsWaiting ? String(current?.domain || "other") : inferredDomain
   const sameTask = Boolean(currentIsWaiting && !input.isNewTaskPivot && (!current?.domain || current.domain === domain))
   const taskId = sameTask && current?.taskId ? String(current.taskId) : `task_${randomUUID().replace(/-/g, "").slice(0, 24)}`
-  const interactionKind = typeof metadata.kind === "string" ? metadata.kind.slice(0, 60) : null
+  const declaredInteractionKind = typeof metadata.kind === "string" ? metadata.kind.slice(0, 60) : null
+  const interactionKind = declaredInteractionKind
+    || (sameTask && currentIsWaiting ? String(current?.interactionKind || "").slice(0, 60) || null : null)
   const pendingActionId = String(metadata.pendingAction?.actionId || metadata.pendingActionId
     || (sameTask ? current?.pendingActionId : "") || "").slice(0, 48) || null
   const confirmationKinds = new Set([
@@ -329,10 +331,16 @@ export function transitionAiTeamWorkflow(input: {
   ])
   let status: AiTeamWorkflowStatus
   const disposition = String(metadata.workflowDisposition || "")
-  if (isAiTeamWorkflowCancellation(input.prompt) && !inputKinds.has(interactionKind || "")) status = "cancelled"
+  if (isAiTeamWorkflowCancellation(input.prompt) && !inputKinds.has(declaredInteractionKind || "")) status = "cancelled"
   else if (input.executionStatus === "failed") status = "failed"
   else if (input.executionStatus === "blocked") status = "blocked"
   else if (["active", "awaiting_input", "awaiting_confirmation", "paused"].includes(disposition)) status = disposition as AiTeamWorkflowStatus
+  // A parallel answer can have no workflow metadata of its own. Keep the
+  // active task's waiting state in that case; a completed side turn must not
+  // silently downgrade an outstanding confirmation to a generic input wait.
+  else if (sameTask && !declaredInteractionKind
+    && ["answer", "clarify"].includes(action)
+    && (current?.status === "awaiting_input" || current?.status === "awaiting_confirmation")) status = current.status
   else if ((pendingActionId && metadata.pendingAction?.status === "pending") || confirmationKinds.has(interactionKind || "")) status = "awaiting_confirmation"
   else if (inputKinds.has(interactionKind || "")) status = "awaiting_input"
   // A partial execution can keep an explicit outstanding interaction, but it
@@ -357,8 +365,12 @@ export function transitionAiTeamWorkflow(input: {
     domain,
     action,
     objective,
-    interactionKind: status === "awaiting_input" || status === "awaiting_confirmation" ? interactionKind : null,
-    pendingActionId: status === "awaiting_input" || status === "awaiting_confirmation" ? pendingActionId : null,
+    interactionKind: status === "awaiting_input" || status === "awaiting_confirmation"
+      ? interactionKind
+      : status === "active" && sameTask && currentIsWaiting ? interactionKind : null,
+    pendingActionId: status === "awaiting_input" || status === "awaiting_confirmation"
+      ? pendingActionId
+      : status === "active" && sameTask && currentIsWaiting ? pendingActionId : null,
     checkpoint: sameTask && current?.checkpoint ? current.checkpoint : null,
     operationalState: sameTask && current?.operationalState ? current.operationalState : null,
     lastExecutionId: input.executionId || null,

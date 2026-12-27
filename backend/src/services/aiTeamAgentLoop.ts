@@ -8,6 +8,8 @@ export type AiTeamToolDisposition = "continue" | "needs_input" | "awaiting_confi
 export type AiTeamToolResult<T = unknown> = {
   disposition: AiTeamToolDisposition
   value?: T
+  /** Compact durable receipt; the full value is returned to the UI but not stored for idempotency. */
+  receiptValue?: unknown
   nextTool?: string | null
   idempotencyKey?: string | null
 }
@@ -87,7 +89,13 @@ export async function runAiTeamAgentLoop<TState>(input: {
     // Keep a durable claim if persisting the receipt itself fails. Releasing
     // it here could allow a later request to repeat a side effect which may
     // already have succeeded; recovery is handled by the bounded claim lease.
-    if (persistentClaimed) await input.persistentIdempotency!.complete({ toolName: tool.name, key, state: input.state, result })
+    if (persistentClaimed) {
+      const { receiptValue, ...publicResult } = result
+      const durableResult: AiTeamToolResult = receiptValue === undefined
+        ? publicResult
+        : { ...publicResult, value: receiptValue }
+      await input.persistentIdempotency!.complete({ toolName: tool.name, key, state: input.state, result: durableResult })
+    }
     results.push(result)
     steps.push({ tool: tool.name, disposition: result.disposition, value: result.value })
     if (result.disposition !== "continue") {
