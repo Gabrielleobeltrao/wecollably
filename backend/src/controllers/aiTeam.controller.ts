@@ -1565,9 +1565,13 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   const workflowPendingAction: any = workflowPendingActionId
     ? (conversation.pendingActions || []).find((item: any) => String(item.actionId || "") === workflowPendingActionId) || null
     : null
+  if (workflowPendingAction && !workflowPendingAction.workflowTaskId) {
+    workflowPendingAction.workflowTaskId = workflowTransition.workflow.taskId
+  }
   workflowTransition.workflow.operationalState = mergeAiTeamTaskOperationalState(
     workflowTransition.workflow.operationalState || (previousWorkflow?.taskId === workflowTransition.workflow.taskId ? previousWorkflow?.operationalState : null),
     {
+      taskId: workflowTransition.workflow.taskId,
       action: execution.routedAction || execution.intent,
       objective: workflowTransition.workflow.objective,
       metadata: result.metadata,

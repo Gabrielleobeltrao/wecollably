@@ -94,3 +94,66 @@ test("loop rejects an unbounded continue without a typed next tool", async () =>
   assert.equal(result.disposition, "failed")
   assert.equal(result.stopReason, "invalid_continuation")
 })
+
+test("durable idempotency replays completed results across separate loop executions", async () => {
+  const records = new Map<string, any>()
+  const durable = {
+    async begin({ toolName, key }: { toolName: string; key: string }) {
+      const id = `${toolName}:${key}`
+      const existing = records.get(id)
+      if (existing?.status === "completed") return { status: "completed" as const, result: existing.result }
+      if (existing?.status === "processing") return { status: "in_progress" as const }
+      records.set(id, { status: "processing" })
+      return { status: "claimed" as const }
+    },
+    async complete({ toolName, key, result }: { toolName: string; key: string; result: any }) {
+      records.set(`${toolName}:${key}`, { status: "completed", result })
+    },
+  }
+  let sideEffects = 0
+  const send: AiTeamTypedTool<{ actionId: string }> = {
+    name: "send_existing_reviewed_action", permission: "outreach.send", idempotencyKey: (state) => state.actionId,
+    execute: async () => { sideEffects += 1; return { disposition: "completed", value: { sent: true } } },
+  }
+  const run = () => runAiTeamAgentLoop({
+    initialTool: send.name, state: { actionId: "action-123" }, tools: new Map([[send.name, send]]),
+    canRun: () => true, persistentIdempotency: durable,
+  })
+  const first = await run()
+  const replay = await run()
+  assert.equal(first.disposition, "completed")
+  assert.equal(replay.disposition, "completed")
+  assert.deepEqual(replay.steps[0]?.value, { sent: true })
+  assert.equal(sideEffects, 1, "durable replay returns the prior receipt without invoking the side effect")
+})
+
+test("durable continuation receipts resume the remaining typed tool chain", async () => {
+  const records = new Map<string, any>()
+  const durable = {
+    async begin({ toolName, key }: { toolName: string; key: string }) {
+      const saved = records.get(`${toolName}:${key}`)
+      return saved ? { status: "completed" as const, result: saved } : { status: "claimed" as const }
+    },
+    async complete({ toolName, key, result }: { toolName: string; key: string; result: any }) {
+      records.set(`${toolName}:${key}`, result)
+    },
+  }
+  let firstToolRuns = 0
+  let finishRuns = 0
+  const resolve: AiTeamTypedTool<{}> = {
+    name: "resolve", permission: "read", idempotencyKey: () => "stable",
+    execute: async () => { firstToolRuns += 1; return { disposition: "continue", nextTool: "finish", value: { selected: true } } },
+  }
+  const finish: AiTeamTypedTool<{}> = {
+    name: "finish", permission: "read", idempotencyKey: () => null,
+    execute: async (_state, prior) => { finishRuns += 1; assert.deepEqual(prior[0]?.value, { selected: true }); return { disposition: "completed" } },
+  }
+  const run = () => runAiTeamAgentLoop({
+    initialTool: resolve.name, state: {}, tools: new Map([[resolve.name, resolve], [finish.name, finish]]),
+    canRun: () => true, persistentIdempotency: durable,
+  })
+  assert.equal((await run()).disposition, "completed")
+  assert.equal((await run()).disposition, "completed")
+  assert.equal(firstToolRuns, 1)
+  assert.equal(finishRuns, 2, "each execution continues after replaying the completed deterministic step")
+})

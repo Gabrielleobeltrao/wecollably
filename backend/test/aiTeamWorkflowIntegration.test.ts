@@ -1,0 +1,102 @@
+import assert from "node:assert/strict"
+import test from "node:test"
+import { getPendingManagerInteraction, normalizeManagerRouterOutput, sanitizePendingInteractionForPlanner } from "../src/services/aiTeamManager.js"
+import { mergeAiTeamTaskOperationalState } from "../src/services/aiTeamWorkflowState.js"
+
+const brandId = "507f1f77bcf86cd799439031"
+const templateId = "507f1f77bcf86cd799439032"
+const recent = () => new Date(Date.now() - 30_000)
+
+test("real manager interaction handler resumes a task after a side question without importing an old task", () => {
+  const actionId = "outreach-task-a"
+  const conversation: any = {
+    activeWorkflow: {
+      taskId: "task-outreach-a", status: "awaiting_input", interactionKind: "brand_send_clarification",
+      pendingActionId: actionId,
+      operationalState: mergeAiTeamTaskOperationalState(null, {
+        taskId: "task-outreach-a", objective: "Pitch a paid partnership",
+        pendingAction: { brandSendBrandIds: [brandId], brandSendTemplateId: templateId, brandSendWritingMode: "saved_template" },
+      }),
+    },
+    messages: [
+      { role: "assistant", content: "Which saved template should I use?", createdAt: recent(), metadata: { kind: "brand_send_clarification", field: "template", pendingActionId: actionId, workflowTaskId: "task-outreach-a" } },
+      { role: "user", content: "Quick question: what time is it?", createdAt: recent() },
+      { role: "assistant", content: "It is 3 PM.", createdAt: recent(), metadata: { kind: "date_answer" } },
+      { role: "user", content: "Use Pitch Writer", createdAt: recent() },
+    ],
+    pendingActions: [{
+      actionId, type: "brand_email_batch_send", status: "pending", workflowTaskId: "task-outreach-a",
+      expiresAt: new Date(Date.now() + 60_000), brandSendBrandIds: [brandId],
+      brandSendBrandNames: ["Northstar"], brandSendGoal: "Pitch a paid partnership",
+    }],
+  }
+  const interaction = getPendingManagerInteraction(conversation)
+  assert.equal(interaction?.pendingActionId, actionId)
+  assert.deepEqual(interaction?.brandIds, [brandId])
+  assert.equal(interaction?.outreachGoal, "Pitch a paid partnership")
+
+  const newTaskState = mergeAiTeamTaskOperationalState(conversation.activeWorkflow.operationalState, {
+    taskId: "task-inbox-b", objective: "Find receipts", recipientsChange: { mode: "add", values: ["new@example.com"] },
+  })
+  assert.deepEqual(newTaskState.brandIds, [])
+  assert.equal(newTaskState.templateId, null)
+  assert.equal(newTaskState.objective, "Find receipts")
+  assert.deepEqual(newTaskState.recipients, ["new@example.com"])
+})
+
+test("real routing normalizer replaces old brand and choice aliases with canonical action inputs", () => {
+  const routed = normalizeManagerRouterOutput({
+    action: "send_brand_email",
+    actionArgsJson: JSON.stringify({ brand: "Northstar", brands: ["Northstar"], choices: [{ label: "Custom pitch", value: "ai_personalized" }] }),
+    response: "Choose the message.",
+    responseLanguage: "en",
+  })
+  assert.equal(routed.brandName, "Northstar")
+  assert.deepEqual(routed.brandNames, ["Northstar"])
+  assert.deepEqual(routed.choiceOptions, [{ label: "Custom pitch", value: "ai_personalized", description: "" }])
+})
+
+test("real pending interaction handler retains a contact picker across a parallel exchange for the same task", () => {
+  const actionId = "picker-task-a"
+  const conversation: any = {
+    activeWorkflow: {
+      taskId: "task-picker-a", status: "awaiting_input", interactionKind: "brand_send_contact_picker",
+      pendingActionId: actionId,
+      operationalState: mergeAiTeamTaskOperationalState(null, {
+        taskId: "task-picker-a", objective: "Send the approved pitch to selected brands",
+        pendingAction: { brandSendBrandIds: [brandId], brandSendTemplateId: templateId, brandSendWritingMode: "saved_template" },
+      }),
+    },
+    messages: [
+      { role: "assistant", content: "Choose eligible contacts for Northstar.", createdAt: recent(), metadata: { kind: "brand_send_contact_picker", pendingActionId: actionId, workflowTaskId: "task-picker-a", choices: [{ label: "one", value: "one@example.com" }] } },
+      { role: "user", content: "What time is it in New York?", createdAt: recent() },
+      { role: "assistant", content: "It is 3 PM.", createdAt: recent(), metadata: { kind: "date_answer" } },
+      { role: "user", content: "Use the first contact.", createdAt: recent() },
+    ],
+    pendingActions: [{
+      actionId, type: "brand_email_batch_send", status: "pending", workflowTaskId: "task-picker-a",
+      expiresAt: new Date(Date.now() + 60_000), brandSendBrandIds: [brandId], brandSendBrandNames: ["Northstar"],
+      brandSendBatchItems: [{ brandId, brandName: "Northstar", eligibleContactEmails: ["one@example.com"] }],
+    }],
+  }
+  const interaction = getPendingManagerInteraction(conversation)
+  assert.equal(interaction?.kind, "brand_send_contact_picker")
+  assert.equal(interaction?.pendingActionId, actionId)
+  assert.deepEqual(interaction?.brandNames, ["Northstar"])
+
+  conversation.activeWorkflow.taskId = "task-new-subject"
+  conversation.activeWorkflow.pendingActionId = "another-action"
+  assert.equal(getPendingManagerInteraction(conversation), null)
+})
+
+test("planner receives recipient choices without contact addresses", () => {
+  const rawAddress = "private.contact@example.com"
+  const safe = sanitizePendingInteractionForPlanner({
+    kind: "brand_send_contact_picker",
+    assistantQuestion: `Choose ${rawAddress}`,
+    choiceOptions: [{ label: rawAddress, value: rawAddress, description: "eligible" }],
+  })
+  assert.equal(JSON.stringify(safe).includes(rawAddress), false)
+  assert.equal(safe.choiceOptions[0].value, "eligible_contact_1")
+  assert.match(safe.assistantQuestion, /\[email address\]/)
+})

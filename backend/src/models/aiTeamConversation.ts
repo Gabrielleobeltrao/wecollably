@@ -49,6 +49,7 @@ const AiTeamTaskCheckpointSchema = new Schema({
 // Operational task state is server-owned. Recipient addresses stay here (and
 // in pendingActions) only; they are never copied into planner memory.
 const AiTeamTaskOperationalStateSchema = new Schema({
+  taskId: { type: String, default: null, maxlength: 48 },
   stage: { type: String, default: "understanding", maxlength: 60 },
   brandIds: { type: [Schema.Types.ObjectId], ref: "Brand", default: [] },
   templateId: { type: Schema.Types.ObjectId, default: null },
@@ -96,6 +97,9 @@ const AiTeamActiveWorkflowSchema = new Schema({
 
 const AiTeamPendingActionSchema = new Schema({
   actionId: { type: String, required: true, maxlength: 48 },
+  // Associates a pending operation with one workflow task. Old records may be
+  // null; new actions must never be adopted by a different task.
+  workflowTaskId: { type: String, default: null, maxlength: 48 },
   type: { type: String, enum: ["username_change", "affiliate_support_change", "template_change", "brand_email_send", "brand_email_batch_send", "inbox_action", "workflow_settings"], required: true },
   status: { type: String, enum: ["pending", "processing", "confirmed", "cancelled", "expired", "conflict", "failed"], default: "pending" },
   currentUsername: { type: String, default: null, maxlength: 30 },

@@ -232,6 +232,45 @@ test("operational state normalizes brand/brands and persists the outreach fields
   assert.equal(state.recipientCount, 2)
 })
 
+test("a new task cannot inherit prior brands, template, recipients, objective, or writing mode", () => {
+  const prior = mergeAiTeamTaskOperationalState(null, {
+    taskId: "task-old",
+    objective: "Pitch the old launch",
+    pendingAction: {
+      brandSendBrandIds: ["aaaaaaaaaaaaaaaaaaaaaaaa"],
+      brandSendTemplateId: "bbbbbbbbbbbbbbbbbbbbbbbb",
+      brandSendWritingMode: "saved_template",
+      brandSendContactEmails: ["old@example.com"],
+    },
+  })
+  const next = mergeAiTeamTaskOperationalState(prior, {
+    taskId: "task-new",
+    objective: "Find wellness brands",
+    recipientsChange: { mode: "add", values: ["new@example.com"] },
+  })
+  assert.equal(next.taskId, "task-new")
+  assert.deepEqual(next.brandIds, [])
+  assert.equal(next.templateId, null)
+  assert.equal(next.objective, "Find wellness brands")
+  assert.equal(next.writingMode, "unspecified")
+  assert.deepEqual(next.recipients, ["new@example.com"], "selection deltas start from the new task, not the prior task")
+})
+
+test("a tagged task does not adopt untagged legacy operational state", () => {
+  const legacy = mergeAiTeamTaskOperationalState(null, {
+    brandIdsChange: { mode: "replace", values: ["aaaaaaaaaaaaaaaaaaaaaaaa"] },
+    templateIdChange: { mode: "replace", value: "bbbbbbbbbbbbbbbbbbbbbbbb" },
+    objective: "Old task objective",
+    recipientsChange: { mode: "replace", values: ["old@example.com"] },
+  })
+  const next = mergeAiTeamTaskOperationalState(legacy, { taskId: "task-new" })
+  assert.deepEqual(next.brandIds, [])
+  assert.equal(next.templateId, null)
+  assert.equal(next.objective, "")
+  assert.deepEqual(next.recipients, [])
+  assert.equal(next.writingMode, "unspecified")
+})
+
 test("operational selections support replacement, addition, removal, and explicit template clearing", () => {
   const first = mergeAiTeamTaskOperationalState(null, {
     pendingAction: { brandSendBrandIds: ["aaaaaaaaaaaaaaaaaaaaaaaa"], brandSendTemplateId: "bbbbbbbbbbbbbbbbbbbbbbbb", brandSendWritingMode: "saved_template", brandSendContactEmails: ["first@example.com", "second@example.com"] },

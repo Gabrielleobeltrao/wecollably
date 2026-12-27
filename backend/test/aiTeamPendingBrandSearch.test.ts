@@ -89,6 +89,21 @@ test("an active outreach question survives an intervening side exchange and is r
   assert.equal(pending?.outreachGoal, "Pitch a paid partnership")
 })
 
+test("a pending outreach answer cannot be consumed by another task's action", () => {
+  const actionId = "brand-send-task-bound"
+  const conversation = {
+    // Even a stale activeWorkflow pointer must not override the persisted
+    // workflowTaskId mismatch and leak an old task's pending action.
+    activeWorkflow: { status: "awaiting_input", interactionKind: "brand_send_clarification", pendingActionId: actionId, taskId: "task-new" },
+    messages: [
+      message("assistant", "Which template should I use?", { kind: "brand_send_clarification", field: "template", pendingActionId: actionId, workflowTaskId: "task-old" }),
+      message("user", "Use my saved template"),
+    ],
+    pendingActions: [{ actionId, type: "brand_email_batch_send", status: "pending", workflowTaskId: "task-old", expiresAt: new Date(Date.now() + 60_000) }],
+  }
+  assert.equal(getPendingManagerInteraction(conversation), null)
+})
+
 test("an explicit category pivot starts a fresh search instead of resuming old outreach results", () => {
   assert.equal(isNewBrandCategoryLookup("Search again using a different category: Beauty"), true)
   assert.equal(isNewBrandCategoryLookup("Repete com outra categoria: beleza"), true)
@@ -125,4 +140,16 @@ test("invalid optional planner arguments are ignored instead of failing the rout
   assert.deepEqual(plan.searchTerms, ["wellness"])
   assert.equal(plan.brandResultLimit, 0)
   assert.equal(plan.plannerWarnings?.length, 2)
+})
+
+test("planner legacy aliases normalize brands and choiceOptions once at the routing boundary", () => {
+  const plan = normalizeManagerRouterOutput({
+    action: "send_brand_email",
+    actionArgsJson: JSON.stringify({ brand: { name: "Northstar" }, brands: ["Northstar", "Juniper"], choices: [{ name: "Pitch Writer", id: "pitch-writer", description: "Write a custom pitch" }] }),
+    response: "Choose a writing option.",
+    responseLanguage: "en",
+  })
+  assert.equal(plan.brandName, "Northstar")
+  assert.deepEqual(plan.brandNames, ["Northstar", "Juniper"])
+  assert.deepEqual(plan.choiceOptions, [{ label: "Pitch Writer", value: "pitch-writer", description: "Write a custom pitch" }])
 })

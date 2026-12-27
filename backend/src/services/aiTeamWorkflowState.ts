@@ -41,6 +41,8 @@ export type AiTeamTaskCheckpoint = {
 }
 
 export type AiTeamTaskOperationalState = {
+  /** Hard tenant for operational selections; state is never reused across tasks. */
+  taskId?: string | null
   stage: string
   brandIds: string[]
   templateId: string | null
@@ -77,6 +79,7 @@ const completedInteractionKinds = new Set([
 export function mergeAiTeamTaskOperationalState(
   prior: Partial<AiTeamTaskOperationalState> | null | undefined,
   input: {
+    taskId?: unknown
     action?: unknown; objective?: unknown; metadata?: any; pendingAction?: any; now?: Date
     brandIdsChange?: AiTeamSelectionChange<string>; templateIdChange?: { mode: "replace" | "remove"; value?: string | null }
     recipientsChange?: AiTeamSelectionChange<string>
@@ -84,6 +87,15 @@ export function mergeAiTeamTaskOperationalState(
 ): AiTeamTaskOperationalState {
   const metadata = input.metadata && typeof input.metadata === "object" ? input.metadata : {}
   const pending = input.pendingAction && typeof input.pendingAction === "object" ? input.pendingAction : {}
+  const taskId = String(input.taskId || "").trim().slice(0, 48) || null
+  // Legacy state may not have a taskId yet. Once tagged, a mismatch is a hard
+  // boundary: do not carry even one selection or recipient into the new task.
+  // When the caller identifies a task, only an exactly matching tagged state
+  // is reusable. Untagged legacy state has no trustworthy ownership boundary
+  // and must be dropped on the first tagged transition.
+  const sameTaskPrior = taskId
+    ? prior?.taskId && String(prior.taskId) === taskId ? prior : null
+    : prior
   // A newly resolved task replaces the previous task's selection. Within the
   // same task, an explicit change can add/remove; otherwise the newest trusted
   // pending action or result is canonical. This prevents stale brandIds from
@@ -109,7 +121,7 @@ export function mergeAiTeamTaskOperationalState(
   // Prefer the durable pending action over response metadata. Combining both
   // can resurrect an old selection after a user replaces or removes a brand.
   const incomingBrandIds = pendingHasBrandSelection ? pendingBrandIds : metadataBrandIds
-  let brandIds = Array.isArray(prior?.brandIds) ? cleanObjectIds(prior.brandIds) : []
+  let brandIds = Array.isArray(sameTaskPrior?.brandIds) ? cleanObjectIds(sameTaskPrior.brandIds) : []
   if (input.brandIdsChange) brandIds = applySelectionChange(brandIds, input.brandIdsChange, cleanObjectIds)
   else if (pendingHasBrandSelection || metadataHasBrandSelection) brandIds = incomingBrandIds
 
@@ -121,12 +133,12 @@ export function mergeAiTeamTaskOperationalState(
     return [...new Set(source.map((value) => String(value || "").trim().toLowerCase()).filter(Boolean))].slice(0, 300)
   }
   const recipients: string[] = input.recipientsChange
-    ? applySelectionChange(normalizeRecipients(prior?.recipients), input.recipientsChange, normalizeRecipients)
+    ? applySelectionChange(normalizeRecipients(sameTaskPrior?.recipients), input.recipientsChange, normalizeRecipients)
     : recipientSource !== undefined ? normalizeRecipients(recipientSource)
-      : normalizeRecipients(prior?.recipients)
+    : normalizeRecipients(sameTaskPrior?.recipients)
   const kind = String(metadata.kind || "")
   const explicitStage = String(metadata.workflowStage || "").trim().slice(0, 60)
-  let stage = explicitStage || String(prior?.stage || "understanding")
+  let stage = explicitStage || String(sameTaskPrior?.stage || "understanding")
   if (kind === "brand_send_clarification") {
     const field = String(metadata.field || "details")
     stage = field === "brand" || field === "brands" ? "brand_selection"
@@ -141,7 +153,7 @@ export function mergeAiTeamTaskOperationalState(
     ? input.templateIdChange.mode === "remove" ? null : input.templateIdChange.value
     : pendingHasTemplate ? (Object.prototype.hasOwnProperty.call(pending, "brandSendTemplateId") ? pending.brandSendTemplateId : pending.templateId)
       : metadataHasTemplate ? metadata.templateId
-        : prior?.templateId || null
+        : sameTaskPrior?.templateId || null
   const templateId = /^[a-f\d]{24}$/i.test(String(rawTemplateId || "")) ? String(rawTemplateId) : null
   const hasManualMessage = Boolean(String(pending.brandSendManualBody || "").trim())
   const explicitWritingMode = String(pending.brandSendWritingMode ?? metadata.writingMode ?? "")
@@ -151,16 +163,17 @@ export function mergeAiTeamTaskOperationalState(
     : hasManualMessage ? "manual"
     : pendingHasTemplate || metadataHasTemplate ? templateId ? "saved_template" : "unspecified"
     : templateId || pending.brandSendTemplateName ? "saved_template"
-      : prior?.writingMode || "unspecified"
-  const objective = String(pending.brandSendGoal || metadata.objective || input.objective || prior?.objective || "").trim().slice(0, 800)
+      : sameTaskPrior?.writingMode || "unspecified"
+  const objective = String(pending.brandSendGoal || metadata.objective || input.objective || sameTaskPrior?.objective || "").trim().slice(0, 800)
   return {
+    taskId: taskId || sameTaskPrior?.taskId || null,
     stage,
     brandIds,
     templateId,
     objective,
     writingMode,
     recipients,
-    recipientCount: Math.max(recipients.length, Number(pending.brandSendRecipientCount || (recipientSource !== undefined || input.recipientsChange ? 0 : prior?.recipientCount) || 0) || 0),
+    recipientCount: Math.max(recipients.length, Number(pending.brandSendRecipientCount || (recipientSource !== undefined || input.recipientsChange ? 0 : sameTaskPrior?.recipientCount) || 0) || 0),
     updatedAt: input.now || new Date(),
   }
 }
@@ -317,12 +330,15 @@ export function transitionAiTeamWorkflow(input: {
   let status: AiTeamWorkflowStatus
   const disposition = String(metadata.workflowDisposition || "")
   if (isAiTeamWorkflowCancellation(input.prompt) && !inputKinds.has(interactionKind || "")) status = "cancelled"
-  else if (input.executionStatus === "partial") status = "active"
   else if (input.executionStatus === "failed") status = "failed"
   else if (input.executionStatus === "blocked") status = "blocked"
-  else if (["active", "awaiting_input", "awaiting_confirmation", "completed", "paused"].includes(disposition)) status = disposition as AiTeamWorkflowStatus
+  else if (["active", "awaiting_input", "awaiting_confirmation", "paused"].includes(disposition)) status = disposition as AiTeamWorkflowStatus
   else if ((pendingActionId && metadata.pendingAction?.status === "pending") || confirmationKinds.has(interactionKind || "")) status = "awaiting_confirmation"
   else if (inputKinds.has(interactionKind || "")) status = "awaiting_input"
+  // A partial execution can keep an explicit outstanding interaction, but it
+  // can never be considered terminal merely because one substep succeeded.
+  else if (input.executionStatus === "partial") status = "active"
+  else if (disposition === "completed") status = "completed"
   else if (completedInteractionKinds.has(interactionKind || "")) status = "completed"
   // A successful turn does not prove that the multi-step user task finished.
   // Preserve an open operational stage across side questions and non-terminal
