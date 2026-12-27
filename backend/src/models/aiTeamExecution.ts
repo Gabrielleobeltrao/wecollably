@@ -19,6 +19,9 @@ const AiTeamExecutionStepSchema = new Schema({
 const AiTeamExecutionSchema = new Schema({
   userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
   conversationId: { type: Schema.Types.ObjectId, ref: "AiTeamConversation", default: null, index: true },
+  workflowTaskId: { type: String, default: null, maxlength: 48, index: true },
+  workflowStatus: { type: String, enum: ["active", "awaiting_input", "awaiting_confirmation", "completed", "cancelled", "failed", "blocked", "superseded", null], default: null },
+  workflowTransition: { type: String, default: null, maxlength: 100 },
   // Client-generated idempotency key prevents a retried chat POST from running
   // the same LLM request or charging credits twice.
   clientRequestId: { type: String, default: null, maxlength: 80 },
