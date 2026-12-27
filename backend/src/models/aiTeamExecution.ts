@@ -15,6 +15,11 @@ const AiTeamExecutionStepSchema = new Schema({
   creditsCharged: { type: Number, min: 0, default: 0 },
   estimatedCostUsd: { type: Number, min: 0, default: null },
 }, { _id: false })
+const AiTeamRouteOverrideSchema = new Schema({
+  from: { type: String, required: true, maxlength: 80 },
+  to: { type: String, required: true, maxlength: 80 },
+  reason: { type: String, required: true, maxlength: 120 },
+}, { _id: false })
 
 const AiTeamExecutionSchema = new Schema({
   userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
@@ -22,6 +27,8 @@ const AiTeamExecutionSchema = new Schema({
   workflowTaskId: { type: String, default: null, maxlength: 48, index: true },
   workflowStatus: { type: String, enum: ["active", "awaiting_input", "awaiting_confirmation", "completed", "cancelled", "failed", "blocked", "superseded", null], default: null },
   workflowTransition: { type: String, default: null, maxlength: 100 },
+  workflowInteractionKind: { type: String, default: null, maxlength: 80 },
+  workflowInteractionField: { type: String, default: null, maxlength: 80 },
   workflowTaskDecision: { type: String, enum: ["continue_current", "start_new", "resume_paused", "none", null], default: null },
   workflowResumeTaskId: { type: String, default: null, maxlength: 48 },
   // Client-generated idempotency key prevents a retried chat POST from running
@@ -36,6 +43,8 @@ const AiTeamExecutionSchema = new Schema({
   resultSummary: { type: String, default: "", maxlength: 2000 },
   errorCode: { type: String, default: null, maxlength: 100 },
   routedAction: { type: String, default: null, maxlength: 80 },
+  routeOverrides: { type: [AiTeamRouteOverrideSchema], default: [] },
+  promptVersion: { type: String, default: null, maxlength: 80 },
   routeConfidence: { type: String, enum: ["low", "medium", "high", null], default: null },
   recoveryAttempts: { type: Number, min: 0, max: 3, default: 0 },
   failureStage: { type: String, default: null, maxlength: 80 },

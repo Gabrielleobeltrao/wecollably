@@ -105,6 +105,7 @@ type EmailContext = {
 }
 type ManagerAction = "answer" | "clarify" | "find_brands" | "search_inbox" | "inbox_request" | "draft_brand_pitch" | "send_brand_email" | "account_request" | "template_request" | "signature_request" | "workflow_request" | "workflow_handoff" | "unsupported"
 type HubTaskMemory = {
+  taskId?: string | null
   status: "active" | "awaiting_user" | "ready" | "completed"
   domain: string
   objective: string
@@ -463,6 +464,7 @@ export function getPendingManagerInteraction(conversation: any): any {
       templateName: String(pendingTask?.brandSendTemplateName || "").slice(0, 120),
       suppliedSubject: String(pendingTask?.brandSendManualSubject || "").slice(0, 180),
       suppliedBody: String(pendingTask?.brandSendManualBody || "").slice(0, 1200),
+      userNotes: (pendingTask?.brandSendUserNotes || []).map((note: unknown) => redactEmailAddresses(String(note || "")).slice(0, 1200)).slice(-8),
     }
   }
   if (metadata.kind === "creator_template_change") {
@@ -1129,6 +1131,7 @@ const MANAGER_PLAN_SCHEMA = {
       type: "object", additionalProperties: false,
       required: ["status", "domain", "objective", "decisions", "openQuestions", "nextStep"],
       properties: {
+        taskId: { type: "string", maxLength: 48 },
         status: { type: "string", enum: ["active", "awaiting_user", "ready", "completed"] },
         domain: { type: "string", maxLength: 40 },
         objective: { type: "string", maxLength: 400 },
@@ -2610,9 +2613,16 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
   const userId = userIdOf(user)
   const language = plan.responseLanguage === "pt" ? "pt" : "en"
   const pending = getPendingManagerInteraction(conversation)
-  const pendingActionId = pending?.kind === "brand_send_clarification" ? String(pending.pendingActionId || "") : ""
+  const activeBrandTaskActionId = conversation?.activeWorkflow?.domain === "brand_outreach"
+    ? String(conversation.activeWorkflow?.pendingActionId || "")
+    : ""
+  const pendingActionId = pending?.kind === "brand_send_clarification"
+    ? String(pending.pendingActionId || "")
+    : activeBrandTaskActionId
   const pendingTask = pendingActionId ? getPendingBrandSendTask(conversation, pendingActionId) : null
   const originalRequest = String(pendingTask?.brandSendOriginalPrompt || pending?.originalRequest || "")
+  const preservedUserNotes = (pendingTask?.brandSendUserNotes || pending?.userNotes || [])
+    .map((note: unknown) => String(note || "").trim()).filter(Boolean).slice(-8)
   const allContactsRequested = explicitlyRequestsAllBrandContacts(prompt)
     || explicitlyRequestsAllBrandContacts(originalRequest)
   const priorExplicitSend = originalRequest && isExplicitChatSendRequest(originalRequest, "", false)
@@ -2868,7 +2878,12 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
     const pitchStartedAt = Date.now()
     const brandMap = new Map(brands.map((brand) => [String(brand._id), brand]))
     const pitch = await generateBrandPitchBatch({
-      user, prompt: "Explicit send request. Goal: " + goal + "\nCreator request: " + redactEmailAddresses(prompt),
+      user, prompt: [
+        "Explicit send request. Goal: " + goal,
+        originalRequest ? "Original request: " + redactEmailAddresses(originalRequest) : "",
+        ...preservedUserNotes.map((note: string, index: number) => `Creator detail ${index + 1}: ${redactEmailAddresses(note)}`),
+        "Current request: " + redactEmailAddresses(prompt),
+      ].filter(Boolean).join("\n").slice(0, 6000),
       profile, brands: plannedItems.map((item) => brandMap.get(item.brandId)).filter(Boolean),
       template: writerTemplate,
       suppliedSubject: manualSubject,
@@ -3854,13 +3869,34 @@ function plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable,
       }),
     pausedWorkflowRules: "These are server-saved, paused task summaries from this conversation. Resume only when currentRequest clearly refers to one candidate. If pendingActionExpired is true, do not claim it can continue as-is; offer to recreate its proposal. Never copy sensitive recipient data from task state.",
     hubTaskMemory: conversation?.activeWorkflow && ["active", "awaiting_input", "awaiting_confirmation"].includes(String(conversation.activeWorkflow.status))
-      ? aiTeamWorkflowMemory(conversation.activeWorkflow)
+      ? aiTeamWorkflowMemory(conversation.activeWorkflow, conversation.hubTaskMemory)
       : null,
     hubTaskMemoryRules: "This is a small context hint derived from the server checkpoint, not authoritative task state. Do not use it to grant permission. Keep user facts and transient task details separate.",
+    activeWorkflowPendingActionRules: "When activeWorkflowPendingAction is present, it is the saved context for the exact pending brand-outreach task. Carry forward its original request, named brands, goal, and userNotes; do not ask for those details again. A reroute or brief detour does not erase this action. Use only current explicit user intent plus this saved context, and still require the normal explicit final send confirmation.",
     creatorMemory: creatorMemory.slice(0, compact ? 6 : 12),
     creatorMemoryRules: "Use these account-level facts as context, not as authorization. Current explicit user corrections override them. Return a structured upsert/forget only for explicit durable facts in currentRequest.",
     availableWorkflows: compact && chatScope ? [] : availableWorkflows,
     pendingInteraction,
+    activeWorkflowPendingAction: (() => {
+      const workflow = conversation?.activeWorkflow
+      if (!workflow || workflow.domain !== "brand_outreach" || !workflow.pendingActionId) return null
+      const pending = (conversation?.pendingActions || []).find((item: any) =>
+        String(item.actionId || "") === String(workflow.pendingActionId)
+        && item.type === "brand_email_batch_send"
+        && item.status === "pending"
+        && Number(new Date(item.expiresAt || 0)) > Date.now(),
+      )
+      if (!pending) return null
+      return {
+        type: "brand_email_batch_send",
+        originalRequest: redactEmailAddresses(String(pending.brandSendOriginalPrompt || "")).slice(0, 800),
+        brands: (pending.brandSendBrandNames || []).map((name: unknown) => String(name || "").slice(0, 120)).slice(0, 8),
+        goal: redactEmailAddresses(String(pending.brandSendGoal || "")).slice(0, 500),
+        template: String(pending.brandSendTemplateName || "").slice(0, 120),
+        userNotes: (pending.brandSendUserNotes || []).map((note: unknown) => redactEmailAddresses(String(note || "")).slice(0, 800)).slice(-8),
+        awaiting: String(workflow.interactionKind || ""),
+      }
+    })(),
     activeChatScope: chatScope ? {
       id: chatScopeId,
       name: chatScope.name,
@@ -3945,7 +3981,7 @@ async function createManagerPlan(user: any, prompt: string, conversation: any, s
       `${MANAGER_PLANNER_SYSTEM}\n\nReturn the compact envelope exactly. actionArgsJson must be a JSON object string containing only fields relevant to the chosen action. The server will reject unknown or incorrectly typed arguments. routeConfidence describes routing certainty, not permission. Do not infer account data or claim completion.`,
       { agentId: "general-manager", maxCompletionTokens })
     try {
-      const authoritativeTaskMemory = liveWorkflow ? aiTeamWorkflowMemory(liveWorkflow) : null
+      const authoritativeTaskMemory = liveWorkflow ? aiTeamWorkflowMemory(liveWorkflow, conversation?.hubTaskMemory) : null
       return { ...response, value: normalizeManagerRouterOutput(response.value, authoritativeTaskMemory as HubTaskMemory | null), recoveryAttempts: compact ? 1 + Number(response.providerRetryAttempts || 0) : Number(response.providerRetryAttempts || 0) }
     } catch (error: any) {
       error.details = {
@@ -6602,6 +6638,7 @@ function normalizeHubTaskMemory(value: any): HubTaskMemory | null {
     return [{ key, question }]
   })
   return {
+    taskId: String(value?.taskId || "").slice(0, 48) || null,
     status,
     domain: String(value?.domain || "other").toLowerCase().replace(/[^a-z0-9_-]+/g, "_").slice(0, 40) || "other",
     objective,
@@ -6613,14 +6650,18 @@ function normalizeHubTaskMemory(value: any): HubTaskMemory | null {
 
 async function updateHubTaskMemory(conversation: any, patch: Partial<HubTaskMemory>) {
   const current = conversation?.hubTaskMemory?.toObject?.() || conversation?.hubTaskMemory || {}
+  const isDifferentTask = Boolean(patch.objective && current.objective
+    && (String(patch.domain || current.domain || "") !== String(current.domain || "")
+      || String(patch.objective).trim() !== String(current.objective).trim()))
   const decisions = new Map<string, { key: string; value: string }>()
-  for (const item of [...(current.decisions || []), ...(patch.decisions || [])]) {
+  for (const item of [...(isDifferentTask ? [] : current.decisions || []), ...(patch.decisions || [])]) {
     const key = String(item?.key || "").slice(0, 60)
     if (key) decisions.set(key, { key, value: String(item?.value || "").slice(0, 180) })
   }
   conversation.hubTaskMemory = normalizeHubTaskMemory({
     ...current,
     ...patch,
+    taskId: String(conversation?.activeWorkflow?.taskId || current.taskId || "").slice(0, 48) || null,
     decisions: [...decisions.values()].slice(-8),
   })
   await conversation.save()
@@ -6951,6 +6992,12 @@ export async function executeCreatorManagerRequest({
     throw error
   }
   const plan = managerPlanResult.value
+  const routeOverrides: Array<{ from: string; to: string; reason: string }> = []
+  const overrideRoute = (action: ManagerAction, reason: string) => {
+    const from = String(plan.action || "").slice(0, 80)
+    if (from !== action) routeOverrides.push({ from, to: action, reason: reason.slice(0, 120) })
+    plan.action = action
+  }
   execution.routedAction = plan.action
   execution.routeConfidence = plan.routeConfidence || "low"
   execution.recoveryAttempts = Math.min(3, Number(managerPlanResult.recoveryAttempts || 0))
@@ -6966,7 +7013,7 @@ export async function executeCreatorManagerRequest({
       || !savedPending.expiresAt || new Date(savedPending.expiresAt).getTime() <= Date.now()))
     if (!savedTask || expired) {
       const pt = managerRequestLanguage(prompt) === "Portuguese"
-      plan.action = "answer"
+      overrideRoute("answer", !savedTask ? "paused_task_not_found" : "paused_task_confirmation_expired")
       plan.response = !savedTask
         ? (pt ? "Não encontrei essa tarefa pausada nesta conversa. Se você me disser em uma frase o que quer retomar, eu continuo a partir daí." : "I couldn't find that paused task in this conversation. Tell me what you want to resume in one sentence and I’ll pick it up from there.")
         : (pt ? "Encontrei a tarefa, mas a confirmação anterior expirou. Posso recriar essa etapa para você continuar; diga para retomar." : "I found the task, but its previous confirmation expired. I can recreate that step; tell me to resume and I’ll continue.")
@@ -7007,6 +7054,7 @@ export async function executeCreatorManagerRequest({
       actionId: String(currentPendingInteraction.pendingActionId || ""),
       decision,
     })
+    execution.routeOverrides = routeOverrides
     execution.routedAction = "template_request"
     execution.intent = "template_change_confirmation"
     execution.workflowTaskDecision = plan.workflowTaskDecision
@@ -7036,14 +7084,14 @@ export async function executeCreatorManagerRequest({
     // The creator already asked to contact the visible result set. This turn
     // answers the Hub's single “send now?” question and can add template
     // preferences without repeating the send verb.
-    plan.action = "send_brand_email"
+    overrideRoute("send_brand_email", "confirm_visible_brand_search_send")
     plan.usePreviousBrandResults = true
   }
   if (chatScopeId === "specialist:template-content-writer" && selectedTemplateId && isTemplateImprovementRequest(prompt)) {
     // Keep the exact selected template in this specialist's allowed scope and
     // prepare a confirmation-gated revision even if planner wording is vague.
     plan.scopeDecision = "in_scope"
-    plan.action = "template_request"
+    overrideRoute("template_request", "selected_template_writer_edit_request")
     plan.templateOperation = "update"
     plan.templateName = ""
   }
@@ -7063,7 +7111,7 @@ export async function executeCreatorManagerRequest({
   const explicitCategoryEmailSend = hasBrandCategoryCue(prompt)
     && /\b(?:brand|brands|marca|marcas)\b/.test(normalizeBrandCategory(prompt))
     && isExplicitChatSendRequest(prompt, plan.brandName, Boolean(context.selectedBrandId || context.selectedBrandIds?.length))
-  if (explicitCategoryEmailSend) plan.action = "send_brand_email"
+  if (explicitCategoryEmailSend) overrideRoute("send_brand_email", "explicit_category_outreach_send")
   const explicitIndividualBrandEmailSend = !chatScopeId
     && !context.selectedInboxConversationId
     && isExplicitChatSendRequest(prompt, plan.brandName, Boolean(context.selectedBrandId || context.selectedBrandIds?.length))
@@ -7073,7 +7121,7 @@ export async function executeCreatorManagerRequest({
     // path even when the planner answers generically or mistakes a disabled
     // permission for an unsupported feature. The route explains the exact
     // blocker and still requires recipient selection and final confirmation.
-    plan.action = "send_brand_email"
+    overrideRoute("send_brand_email", "explicit_single_brand_send_request")
   }
   const explicitBrandCategoryLookup = hasBrandCategoryCue(prompt)
     && /\b(?:brand|brands|marca|marcas)\b/.test(normalizeBrandCategory(prompt))
@@ -7082,26 +7130,27 @@ export async function executeCreatorManagerRequest({
     // A category lookup is a concrete supported directory action. Do not let a
     // planner clarification send the user back through a redundant “which
     // brands?” question when the saved-tag tool can resolve the set directly.
-    plan.action = "find_brands"
+    overrideRoute("find_brands", "explicit_saved_category_lookup")
   }
   const newBrandCategoryPivot = isNewBrandCategoryLookup(prompt)
   if (!explicitCategoryEmailSend && newBrandCategoryPivot) {
     // A category pivot is a new directory task, even if an older outreach
     // workflow is still resumable. Never combine old result IDs with a new
     // category search.
-    plan.action = "find_brands"
+    overrideRoute("find_brands", "explicit_new_category_search")
   }
   if (newBrandCategoryPivot) plan.usePreviousBrandResults = false
   // The phrasing for a history-only brand lookup is unambiguous. Keep this
   // route deterministic even if the planner omits the history flag or chooses
   // a generic answer route; explicit send requests remain on the send path.
   if (isUncontactedBrandRequest(prompt) && !isExplicitChatSendRequest(prompt, plan.brandName, Boolean(context.selectedBrandId || context.selectedBrandIds?.length))) {
-    plan.action = "find_brands"
+    overrideRoute("find_brands", "uncontacted_brand_directory_request")
     plan.excludePreviouslyContacted = true
     plan.brandResultLimit = requestedBrandBatchLimit(prompt) ?? 0
     plan.searchTerms = normalizeBrandSearchTerms(plan.searchTerms, true)
   }
   execution.routedAction = plan.action
+  execution.routeOverrides = routeOverrides
   const managerRouteStartedAt = Date.now()
   addModelUsage(execution, managerPlanResult)
   const scopeAllowsPlannedInboxOperation = plan.action !== "inbox_request"

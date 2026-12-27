@@ -20,6 +20,7 @@ export type AiTeamActiveWorkflow = {
   objective: string
   interactionKind: string | null
   pendingActionId: string | null
+  checkpoint?: AiTeamTaskCheckpoint | null
   lastExecutionId: unknown
   lastErrorCode: string | null
   startedAt: Date
@@ -27,6 +28,15 @@ export type AiTeamActiveWorkflow = {
   completedAt: Date | null
   resumeRequested?: boolean
   checklist?: Array<{ key: string; label: string; state: "pending" | "current" | "complete" }>
+}
+
+export type AiTeamTaskCheckpoint = {
+  taskId: string
+  objective: string
+  decisions: Array<{ key: string; value: string }>
+  openQuestions: Array<{ key: string; question: string }>
+  nextStep: string
+  updatedAt: Date
 }
 
 export function workflowChecklist(action: unknown, status: AiTeamWorkflowStatus, metadata: any = {}) {
@@ -119,12 +129,18 @@ export function transitionAiTeamWorkflow(input: {
   const action = String(input.action || "").slice(0, 80)
   const inferredDomain = aiTeamWorkflowDomain(action)
   const current = input.resumeTask || input.current || null
-  const currentIsWaiting = current?.status === "awaiting_input" || current?.status === "awaiting_confirmation" || current?.status === "active"
+  const currentIsWaiting = current?.status === "awaiting_input"
+    || current?.status === "awaiting_confirmation"
+    || current?.status === "active"
+    // A paused workflow only becomes the current task when the router chose
+    // resume_paused. In that explicit path, retain its task ID and checkpoint.
+    || Boolean(input.resumeTask && current?.status === "paused")
   const domain = inferredDomain === "other" && currentIsWaiting ? String(current?.domain || "other") : inferredDomain
   const sameTask = Boolean(currentIsWaiting && !input.isNewTaskPivot && (!current?.domain || current.domain === domain))
   const taskId = sameTask && current?.taskId ? String(current.taskId) : `task_${randomUUID().replace(/-/g, "").slice(0, 24)}`
   const interactionKind = typeof metadata.kind === "string" ? metadata.kind.slice(0, 60) : null
-  const pendingActionId = String(metadata.pendingAction?.actionId || metadata.pendingActionId || "").slice(0, 48) || null
+  const pendingActionId = String(metadata.pendingAction?.actionId || metadata.pendingActionId
+    || (sameTask ? current?.pendingActionId : "") || "").slice(0, 48) || null
   const confirmationKinds = new Set([
     "pending_username_change",
     "pending_affiliate_support_change",
@@ -147,7 +163,7 @@ export function transitionAiTeamWorkflow(input: {
     "inbox_thread_preview",
   ])
   let status: AiTeamWorkflowStatus
-  if (isAiTeamWorkflowCancellation(input.prompt) && !inputKinds.has(interactionKind || "") && !pendingActionId) status = "cancelled"
+  if (isAiTeamWorkflowCancellation(input.prompt) && !inputKinds.has(interactionKind || "")) status = "cancelled"
   else if ((pendingActionId && metadata.pendingAction?.status === "pending") || confirmationKinds.has(interactionKind || "")) status = "awaiting_confirmation"
   else if (inputKinds.has(interactionKind || "")) status = "awaiting_input"
   else if (input.executionStatus === "failed") status = "failed"
@@ -165,7 +181,8 @@ export function transitionAiTeamWorkflow(input: {
     action,
     objective,
     interactionKind: status === "awaiting_input" || status === "awaiting_confirmation" ? interactionKind : null,
-    pendingActionId: status === "awaiting_confirmation" ? pendingActionId : null,
+    pendingActionId: status === "awaiting_input" || status === "awaiting_confirmation" ? pendingActionId : null,
+    checkpoint: sameTask && current?.checkpoint ? current.checkpoint : null,
     lastExecutionId: input.executionId || null,
     lastErrorCode: status === "failed" || status === "blocked" ? String(input.errorCode || "ai_execution_failed").slice(0, 100) : null,
     startedAt: sameTask && current?.startedAt ? new Date(current.startedAt) : now,
@@ -177,24 +194,84 @@ export function transitionAiTeamWorkflow(input: {
   const transition = sameTask
     ? `${String(current?.status || "active")}->${status}`
     : input.isNewTaskPivot && currentIsWaiting
-      ? `paused->${status}`
+      ? `superseded->${status}`
       : `started->${status}`
   return { workflow, transition }
 }
 
-export function aiTeamWorkflowMemory(workflow: Partial<AiTeamActiveWorkflow> | null | undefined) {
+/**
+ * Builds the durable conversational checkpoint for the selected task. The
+ * model may suggest a summary, but this checkpoint never grants permission;
+ * pendingActions remain the only source of write/send authorization.
+ */
+export function buildAiTeamTaskCheckpoint(
+  workflow: Partial<AiTeamActiveWorkflow> | null | undefined,
+  proposedMemory?: Record<string, any> | null,
+  priorCheckpoint?: Partial<AiTeamTaskCheckpoint> | null,
+  now = new Date(),
+): AiTeamTaskCheckpoint | null {
+  if (!workflow?.taskId || !workflow.objective) return null
+  const sameTaskProposal = proposedMemory
+    && (!proposedMemory.taskId || String(proposedMemory.taskId) === String(workflow.taskId))
+    ? proposedMemory
+    : null
+  const sameTaskPrior = priorCheckpoint && String(priorCheckpoint.taskId || "") === String(workflow.taskId)
+    ? priorCheckpoint
+    : null
+  const decisions = new Map<string, { key: string; value: string }>()
+  for (const item of Array.isArray(sameTaskPrior?.decisions) ? sameTaskPrior.decisions : []) {
+    const key = String(item?.key || "").trim().slice(0, 60)
+    const value = String(item?.value || "").trim().slice(0, 180)
+    if (key && value) decisions.set(key, { key, value })
+  }
+  for (const item of Array.isArray(sameTaskProposal?.decisions) ? sameTaskProposal.decisions : []) {
+    const key = String(item?.key || "").trim().slice(0, 60)
+    const value = String(item?.value || "").trim().slice(0, 180)
+    if (key && value) decisions.set(key, { key, value })
+  }
+  const proposedQuestions = Array.isArray(sameTaskProposal?.openQuestions) ? sameTaskProposal.openQuestions : []
+  const priorQuestions = Array.isArray(sameTaskPrior?.openQuestions) ? sameTaskPrior.openQuestions : []
+  // An explicit [] means the model considers every prior question resolved.
+  // Preserve old questions only when this turn omitted the field entirely.
+  const questionSource = Array.isArray(sameTaskProposal?.openQuestions) ? proposedQuestions : priorQuestions
+  const openQuestions = questionSource.slice(-5).flatMap((item: any) => {
+    const key = String(item?.key || "").trim().slice(0, 60)
+    const question = cleanSummary(item?.question, 240)
+    return key && question ? [{ key, question }] : []
+  })
+  return {
+    taskId: String(workflow.taskId).slice(0, 48),
+    objective: cleanSummary(sameTaskProposal?.objective || sameTaskPrior?.objective || workflow.objective),
+    decisions: [...decisions.values()].slice(-8),
+    openQuestions,
+    nextStep: String(sameTaskProposal?.nextStep || sameTaskPrior?.nextStep || "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 240),
+    updatedAt: now,
+  }
+}
+
+export function aiTeamWorkflowMemory(
+  workflow: Partial<AiTeamActiveWorkflow> | null | undefined,
+  savedMemory?: Record<string, any> | null,
+) {
   if (!workflow || !workflow.objective) return null
   const awaiting = workflow.status === "awaiting_input" || workflow.status === "awaiting_confirmation"
+  const canonical = workflow.checkpoint && String(workflow.checkpoint.taskId || "") === String(workflow.taskId)
+    ? workflow.checkpoint
+    : null
+  const sameTaskMemory = canonical || (savedMemory && (!savedMemory.taskId || String(savedMemory.taskId) === String(workflow.taskId)) ? savedMemory : null)
   return {
+    taskId: String(workflow.taskId || "").slice(0, 48) || null,
     status: workflow.status === "completed" || workflow.status === "cancelled" || workflow.status === "failed" || workflow.status === "blocked" || workflow.status === "superseded"
       ? "completed" as const
       : awaiting ? "awaiting_user" as const : "active" as const,
     domain: String(workflow.domain || "other").slice(0, 40),
-    objective: cleanSummary(workflow.objective),
-    decisions: [],
-    openQuestions: awaiting && workflow.interactionKind
-      ? [{ key: String(workflow.interactionKind).replace(/[^a-z0-9_]/gi, "_").slice(0, 60), question: "Continue the pending workflow using the latest user response." }]
+    objective: cleanSummary(sameTaskMemory?.objective || workflow.objective),
+    decisions: Array.isArray(sameTaskMemory?.decisions) ? sameTaskMemory.decisions.slice(-8) : [],
+    openQuestions: Array.isArray(sameTaskMemory?.openQuestions) && sameTaskMemory.openQuestions.length
+      ? sameTaskMemory.openQuestions.slice(-5)
+      : awaiting && workflow.interactionKind
+        ? [{ key: String(workflow.interactionKind).replace(/[^a-z0-9_]/gi, "_").slice(0, 60), question: "Continue the pending workflow using the latest user response." }]
       : [],
-    nextStep: awaiting ? "Resolve the current question or confirmation, then continue this task." : workflow.status === "active" ? "Continue the current task." : "",
+    nextStep: String(sameTaskMemory?.nextStep || (awaiting ? "Resolve the current question or confirmation, then continue this task." : workflow.status === "active" ? "Continue the current task." : "")).slice(0, 240),
   }
 }
