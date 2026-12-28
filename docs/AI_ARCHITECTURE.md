@@ -177,3 +177,10 @@ Validação desta revisão: build do backend passou; regressões focadas de Engi
 - Testes passam pelo `createManagerPlan` com utterances e histórico realistas de vários turnos, incluindo uma pergunta durante uma confirmação de envio que recebe rota de envio incorreta, filtro de inbox e resposta à interação pendente. O provedor do modelo é uma fixture determinística para validar o contrato em segurança; não é chamada ao LLM vivo.
 - Validação: build backend passou; suíte completa **114/114**; `git diff --check` passou. O aviso preexistente de índice Mongoose duplicado em `relationshipId` continua presente.
 - Sem produção, Mongo real, e-mail ou deploy nesta validação. O código está preparado para canário controlado; observar classificação do modelo vivo e nenhuma rota de envio indevida antes de ampliar tráfego.
+
+## Responses Hub — fundação isolada (2026-12-28)
+
+- `backend/src/services/aiTeamResponsesHub.ts` introduz um runner isolado da Responses API com `tool_choice: auto`, descoberta sob demanda por `tool_search`, execução de function calls injetada pelo servidor, histórico recente limitado e limites de passos, tokens e repetição de chamadas.
+- A flag `WECOLLABLY_RESPONSES_HUB_ENABLED=true` é opt-in. Ela ainda não seleciona o runner no controller: a rota de chat continua usando o Manager/planner legado por padrão e também quando a flag está ligada.
+- O runner não tem adapters de domínio ligados ao Workflow Registry, memória duradoura, contratos de Collab ou evaluator–optimizer. Portanto, esta fundação não está pronta para tráfego de creator e não substitui o planner existente. A flag não deve ser usada como indicador de rollout até a integração de ponta a ponta estar concluída.
+- Os testes usam um provider Responses simulado e verificam descoberta, `tool_choice`, execução única e flag. Não houve chamada real ao modelo nem mutação/envio de produção.

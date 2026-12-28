@@ -106,3 +106,11 @@ Release note: no deployment or commit has been made. The backend suite passed; p
 - Regressões novas exercitam o planner de ponta a ponta com mensagens naturais de múltiplos turnos: consulta paralela durante confirmação de envio, pergunta de filtro da inbox e resposta a uma interação pendente. Um provider fixture reproduz o resultado do modelo no limite real de `createManagerPlan`; não houve chamada de LLM em produção.
 - Validação final: build backend passou; suíte completa **114/114 passou**; `git diff --check` passou. Permanece o aviso Mongoose já existente de índice duplicado `relationshipId`.
 - Nenhum envio, banco ou serviço de produção foi acionado. Pronto para canário controlado, com atenção à classificação do modelo vivo antes de ampliar tráfego.
+
+## Checkpoint Responses Hub (2026-12-28)
+
+- Criado `aiTeamResponsesHub.ts`: runner isolado da Responses API com function calling, `tool_choice: auto`, tool search dinâmico sobre os descriptors fornecidos pelo backend, janela recente limitada e limites de passos, tokens, tempo e chamadas repetidas.
+- Criada a flag opt-in `WECOLLABLY_RESPONSES_HUB_ENABLED`; ela ainda não está conectada ao controller, por isso não altera o comportamento da conversa nem serve para rollout. O caminho legado permanece ativo.
+- Lacunas para concluir a solicitação: projetar/adaptar capacidades implementadas do Workflow Registry com schema e filtro de permissão; conectar o runner aos handlers existentes com estado estruturado e recibos; definir contratos executáveis para Collabs; completar resumos/memória; implementar avaliador e recuperação; comparar casos Jessica e métricas; ativar seleção real atrás da flag.
+- Build do backend passou. Suíte completa `npm --prefix backend test`: **117/117 passou**, incluindo **3/3** testes novos do runner com fetch simulado; `git diff --check` passou. Não foram feitas chamadas reais ao modelo, acesso a produção, envios, commit, push ou deploy.
+- Próximo passo: integrar um domínio read-only completo ao Registry e ao controller sob flag, validar escopo/permissão/recibos e rodar suíte de regressão antes de conectar domínios com mutação.
