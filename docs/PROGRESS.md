@@ -97,3 +97,12 @@ Release note: no deployment or commit has been made. The backend suite passed; p
 - Regressões incluídas para pergunta de recomendação durante outreach pendente, pergunta misroteada como envio, resposta a interação exata, ausência de interação, leitura versus mutação e linguagem natural para bloqueio/falha. As regressões existentes de controller → Manager → handler/persistência e de envio individual/lote continuam passando.
 - Validação: `npm --prefix backend run build` passou; `npm --prefix backend test` passou **108/108**. A suíte ainda imprime o aviso preexistente de índice Mongoose duplicado em `relationshipId`; não causa falha.
 - Não foram acessados logs/banco de produção nem acionados serviços externos ou envios. Isso valida a barreira arquitetural local, mas não substitui observação controlada do comportamento do modelo em produção. Nenhum commit, push ou deploy nesta etapa.
+
+## Acabamento conversacional e consultas mal roteadas (2026-12-28)
+
+- Permitido o filtro de inbox como leitura na Conversation Policy, preservando a autorização do handler.
+- Consulta classificada com rota mutável agora é recuperada como resposta à pergunta atual, com histórico, memória do creator e conhecimento de plataforma limitados. A recuperação não pode despachar uma operação.
+- Erros de conclusão do Engine usam o apresentador compartilhado; clarificações estruturadas informam o campo faltante em linguagem natural.
+- Regressões novas exercitam o planner de ponta a ponta com mensagens naturais de múltiplos turnos: consulta paralela durante confirmação de envio, pergunta de filtro da inbox e resposta a uma interação pendente. Um provider fixture reproduz o resultado do modelo no limite real de `createManagerPlan`; não houve chamada de LLM em produção.
+- Validação final: build backend passou; suíte completa **114/114 passou**; `git diff --check` passou. Permanece o aviso Mongoose já existente de índice duplicado `relationshipId`.
+- Nenhum envio, banco ou serviço de produção foi acionado. Pronto para canário controlado, com atenção à classificação do modelo vivo antes de ampliar tráfego.

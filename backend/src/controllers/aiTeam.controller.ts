@@ -41,7 +41,7 @@ import { processDueBrandDiscoveryWorkflows } from "../services/brandDiscoveryWor
 import { listBrandIntelligence } from "../services/brandIntelligence.js"
 import { sendPushOnce } from "../services/webPush.js"
 import { listAiTeamCapabilityDefinitions, listAiTeamWorkflowDefinitions } from "../services/aiTeamWorkflowRegistry.js"
-import { presentHubOperationalFallback } from "../services/aiTeamConversationPolicy.js"
+import { presentHubClarification, presentHubOperationalFallback } from "../services/aiTeamConversationPolicy.js"
 
 const MINUTE = 60_000
 const CATEGORIES_LIMIT = 40
@@ -1573,9 +1573,9 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     // The adapter may have received a reassuring or technical sentence even
     // though its structured receipt says no operation finished. The controller
     // owns the final user message and replaces that text from the real outcome.
-    result.text = presentHubOperationalFallback({
+    result.text = presentHubClarification({
       responseLanguage: managerRequestLanguage(executionPrompt) === "Portuguese" ? "pt" : "en",
-      disposition: "awaiting_input",
+      field: String(result.metadata.field || result.metadata.operation || ""),
     })
   }
   if (!String(result.text || "").trim()) {

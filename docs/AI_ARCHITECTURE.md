@@ -168,3 +168,12 @@ Validação desta revisão: build do backend passou; regressões focadas de Engi
 - O caminho real de `inbox_request` com busca/filtro recebe `kind: inbox_search` e registra `filter_creator_inbox`; o contrato de `creator.inbox` agora reconhece esse par como resultado concluído de busca. Isso não altera a confirmação exigida para ações mutáveis da inbox.
 - Regressões usam os formatos dos handlers: dispatch registrado + clarificação sem escrita, dispatch isolado sem evidência e filtro com `filter_creator_inbox` + `inbox_search`/resultados. Mantêm cobertura para evidência de escrita da bio, interações, busca/recomendação de marcas e envios individual/em lote.
 - Validação: build backend passou; testes focados Engine/integração/controller **22/22 passaram**; suíte backend **102/102 passou**. Não houve chamada a serviços externos/Mongo de produção ou envio real.
+
+## Acabamento conversacional e consultas mal roteadas (2026-12-28)
+
+- `inbox_request.filter` é uma operação de leitura permitida pela Conversation Policy; autorização e escopo continuam validados pelo handler.
+- Quando o planner marca o turno como consulta, mas escolhe uma rota mutável, o turno vira resposta independente e passa por recuperação conversacional usando a pergunta atual, histórico recente, memória do creator e conhecimento disponível. A recuperação não executa nem promete operações e usa fallback natural caso não consiga produzir resposta segura.
+- Mensagens de falha e ausência de evidência no Workflow Engine usam o apresentador compartilhado. Clarificações estruturadas são exibidas a partir do campo faltante (operação, valores do perfil, marca/categoria, termos de busca, template, destinatários ou objetivo), em vez do texto genérico do Engine.
+- Testes passam pelo `createManagerPlan` com utterances e histórico realistas de vários turnos, incluindo uma pergunta durante uma confirmação de envio que recebe rota de envio incorreta, filtro de inbox e resposta à interação pendente. O provedor do modelo é uma fixture determinística para validar o contrato em segurança; não é chamada ao LLM vivo.
+- Validação: build backend passou; suíte completa **114/114**; `git diff --check` passou. O aviso preexistente de índice Mongoose duplicado em `relationshipId` continua presente.
+- Sem produção, Mongo real, e-mail ou deploy nesta validação. O código está preparado para canário controlado; observar classificação do modelo vivo e nenhuma rota de envio indevida antes de ampliar tráfego.

@@ -52,7 +52,7 @@ import { isActiveMaxCreatorPlan, isActiveMaxInboxPlan, isCreatorWorkspaceAccount
 import { aiTeamWorkflowMemory, isAiTeamWorkflowCancellation, restorePausedAiTeamWorkflow } from "./aiTeamWorkflowState.js"
 import { scopeAiTeamConversationToTask } from "./aiTeamTaskScope.js"
 import { getBrandIntelligenceRows } from "./brandIntelligence.js"
-import { applyHubConversationalPolicy, type HubTurnIntent } from "./aiTeamConversationPolicy.js"
+import { applyHubConversationalPolicy, buildHubQueryRecoveryPrompt, presentHubQueryRecoveryUnavailable, type HubTurnIntent } from "./aiTeamConversationPolicy.js"
 
 export { isActiveMaxCreatorPlan, isActiveMaxInboxPlan, isCreatorWorkspaceAccount } from "./creatorPlanEntitlement.js"
 
@@ -174,6 +174,7 @@ type AccountProfileField = "name" | "bio" | "niche" | "contentStyle" | "language
 type SocialPlatform = "instagram" | "tiktok" | "youtube"
 type ManagerPlan = {
   turnIntent: HubTurnIntent
+  conversationRecoveryRequired?: boolean
   hubTaskMemory: HubTaskMemory | null
   workflowTaskDecision: "continue_current" | "start_new" | "resume_paused" | "none"
   workflowResumeTaskId: string
@@ -1434,6 +1435,12 @@ const MANAGER_ROUTER_SCHEMA = {
     hubTaskMemoryJson: { type: "string", maxLength: 1800 },
     creatorMemoryUpdatesJson: { type: "string", maxLength: 1800 },
   },
+} as const
+
+const HUB_CONVERSATIONAL_RECOVERY_SCHEMA = {
+  type: "object", additionalProperties: false,
+  required: ["response"],
+  properties: { response: { type: "string", minLength: 1, maxLength: 1200 } },
 } as const
 
 const MANAGER_ACTION_ARGUMENTS: Record<ManagerAction, readonly string[]> = {
@@ -4187,14 +4194,20 @@ function plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable,
   })
 }
 
-async function createManagerPlan(user: any, prompt: string, conversation: any, settings: any, selectedBrandAvailable: boolean, selectedTemplateAvailable = false, selectedInboxConversationAvailable = false, platformKnowledge: AiKnowledgeHit[] = [], scopeGuardReason = "") {
+type ManagerPlannerDependencies = {
+  creatorMemory?: Array<{ key: string; category: string; value: string; confidence: number }>
+  callModel?: (...args: any[]) => Promise<any>
+}
+
+export async function createManagerPlan(user: any, prompt: string, conversation: any, settings: any, selectedBrandAvailable: boolean, selectedTemplateAvailable = false, selectedInboxConversationAvailable = false, platformKnowledge: AiKnowledgeHit[] = [], scopeGuardReason = "", dependencies: ManagerPlannerDependencies = {}) {
   const liveWorkflow = conversation?.activeWorkflow && ["active", "awaiting_input", "awaiting_confirmation"].includes(String(conversation.activeWorkflow.status))
     ? conversation.activeWorkflow
     : null
   const taskContext = [prompt, liveWorkflow?.objective].filter(Boolean).join(" ")
-  const creatorMemory = await getCreatorMemoryContext(userIdOf(user), 12, taskContext)
+  const creatorMemory = dependencies.creatorMemory || await getCreatorMemoryContext(userIdOf(user), 12, taskContext)
+  const callModel = dependencies.callModel || callJsonModel
   const runPlanner = async (compact: boolean, maxCompletionTokens: number) => {
-    const response = await callJsonModel<any>(user,
+    const response = await callModel(user,
       plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable, selectedTemplateAvailable, selectedInboxConversationAvailable, platformKnowledge, creatorMemory, scopeGuardReason, compact }),
       "manager_request_plan_compact", MANAGER_ROUTER_SCHEMA as unknown as Record<string, unknown>,
       `${MANAGER_PLANNER_SYSTEM}\n\nReturn the compact envelope exactly. actionArgsJson must be a JSON object string containing only fields relevant to the chosen action. The server will reject unknown or incorrectly typed arguments. routeConfidence describes routing certainty, not permission. Do not infer account data or claim completion.`,
@@ -4210,7 +4223,46 @@ async function createManagerPlan(user: any, prompt: string, conversation: any, s
           || (active && ["awaiting_input", "awaiting_confirmation"].includes(String(conversation.activeWorkflow.status))
             && Boolean(conversation.activeWorkflow.interactionKind))),
       })
-      return { ...response, value: plan, recoveryAttempts: compact ? 1 + Number(response.providerRetryAttempts || 0) : Number(response.providerRetryAttempts || 0) }
+      let usage = response
+      if (plan.conversationRecoveryRequired) {
+        try {
+          const recovery = await callModel(
+            user,
+            buildHubQueryRecoveryPrompt({
+              currentMessage: prompt,
+              recentMessages: conversation?.messages,
+              creatorContext: creatorMemory,
+              platformKnowledge: platformKnowledge.map((hit) => ({
+                title: hit.title,
+                content: `${hit.summary}\n${hit.body}`,
+              })),
+              responseLanguage: plan.responseLanguage,
+            }),
+            "hub_conversational_query_recovery",
+            HUB_CONVERSATIONAL_RECOVERY_SCHEMA as unknown as Record<string, unknown>,
+            plan.responseLanguage === "pt"
+              ? "Você é o assistente pessoal do creator para creator management e influencer marketing. Responda à pergunta atual de forma direta, útil e natural, usando somente o histórico e o conhecimento fornecidos. Não execute, prometa encaminhar ou diga que está fazendo uma operação. Não invente dados privados da conta, resultados atuais do diretório, marcas ou valores; se depender desses dados ausentes, diga exatamente o que falta para responder. Nunca revele termos internos do sistema."
+              : "You are the creator’s personal assistant for creator management and influencer marketing. Answer the current question directly, helpfully, and naturally using only the supplied conversation and knowledge. Do not execute, promise to forward, or claim an operation. Do not invent private account data, current directory results, brands, or rates; if unavailable data is required, state exactly what is missing. Never reveal internal system terms.",
+            { agentId: "general-manager", maxCompletionTokens: 500 },
+          )
+          plan.response = String(recovery.value?.response || "").trim() || presentHubQueryRecoveryUnavailable(plan.responseLanguage)
+          plan.conversationRecoveryRequired = false
+          usage = {
+            ...response,
+            inputTokens: Number(response.inputTokens || 0) + Number(recovery.inputTokens || 0),
+            outputTokens: Number(response.outputTokens || 0) + Number(recovery.outputTokens || 0),
+            totalTokens: Number(response.totalTokens || 0) + Number(recovery.totalTokens || 0),
+            creditsCharged: Number(response.creditsCharged || 0) + Number(recovery.creditsCharged || 0),
+            estimatedCostUsd: response.estimatedCostUsd == null && recovery.estimatedCostUsd == null
+              ? null : Number(response.estimatedCostUsd || 0) + Number(recovery.estimatedCostUsd || 0),
+            providerRetryAttempts: Number(response.providerRetryAttempts || 0) + Number(recovery.providerRetryAttempts || 0),
+          }
+        } catch {
+          plan.response = presentHubQueryRecoveryUnavailable(plan.responseLanguage)
+          plan.conversationRecoveryRequired = false
+        }
+      }
+      return { ...usage, value: plan, recoveryAttempts: compact ? 1 + Number(usage.providerRetryAttempts || 0) : Number(usage.providerRetryAttempts || 0) }
     } catch (error: any) {
       error.details = {
         inputTokens: response.inputTokens, outputTokens: response.outputTokens,
@@ -7877,6 +7929,7 @@ export async function executeCreatorManagerRequest({
         name: "creator_workflow_settings",
         permission: "creator.workflow_settings",
         action: plan.action,
+        responseLanguage: plan.responseLanguage,
         execute: () => createCreatorWorkflowChange({ user, conversation, plan, settings, execution, startedAt, credits: managerPlanResult.credits }),
         canRun: (permission) => permission === "creator.workflow_settings",
       })
@@ -7916,6 +7969,7 @@ export async function executeCreatorManagerRequest({
       name: "creator_account_workflow",
       permission: "creator.account_request",
       action: plan.action,
+      responseLanguage: plan.responseLanguage,
       operation: () => plan.accountOperation,
       execute: () => executeCreatorAccountRequest({ user, prompt, conversation, execution, plan, managerPlanResult, startedAt, directBioSpecialist }),
       canRun: (permission) => permission === "creator.account_request",
@@ -7928,6 +7982,7 @@ export async function executeCreatorManagerRequest({
       name: "creator_template_workflow",
       permission: "creator.template_request",
       action: plan.action,
+      responseLanguage: plan.responseLanguage,
       execute: () => executeCreatorTemplateRequest({ user, conversation, prompt, execution, plan, managerPlanResult, startedAt, context, signatureOnly: plan.action === "signature_request" }),
       canRun: (permission) => permission === "creator.template_request",
     })
@@ -8120,6 +8175,7 @@ export async function executeCreatorManagerRequest({
       name: "creator_inbox_search_workflow",
       permission: "creator.inbox.search",
       action: plan.action,
+      responseLanguage: plan.responseLanguage,
       canRun: (permission) => permission === "creator.inbox.search",
       execute: async () => {
     if (!isActiveMaxInboxPlan(user)) {
@@ -8134,7 +8190,7 @@ export async function executeCreatorManagerRequest({
       execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
       return { text: "I can search your inbox after you enable “Allow Manager to read my inbox” in Manager settings. Your messages stay scoped to your account.", execution, credits: managerPlanResult.credits, metadata: null }
     }
-    const terms = plan.searchTerms.map((term) => String(term).trim()).filter(Boolean).slice(0, 8)
+    const terms = plan.searchTerms.map((term: unknown) => String(term).trim()).filter(Boolean).slice(0, 8)
     const eligibleSince = maxInboxEligibilityStart(settings)
     if (!eligibleSince) throw new AiTeamError("max_inbox_eligibility_start_missing", 409)
     const search = await searchCreatorInbox({ userId, searchTerms: terms.length ? terms : tokenize(prompt), settings, execution, eligibleSince })
@@ -8158,6 +8214,7 @@ export async function executeCreatorManagerRequest({
       name: "creator_inbox_workflow",
       permission: "creator.inbox_request",
       action: plan.action,
+      responseLanguage: plan.responseLanguage,
       execute: () => executeInboxManagerRequest({ user, prompt, conversation, settings, execution, plan, context, managerPlanResult, startedAt }),
       canRun: (permission) => permission === "creator.inbox_request",
     })
@@ -8169,6 +8226,7 @@ export async function executeCreatorManagerRequest({
       name: "creator_brand_pitch_draft_workflow",
       permission: "brand_pitch_draft",
       action: plan.action,
+      responseLanguage: plan.responseLanguage,
       canRun: (permission) => permission === "brand_pitch_draft",
       execute: async () => {
     if (settings?.brandPitchDraftEnabled === false) {
@@ -8294,6 +8352,7 @@ export async function executeCreatorManagerRequest({
       name: "creator_brand_outreach_workflow",
       permission: "brand_chat_send",
       action: plan.action,
+      responseLanguage: plan.responseLanguage,
       execute: () => executeBrandEmailSendWorkflow({ user, prompt, conversation, settings, execution, plan, managerPlanResult, startedAt, context }),
       // The handler performs the authoritative feature, plan, recipient,
       // confirmation, and idempotency checks and returns the user-facing block.

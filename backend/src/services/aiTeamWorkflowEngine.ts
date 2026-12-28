@@ -194,6 +194,7 @@ export async function runAiTeamRegisteredDomainHandler<T extends AiTeamDomainHan
   name: string
   permission: string
   action: string
+  responseLanguage?: "pt" | "en"
   operation?: string | (() => string)
   execute: () => Promise<T>
   canRun?: (permission: string) => boolean | Promise<boolean>
@@ -230,12 +231,16 @@ export async function runAiTeamRegisteredDomainHandler<T extends AiTeamDomainHan
         if (value.execution && value.execution.status === "succeeded") value.execution.status = publicDisposition
         value.errorCode = outcome.errorCode || "workflow_completion_evidence_missing"
         if (!value.text || value.execution?.status === "failed") {
-          value.text = "I couldn’t verify that this workflow completed. No completion was recorded; please review the task or try again."
+          value.text = presentHubOperationalFallback({
+            responseLanguage: input.responseLanguage || "en",
+            disposition: publicDisposition,
+            errorCode: value.errorCode,
+          })
         }
       }
       if (publicDisposition === "awaiting_input" && !value.metadata.kind) {
         value.metadata.kind = "manager_action_clarification"
-        value.text = presentHubOperationalFallback({ responseLanguage: "en", disposition: "awaiting_input" })
+        value.text = presentHubOperationalFallback({ responseLanguage: input.responseLanguage || "en", disposition: "awaiting_input" })
       }
       const loopDisposition: AiTeamToolResult["disposition"] = publicDisposition === "active" || publicDisposition === "awaiting_input"
         ? "needs_input" : publicDisposition === "blocked" ? "failed" : publicDisposition
