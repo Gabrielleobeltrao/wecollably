@@ -106,6 +106,22 @@ test("generic handler clarification persists the registry domain", async () => {
   assert.equal(result.metadata?.workflowDisposition, "awaiting_input")
 })
 
+test("registered handler exposes localized natural language when completion evidence is missing", async () => {
+  const result = await runAiTeamRegisteredDomainHandler({
+    workflowId: "creator.bio.apply", name: "creator_account_workflow", permission: "creator.account_request",
+    action: "account_request", operation: "update_profile", responseLanguage: "pt",
+    execute: async () => ({
+      text: "Workflow completionEvidence failed: execution error.",
+      execution: { status: "succeeded", steps: [{ kind: "tool", toolName: "read_creator_profile", status: "succeeded" }] },
+      metadata: null,
+    }),
+  })
+  assert.equal(result.metadata?.workflowDisposition, "failed")
+  assert.equal(result.execution?.status, "failed")
+  assert.match(result.text, /Não consegui concluir essa solicitação/i)
+  assert.doesNotMatch(result.text, /workflow|handler|routing|execution error|completionEvidence/i)
+})
+
 test("bio apply pauses for missing information and does not accept a profile read as a write receipt", async () => {
   const clarification = await runAiTeamRegisteredDomainHandler({
     workflowId: "creator.bio.apply", name: "creator_account_workflow", permission: "creator.account_request",

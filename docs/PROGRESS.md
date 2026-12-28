@@ -88,3 +88,21 @@ Release note: no deployment or commit has been made. The backend suite passed; p
 - Testes usam os formatos reais relevantes (incluindo dispatch anterior, metadata de interação, nomes de ferramenta e resultado de busca), com caso negativo para dispatch sem operação e cobertura da matriz existente de 97 capacidades.
 - Validação: build backend passou; testes focados **22/22**; suíte completa backend **102/102**; `git diff --check` passou. Aviso Mongoose de índice duplicado `relationshipId` permanece e não falha a suíte.
 - Preparado para validação controlada em produção; testes não acessaram Mongo/provider de produção nem enviaram mensagens reais. Usar o kill switch existente e observar clarificação de bio e buscas no canário antes de ampliar tráfego. Sem deploy nesta etapa.
+
+## Qualidade conversacional do Hub (2026-12-27)
+
+- Adicionado `turnIntent` ao contrato compacto do planner: `conversation`, `query`, `execute` ou `pending_reply`. O estado de uma tarefa anterior serve de contexto, mas não é usado pelo servidor como motivo para classificar uma nova pergunta como execução.
+- A política conversacional limita o dispatch: conversa não pode executar ferramentas; consultas só podem usar rotas de leitura, busca e recomendação; escrita/envio precisam de intenção operacional explícita; resposta pendente só continua com uma interação válida e ligada à tarefa atual. Tópicos paralelos mantêm a tarefa anterior preservada, mas fora do escopo do turno.
+- Ajustados os adapters e o controller para escolher fallback pelo resultado estruturado. Um texto do modelo como “vou encaminhar” não substitui operação/evidência e não é repassado como promessa. Fallbacks usam linguagem natural. O prompt orienta o Hub a aconselhar, responder dúvidas de plataforma e não expor nomenclatura interna.
+- Regressões incluídas para pergunta de recomendação durante outreach pendente, pergunta misroteada como envio, resposta a interação exata, ausência de interação, leitura versus mutação e linguagem natural para bloqueio/falha. As regressões existentes de controller → Manager → handler/persistência e de envio individual/lote continuam passando.
+- Validação: `npm --prefix backend run build` passou; `npm --prefix backend test` passou **108/108**. A suíte ainda imprime o aviso preexistente de índice Mongoose duplicado em `relationshipId`; não causa falha.
+- Não foram acessados logs/banco de produção nem acionados serviços externos ou envios. Isso valida a barreira arquitetural local, mas não substitui observação controlada do comportamento do modelo em produção. Nenhum commit, push ou deploy nesta etapa.
+
+## Acabamento conversacional e consultas mal roteadas (2026-12-28)
+
+- Permitido o filtro de inbox como leitura na Conversation Policy, preservando a autorização do handler.
+- Consulta classificada com rota mutável agora é recuperada como resposta à pergunta atual, com histórico, memória do creator e conhecimento de plataforma limitados. A recuperação não pode despachar uma operação.
+- Erros de conclusão do Engine usam o apresentador compartilhado; clarificações estruturadas informam o campo faltante em linguagem natural.
+- Regressões novas exercitam o planner de ponta a ponta com mensagens naturais de múltiplos turnos: consulta paralela durante confirmação de envio, pergunta de filtro da inbox e resposta a uma interação pendente. Um provider fixture reproduz o resultado do modelo no limite real de `createManagerPlan`; não houve chamada de LLM em produção.
+- Validação final: build backend passou; suíte completa **114/114 passou**; `git diff --check` passou. Permanece o aviso Mongoose já existente de índice duplicado `relationshipId`.
+- Nenhum envio, banco ou serviço de produção foi acionado. Pronto para canário controlado, com atenção à classificação do modelo vivo antes de ampliar tráfego.

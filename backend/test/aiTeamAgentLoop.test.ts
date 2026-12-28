@@ -154,7 +154,8 @@ test("registered domain handler cannot claim completion without an operation or 
   assert.equal(calls, 1)
   assert.equal(result.metadata?.workflowDisposition, "awaiting_input")
   assert.equal(result.metadata?.kind, "manager_action_clarification")
-  assert.match(String(result.text), /No changes or messages were sent/)
+  assert.match(String(result.text), /I need one more detail to continue/)
+  assert.doesNotMatch(String(result.text), /workflow|handler|routing|execution error/i)
 })
 
 test("a bio request automatically runs its authorized read and writer steps, then stops for creator approval", async () => {

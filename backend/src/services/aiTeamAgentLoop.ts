@@ -1,3 +1,5 @@
+import { presentHubOperationalFallback } from "./aiTeamConversationPolicy.js"
+
 /**
  * Small server-owned driver for existing Hub domain tools. Tool results decide
  * whether another deterministic step is safe; the loop never infers authority
@@ -118,7 +120,7 @@ export async function runAiTeamDomainHandler<T extends AiTeamDomainHandlerResult
         value.metadata.workflowDisposition = workflowDisposition
       } else if (workflowDisposition && disposition === "awaiting_input" && value.metadata == null) {
         value.metadata = { kind: "manager_action_clarification", workflowDisposition }
-        value.text = "I need one more detail before I can run that workflow. No changes or messages were sent."
+        value.text = presentHubOperationalFallback({ responseLanguage: "en", disposition: "awaiting_input" })
       }
       const loopDisposition: AiTeamToolDisposition = disposition === "active" || disposition === "awaiting_input"
         ? "needs_input"
