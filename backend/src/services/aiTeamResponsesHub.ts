@@ -8,6 +8,10 @@ export type HubDiscoveredTool = {
   permission: string
   /** Deferred tools are available only after native Responses tool_search. */
   deferred?: boolean
+  /** Server-side route metadata for direct capability tools; never sent as model arguments. */
+  routeAction?: string
+  workflowId?: string | null
+  routeArguments?(args: Record<string, unknown>): Record<string, unknown>
   execute(args: Record<string, unknown>): Promise<unknown>
 }
 
@@ -70,7 +74,7 @@ function responseText(data: any): string {
  * server injected: model output can choose a capability, never grant access. */
 export async function runResponsesHub(input: ResponsesHubInput): Promise<{
   text: string; steps: number; toolCalls: number; inputTokens: number; outputTokens: number;
-  toolResults: Array<{ name: string; args: Record<string, unknown>; result: unknown }>
+  toolResults: Array<{ name: string; action?: string; args: Record<string, unknown>; result: unknown }>
 }> {
   const apiKey = input.apiKey ?? process.env.OPENAI_API_KEY
   if (!apiKey) throw new Error("ai_not_configured")
@@ -159,7 +163,7 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
         && Object.prototype.hasOwnProperty.call(envelope, "__hubCreatorResult")
       const result = wrapped ? envelope.__hubCreatorResult : executionResult
       const modelOutput = wrapped ? envelope.__hubModelOutput : executionResult
-      toolResults.push({ name, args, result })
+    toolResults.push({ name, args: tool.routeArguments ? tool.routeArguments(args) : args, result, ...(tool.routeAction ? { action: tool.routeAction } : {}) })
       if (result && typeof result === "object" && (result as any).stopLoop === true) stopAfterToolResult = true
       conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(modelOutput ?? null) })
     }

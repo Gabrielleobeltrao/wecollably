@@ -16,6 +16,7 @@ import { BRAND_DESCRIPTION_MAX_LENGTH } from "../lib/brandDescription.js"
 import {
   createVoyageEmbedding,
   getVoyageBrandVectorIndexName,
+  isVoyageConfigured,
   isVoyageBrandVectorSearchConfigured,
 } from "./voyageEmbeddings.js"
 
@@ -546,13 +547,14 @@ Put a launch, collaboration, campaign, or company update in recentItems only whe
 }
 
 /** Brand knowledge is embedded once per refresh for explicit query-based directory search. */
-export async function searchBrandKnowledge(query: string, limit = 80, userId?: string): Promise<{ scores: Record<string, number>; semantic: boolean }> {
-  if (!isVoyageBrandVectorSearchConfigured()) return { scores: {}, semantic: false }
+export async function searchBrandKnowledge(query: string, limit = 80, userId?: string): Promise<{ scores: Record<string, number>; semantic: boolean; reason: string }> {
+  if (!isVoyageConfigured()) return { scores: {}, semantic: false, reason: "voyage_not_configured" }
+  if (!isVoyageBrandVectorSearchConfigured()) return { scores: {}, semantic: false, reason: "brand_vector_search_disabled" }
   const cleanQuery = cleanText(query, 1200)
-  if (cleanQuery.length < 3) return { scores: {}, semantic: false }
+  if (cleanQuery.length < 3) return { scores: {}, semantic: false, reason: "query_too_short" }
   const resultLimit = Math.max(1, Math.floor(Number(limit) || 80))
   const embedding = await createVoyageEmbedding(cleanQuery, "query", { userId, operation: "brand_directory_search" })
-  if (!embedding) return { scores: {}, semantic: false }
+  if (!embedding) return { scores: {}, semantic: false, reason: "query_embedding_unavailable" }
   try {
     const rows: any[] = await Brand.aggregate([
       { $vectorSearch: {
@@ -567,11 +569,12 @@ export async function searchBrandKnowledge(query: string, limit = 80, userId?: s
     ])
     const scores: Record<string, number> = {}
     for (const row of rows) scores[String(row._id)] = Number(row.score) || 0
-    return { scores, semantic: Object.keys(scores).length > 0 }
+    const semantic = Object.keys(scores).length > 0
+    return { scores, semantic, reason: semantic ? "vector_matches_found" : "no_vector_matches" }
   } catch {
     // Atlas Vector Search is optional; the Manager falls back to matching
     // explicit search terms against directory text while the index is absent.
     console.warn("[brandAiContext] Atlas brand vector search unavailable; using explicit query-term matching")
-    return { scores: {}, semantic: false }
+    return { scores: {}, semantic: false, reason: "atlas_vector_search_failed" }
   }
 }

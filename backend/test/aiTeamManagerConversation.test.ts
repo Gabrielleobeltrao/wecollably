@@ -43,8 +43,8 @@ test("Responses Hub is the default native Registry function-call path", async ()
     requests.push(body)
     if (requests.length === 1) return new Response(JSON.stringify({ output: [
       { type: "tool_search_call", execution: "server", call_id: null, status: "completed", arguments: { paths: ["brands"] } },
-      { type: "tool_search_output", execution: "server", call_id: null, status: "completed", tools: [{ type: "function", name: "hub_route_find_brands" }] },
-      { type: "function_call", name: "hub_route_find_brands", call_id: "route-1", arguments: JSON.stringify({
+      { type: "tool_search_output", execution: "server", call_id: null, status: "completed", tools: [{ type: "function", name: "hub_capability_find_brands" }] },
+      { type: "function_call", name: "hub_capability_find_brands", call_id: "route-1", arguments: JSON.stringify({
         turnIntent: "query", workflowTaskDecision: "start_new", workflowResumeTaskId: "", scopeDecision: "not_applicable",
         scopeHelpTargetType: "none", scopeHelpTargetCollabId: "", scopeHelpTargetPath: "", hubTaskMemoryJson: "{}",
         creatorMemoryUpdatesJson: "[]", searchTerms: ["skincare"], brandCategories: ["skincare"], brandResultLimit: 0,
@@ -78,8 +78,8 @@ test("Responses Hub is the default native Registry function-call path", async ()
     assert.equal(requests[0].tool_choice, "auto")
     assert.equal(requests[0].tools[0].type, "tool_search")
     const deferredRouteTools = requests[0].tools.flatMap((tool: any) => tool.type === "namespace" ? tool.tools : [tool])
-    assert.ok(deferredRouteTools.some((tool: any) => tool.name === "hub_route_find_brands" && tool.defer_loading === true))
-    const inboxTool = deferredRouteTools.find((tool: any) => tool.name === "hub_route_inbox_request")
+    assert.ok(deferredRouteTools.some((tool: any) => tool.name === "hub_capability_find_brands" && tool.defer_loading === true))
+    const inboxTool = deferredRouteTools.find((tool: any) => tool.name === "hub_capability_inbox_request")
     assert.ok(inboxTool)
     assert.equal(inboxTool.parameters.properties.inboxOperation.enum.includes("delete_permanently"), false)
     assert.equal(requests[0].reasoning.effort, "low")
@@ -97,8 +97,8 @@ test("a post-handler model failure returns the persisted handler receipt and all
   const fetchImpl: typeof fetch = async () => {
     requests += 1
     if (requests === 1) return new Response(JSON.stringify({ output: [
-      { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: "hub_route_recommend_brands" }] },
-      { type: "function_call", name: "hub_route_recommend_brands", call_id: "recommend-1", arguments: JSON.stringify({
+      { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: "hub_capability_recommend_brands" }] },
+      { type: "function_call", name: "hub_capability_recommend_brands", call_id: "recommend-1", arguments: JSON.stringify({
         turnIntent: "query", workflowTaskDecision: "start_new", workflowResumeTaskId: "", scopeDecision: "not_applicable",
         scopeHelpTargetType: "none", scopeHelpTargetCollabId: "", scopeHelpTargetPath: "", hubTaskMemoryJson: "{}",
         creatorMemoryUpdatesJson: "[]", brandCategories: [], excludePreviouslyContacted: true, brandResultLimit: 5,
@@ -189,25 +189,26 @@ function responseForRoute(routeName: string, requestedArgs: Record<string, unkno
   return { fetchImpl, get calls() { return callCount } }
 }
 
-test("Responses Hub recovers a query that its own tool choice misroutes as sending", async () => {
-  const userTurn = "Antes disso, você acha que marcas de skincare costumam trabalhar com creators pequenos?"
-  const fixture = responseForRoute("hub_route_send_brand_email", {
-    turnIntent: "query", workflowTaskDecision: "continue_current", brandNames: ["Aster"],
-  }, ["I will send the pitch.", "Sim. Isso varia por marca e não garante uma parceria paga."])
+test("Responses Hub answers a side question without invoking the pending operational capability", async () => {
+  const userTurn = "Antes disso, você acha que marcas costumam trabalhar com creators pequenos?"
+  let calls = 0
+  const fetchImpl: typeof fetch = async () => {
+    calls += 1
+    return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "Sim, algumas marcas trabalham com creators menores, mas isso varia por campanha." }] }], usage: { input_tokens: 34, output_tokens: 11 } }), { status: 200 })
+  }
   const result = await createResponsesHubTurn(
     { _id: "000000000000000000000001", plan: "max", role: "Creator" }, userTurn,
     { collabId: null, messages: [{ role: "assistant", content: "Quer que eu envie para as duas marcas?" }], activeWorkflow: { taskId: "outreach-task-1", status: "awaiting_confirmation", domain: "brand_outreach", action: "send_brand_email", objective: "Enviar pitch" }, pendingActions: [], workflowTasks: [] },
-    settings, false, false, false, [], "", { creatorMemory: [], responsesFetch: fixture.fetchImpl, skipResponsesUsageCharge: true },
+    settings, false, false, false, [], "", { creatorMemory: [], responsesFetch: fetchImpl, skipResponsesUsageCharge: true },
   )
   assert.equal(result.value.action, "answer")
-  assert.match(result.value.response, /varia por marca/)
-  assert.equal(result.totalTokens, 80 + 25 + 40 + 12 + 40 + 12)
-  assert.equal(fixture.calls, 3)
+  assert.match(result.value.response, /varia por campanha/)
+  assert.equal(calls, 1)
 })
 
 test("Responses Hub routes inbox filters as read tools without resuming an unrelated task", async () => {
   const currentRequest = "Você consegue filtrar minha inbox para mostrar só mensagens recebidas e não lidas desta semana?"
-  const fixture = responseForRoute("hub_route_inbox_request", {
+  const fixture = responseForRoute("hub_capability_inbox_request", {
     turnIntent: "query", workflowTaskDecision: "start_new", inboxOperation: "filter",
     inboxDirection: "received", inboxUnreadOnly: true, inboxDateFrom: "2026-12-21",
   }, ["Filtrei a inbox para mensagens recebidas e não lidas desta semana."])
@@ -224,7 +225,7 @@ test("Responses Hub routes inbox filters as read tools without resuming an unrel
 
 test("Responses Hub preserves a direct answer to a live recipient interaction", async () => {
   const currentRequest = "Use os dois contatos que você mostrou e o template inicial que escolhemos."
-  const fixture = responseForRoute("hub_route_send_brand_email", {
+  const fixture = responseForRoute("hub_capability_send_brand_email", {
     turnIntent: "pending_reply", workflowTaskDecision: "continue_current", brandNames: ["Aster"],
     templateName: "Initial", usePreviousBrandResults: true,
   }, ["Vou preparar a prévia para os dois contatos. Nenhum envio foi realizado."])

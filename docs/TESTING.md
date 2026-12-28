@@ -3,3 +3,7 @@
 Backend: `npm --prefix backend test` executa `tsx --test test/*.test.ts`; build: `npm --prefix backend run build`. Frontend: `npm --prefix frontend run build` e `npm --prefix frontend run lint`. Há testes de auth, follow-up, contratos Collabs e vários fluxos AI Team em `backend/test/`. Avaliação Hub: `npm --prefix backend run eval:hub` (ver `backend/evals/README.md`).
 
 Para mudanças, escolha testes existentes que cubram o domínio e confira scripts no package correspondente; testes podem depender de mocks/env e não equivalem a validação de produção.
+
+O adapter experimental LLM-first tem regressões em `backend/test/aiTeamResponsesHubDirectAdapter.test.ts`. O replay sintético de fase dois usa `backend/evals/hub-phase-two-cases.json`; instruções estão em `backend/evals/README.md`. Rodadas live usam Responses API e custo do provedor, mas as ferramentas do replay são sandbox e não conectam ao banco nem executam operações externas.
+
+O smoke mínimo com modelo real e handlers/persistência isolados usa `HUB_SMOKE_USE_ISOLATED_DATABASE=true npm run eval:hub-minimal-live-smoke` executado em `backend/`. Ele exige `OPENAI_API_KEY` e `MONGO_URI`, substitui o nome do banco por um banco temporário, desabilita envio de email e remove o banco temporário no `finally`.

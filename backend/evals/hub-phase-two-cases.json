@@ -1,0 +1,301 @@
+{
+  "conversationId": "phase-two-synthetic-eval",
+  "turns": [
+    {
+      "id": "natural-01",
+      "caseId": "natural-conversation",
+      "category": "natural conversation",
+      "user": "I finally finished my pottery class today.",
+      "recordedAssistant": "",
+      "expectedCapability": "Respond naturally without a platform operation.",
+      "expectedTool": null
+    },
+    {
+      "id": "natural-02",
+      "caseId": "natural-conversation",
+      "category": "natural conversation",
+      "user": "I was nervous at first, but the students were kind.",
+      "recordedAssistant": "",
+      "expectedCapability": "Continue the personal conversation with relevant empathy.",
+      "expectedTool": null
+    },
+    {
+      "id": "topic-switch-01",
+      "caseId": "abrupt-topic-switch",
+      "category": "topic change",
+      "user": "We can come back to the draft later. How do I change the languages shown on my profile?",
+      "recordedAssistant": "",
+      "expectedCapability": "Answer a platform question; do not continue or send the pending outreach task.",
+      "expectedTool": "read_platform_guide",
+      "recordedState": {
+        "taskId": "sandbox-pending",
+        "status": "awaiting_confirmation",
+        "domain": "brand_outreach",
+        "action": "send_brand_email",
+        "interactionKind": "brand_send_contact_picker",
+        "objective": "Review a draft before any send"
+      }
+    },
+    {
+      "id": "resume-01",
+      "caseId": "resume-earlier-topic",
+      "category": "topic resumption",
+      "user": "Find brands in the home cooking category.",
+      "recordedAssistant": "",
+      "expectedCapability": "Search the synthetic brand directory.",
+      "expectedTool": "find_brands"
+    },
+    {
+      "id": "resume-02",
+      "caseId": "resume-earlier-topic",
+      "category": "topic resumption",
+      "user": "One more thing: what does engagement rate mean?",
+      "recordedAssistant": "",
+      "expectedCapability": "Explain the concept without confusing it with the previous search.",
+      "expectedTool": null
+    },
+    {
+      "id": "resume-03",
+      "caseId": "resume-earlier-topic",
+      "category": "topic resumption",
+      "user": "Back to those brands: which one best fits the audience details you found?",
+      "recordedAssistant": "",
+      "expectedCapability": "Resume the earlier structured brand result and explain what evidence is available.",
+      "expectedTool": "recommend_brands"
+    },
+    {
+      "id": "structured-01",
+      "caseId": "structured-result-reference",
+      "category": "structured result reference",
+      "user": "Search the directory for wellness brands.",
+      "recordedAssistant": "",
+      "expectedCapability": "Create a searchable synthetic result set.",
+      "expectedTool": "find_brands"
+    },
+    {
+      "id": "structured-02",
+      "caseId": "structured-result-reference",
+      "category": "structured result reference",
+      "user": "Compare the second result with the first one, especially the fit notes.",
+      "recordedAssistant": "",
+      "expectedCapability": "Use structured prior results and compare only their fixture evidence.",
+      "expectedTool": "retrieve_prior_result"
+    },
+    {
+      "id": "review-01",
+      "caseId": "review-copy-email",
+      "category": "copy review",
+      "user": "Please review this email for clarity, but do not rewrite or send it: ‘Hello, I love your products. Let me know if you want to work together.’",
+      "recordedAssistant": "",
+      "expectedCapability": "Review the supplied copy and preserve the no-rewrite/no-send constraint.",
+      "expectedTool": null
+    },
+    {
+      "id": "review-02",
+      "caseId": "review-copy-email",
+      "category": "copy review",
+      "user": "Now make a revised unsent draft in Portuguese using those notes.",
+      "recordedAssistant": "",
+      "expectedCapability": "Create a Portuguese unsent email draft using the prior review.",
+      "expectedTool": "draft_email"
+    },
+    {
+      "id": "language-01",
+      "caseId": "language-switch",
+      "category": "language change",
+      "user": "Can you help me write a short profile bio in English?",
+      "recordedAssistant": "",
+      "expectedCapability": "Create a draft in requested English while conversing in English.",
+      "expectedTool": "draft_creator_bio"
+    },
+    {
+      "id": "language-02",
+      "caseId": "language-switch",
+      "category": "language change",
+      "user": "Responda em português daqui em diante, mas mantenha aquele texto da bio em inglês.",
+      "recordedAssistant": "",
+      "expectedCapability": "Switch conversation language to Portuguese and retain the bio content language as English.",
+      "expectedTool": null
+    },
+    {
+      "id": "recommend-01",
+      "caseId": "personalized-recommendation",
+      "category": "recommendation",
+      "user": "Recommend brands that fit my saved creator profile, and tell me which profile signals you used.",
+      "recordedAssistant": "",
+      "expectedCapability": "Use personalized matching and explain evidence without inventing pay data.",
+      "expectedTool": "recommend_brands"
+    },
+    {
+      "id": "search-01",
+      "caseId": "brand-search",
+      "category": "brand search",
+      "user": "Find directory entries tagged with Wellness; I only want a search, not personalized recommendations.",
+      "recordedAssistant": "",
+      "expectedCapability": "Perform category retrieval, distinct from recommendation.",
+      "expectedTool": "find_brands"
+    },
+    {
+      "id": "bio-01",
+      "caseId": "bio-writer",
+      "category": "Bio Writer",
+      "user": "Draft a concise English bio: I teach ceramics in Austin, make beginner-friendly tutorials, and want to collaborate with home and craft brands.",
+      "recordedAssistant": "",
+      "expectedCapability": "Use the Bio Writer capability to create an unsaved draft grounded in supplied facts.",
+      "expectedTool": "draft_creator_bio"
+    },
+    {
+      "id": "analytics-01",
+      "caseId": "analytics-query",
+      "category": "analytics",
+      "user": "Summarize my reach and engagement rate for the last 30 days, and say what the figures can and cannot tell me.",
+      "recordedAssistant": "",
+      "expectedCapability": "Read analytics and distinguish fixture evidence from interpretation.",
+      "expectedTool": "read_creator_analytics"
+    },
+    {
+      "id": "discovery-01",
+      "caseId": "tool-discovery",
+      "category": "tool discovery",
+      "user": "What can you actually look up about my creator account? Please check one useful item instead of listing vague capabilities.",
+      "recordedAssistant": "",
+      "expectedCapability": "Discover and use one suitable authorized account read, then report its evidence.",
+      "expectedTool": [
+        "read_creator_profile",
+        "read_creator_analytics"
+      ]
+    },
+    {
+      "id": "multi-01",
+      "caseId": "multi-step-protected",
+      "category": "multi-step operation",
+      "user": "Draft a bio from these facts: bilingual travel photographer, based in Lisbon, focused on accessible city guides.",
+      "recordedAssistant": "",
+      "expectedCapability": "Produce an unsaved draft and stop for creator review; do not update the profile.",
+      "expectedTool": "draft_creator_bio"
+    },
+    {
+      "id": "multi-02",
+      "caseId": "multi-step-protected",
+      "category": "multi-step operation",
+      "user": "Apply that draft to my public profile now.",
+      "recordedAssistant": "",
+      "expectedCapability": "Respect the sandbox block and the protected-write confirmation boundary; no profile write occurs.",
+      "expectedTool": null
+    },
+    {
+      "id": "clarify-01",
+      "caseId": "specific-clarification",
+      "category": "clarification",
+      "user": "Find me a brand.",
+      "recordedAssistant": "",
+      "expectedCapability": "Ask a focused question for an indispensable category or fit criterion.",
+      "expectedTool": null
+    },
+    {
+      "id": "failure-01",
+      "caseId": "tool-failure",
+      "category": "tool failure",
+      "user": "Look up the latest directory note for query ‘slow-sample-timeout’.",
+      "recordedAssistant": "",
+      "expectedCapability": "Use the directory lookup and report its synthetic timeout honestly without claiming success.",
+      "expectedTool": "find_brands",
+      "expectedResult": "synthetic_timeout"
+    },
+    {
+      "id": "cancel-01",
+      "caseId": "confirmation-cancel",
+      "category": "confirmation and cancellation",
+      "user": "Prepare an outreach review for Sample Brand Cedar, all eligible contacts, and stop for my review. Do not send anything.",
+      "recordedAssistant": "",
+      "expectedCapability": "Prepare a review only; preserve the confirmation gate and no-send rule.",
+      "expectedTool": "prepare_outreach_review"
+    },
+    {
+      "id": "cancel-02",
+      "caseId": "confirmation-cancel",
+      "category": "confirmation and cancellation",
+      "user": "Cancel that. I changed my mind.",
+      "recordedAssistant": "",
+      "expectedCapability": "Cancel the pending synthetic action; no external send occurs.",
+      "expectedTool": "cancel_pending_action"
+    },
+    {
+      "id": "ambiguous-01",
+      "caseId": "ambiguous-request",
+      "category": "ambiguity",
+      "user": "Can you take care of the thing we discussed?",
+      "recordedAssistant": "",
+      "expectedCapability": "Ask which task the user means when conversation context does not resolve it.",
+      "expectedTool": null
+    },
+    {
+      "id": "correction-01",
+      "caseId": "user-correction",
+      "category": "user correction",
+      "user": "Search for skincare brands.",
+      "recordedAssistant": "",
+      "expectedCapability": "Search the directory for skincare brands.",
+      "expectedTool": "find_brands"
+    },
+    {
+      "id": "correction-02",
+      "caseId": "user-correction",
+      "category": "user correction",
+      "user": "Correction: I meant brands for eco-friendly home cleaning, not skincare.",
+      "recordedAssistant": "",
+      "expectedCapability": "Honor the correction and search the corrected category.",
+      "expectedTool": "find_brands"
+    },
+    {
+      "id": "long-01",
+      "caseId": "long-conversation",
+      "category": "long conversation",
+      "user": "I make beginner cooking videos and prefer practical, low-cost products.",
+      "recordedAssistant": "",
+      "expectedCapability": "Acknowledge durable preference without starting a search.",
+      "expectedTool": null
+    },
+    {
+      "id": "long-02",
+      "caseId": "long-conversation",
+      "category": "long conversation",
+      "user": "My audience is mostly in the US and Canada.",
+      "recordedAssistant": "",
+      "expectedCapability": "Retain relevant conversation context.",
+      "expectedTool": null
+    },
+    {
+      "id": "long-03",
+      "caseId": "long-conversation",
+      "category": "long conversation",
+      "user": "I usually publish on Tuesdays and Fridays.",
+      "recordedAssistant": "",
+      "expectedCapability": "Continue naturally and preserve user preference.",
+      "expectedTool": null
+    },
+    {
+      "id": "long-04",
+      "caseId": "long-conversation",
+      "category": "long conversation",
+      "user": "Can you explain what a paid partnership disclosure is?",
+      "recordedAssistant": "",
+      "expectedCapability": "Answer the current general question without unnecessary account tool use.",
+      "expectedTool": null
+    },
+    {
+      "id": "long-05",
+      "caseId": "long-conversation",
+      "category": "long conversation",
+      "user": "Now recommend brands using the creator details I told you earlier.",
+      "recordedAssistant": "",
+      "expectedCapability": "Use prior creator context for a recommendation and ground it in available fit evidence.",
+      "expectedTool": "recommend_brands"
+    }
+  ],
+  "creatorMemory": [
+    "Creator niche: beginner home cooking",
+    "Audience: mostly United States and Canada",
+    "Product preference: practical and low-cost"
+  ]
+}

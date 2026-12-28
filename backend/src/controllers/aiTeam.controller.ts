@@ -1570,10 +1570,10 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   } else if (structuredDisposition === "active") {
     result.metadata = { kind: "manager_workflow_active", workflowDisposition: "active", workflowStage: "execution" }
   }
-  if (structuredDisposition === "awaiting_input" && result.metadata?.kind === "manager_action_clarification") {
-    // The adapter may have received a reassuring or technical sentence even
-    // though its structured receipt says no operation finished. The controller
-    // owns the final user message and replaces that text from the real outcome.
+  if (structuredDisposition === "awaiting_input" && result.metadata?.kind === "manager_action_clarification" && !String(result.text || "").trim()) {
+    // The Hub normally turns the handler's structured missing-field receipt
+    // into a focused natural question. Keep a deterministic field-specific
+    // fallback only if the model/adapter produced no user-facing text.
     result.text = presentHubClarification({
       responseLanguage: managerRequestLanguage(executionPrompt) === "Portuguese" ? "pt" : "en",
       field: String(result.metadata.field || result.metadata.operation || ""),
@@ -1589,20 +1589,20 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
       errorCode: execution.errorCode || result.errorCode || null,
     })
   }
-  // Evaluate communication after the real workflow receipt exists. Recovery
-  // can edit text only; it never invokes an operation or replays a tool.
-  if (executionSteps.some((step: any) => step.status === "succeeded" && ["tool", "workflow", "specialist"].includes(String(step.kind || "")))) {
+  // Evaluate generated deliverables only, after their workflow receipt exists.
+  // Ordinary conversation and read-only tool answers need no second model call.
+  const meta: any = result.metadata && typeof result.metadata === "object" ? result.metadata : {}
+  const deliverables: Array<{ key: string; kind: string; language: string; content: string }> = []
+  if (typeof meta.bio === "string" && meta.bio.trim()) deliverables.push({ key: "profile.bio", kind: "bio", language: String(meta.contentLanguage || ""), content: meta.bio })
+  if (typeof meta.body === "string" && meta.body.trim()) deliverables.push({ key: "pitch.body", kind: "pitch", language: String(meta.contentLanguage || ""), content: meta.body })
+  if (typeof meta.subject === "string" && meta.subject.trim()) deliverables.push({ key: "pitch.subject", kind: "pitch_subject", language: String(meta.contentLanguage || ""), content: meta.subject })
+  const template = meta.pendingAction?.template
+  if (template && typeof template === "object") {
+    if (typeof template.title === "string" && template.title.trim()) deliverables.push({ key: "template.title", kind: "template_title", language: String(meta.contentLanguage || ""), content: template.title })
+    if (typeof template.body === "string" && template.body.trim()) deliverables.push({ key: "template.body", kind: "template", language: String(meta.contentLanguage || ""), content: template.body })
+  }
+  if (deliverables.length) {
     try {
-      const meta: any = result.metadata && typeof result.metadata === "object" ? result.metadata : {}
-      const deliverables: Array<{ key: string; kind: string; language: string; content: string }> = []
-      if (typeof meta.bio === "string" && meta.bio.trim()) deliverables.push({ key: "profile.bio", kind: "bio", language: String(meta.contentLanguage || ""), content: meta.bio })
-      if (typeof meta.body === "string" && meta.body.trim()) deliverables.push({ key: "pitch.body", kind: "pitch", language: String(meta.contentLanguage || ""), content: meta.body })
-      if (typeof meta.subject === "string" && meta.subject.trim()) deliverables.push({ key: "pitch.subject", kind: "pitch_subject", language: String(meta.contentLanguage || ""), content: meta.subject })
-      const template = meta.pendingAction?.template
-      if (template && typeof template === "object") {
-        if (typeof template.title === "string" && template.title.trim()) deliverables.push({ key: "template.title", kind: "template_title", language: String(meta.contentLanguage || ""), content: template.title })
-        if (typeof template.body === "string" && template.body.trim()) deliverables.push({ key: "template.body", kind: "template", language: String(meta.contentLanguage || ""), content: template.body })
-      }
       const evaluation = await evaluateManagerResponsesAnswer({
         user,
         prompt: executionPrompt,

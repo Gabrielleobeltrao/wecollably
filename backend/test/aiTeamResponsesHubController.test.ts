@@ -83,7 +83,7 @@ test("controller → Responses Hub → account handler persists one real handler
       if (Array.isArray(body.input) && hubCalls === 0) {
         hubCalls += 1
         const route = body.tools.flatMap((item: any) => item.type === "namespace" ? item.tools : [item])
-          .find((item: any) => item.name === "hub_route_account_request")
+          .find((item: any) => item.name === "hub_capability_account_request")
         assert.ok(route, "account Registry route is available to the Hub")
         const args: Record<string, any> = {}
         const defaultValue = (schema: any): any => {
@@ -104,8 +104,8 @@ test("controller → Responses Hub → account handler persists one real handler
           responseLanguage: "en", accountOperation: "read_plan", accountFields: ["plan"],
         })
         return new Response(JSON.stringify({ output: [
-          { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: "hub_route_account_request" }] },
-          { type: "function_call", name: "hub_route_account_request", call_id: "account-plan-1", arguments: JSON.stringify(args) },
+          { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: "hub_capability_account_request" }] },
+          { type: "function_call", name: "hub_capability_account_request", call_id: "account-plan-1", arguments: JSON.stringify(args) },
         ], usage: { input_tokens: 70, output_tokens: 24 } }), { status: 200 })
       }
       if (Array.isArray(body.input)) {
@@ -132,14 +132,14 @@ test("controller → Responses Hub → account handler persists one real handler
     assert.equal(responseBody.message.metadata.kind, "account_plan_answer")
     assert.equal(responseBody.execution.routedAction, "account_request")
     assert.equal(responseBody.execution.status, "succeeded")
-    assert.equal(responseBody.execution.inputTokens, 120)
-    assert.equal(responseBody.execution.outputTokens, 37)
+    assert.equal(responseBody.execution.inputTokens, 100)
+    assert.equal(responseBody.execution.outputTokens, 32)
     assert.equal(conversation.messages.length, 2)
     assert.equal(conversation.activeWorkflow.status, "completed")
     assert.ok(conversationSaves >= 2, "user message and final workflow receipt are persisted")
     assert.ok(executionSaves >= 2, "handler and final Hub token usage are persisted")
     assert.equal(hubCalls, 2, "Hub routed, read the handler result, and finalized the conversation")
-    assert.equal(apiCalls, 3, "Hub loop and content evaluator both ran")
+    assert.equal(apiCalls, 2, "the Hub finalized after reading the handler receipt without a second conversational review")
     const callsBeforeReplay = apiCalls
     let replayBody: any
     await sendCreatorManagerMessage(req, { status() { return this }, json(value: any) { replayBody = value; return this } } as any)

@@ -1,0 +1,132 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { buildLlmFirstHubContext, createLlmFirstResponsesHubTools, createPersistedConversationResultTool } from "../src/services/aiTeamManager.js"
+
+test("experimental direct capability schema omits model-authored route and intent sidecars", async () => {
+  let dispatched: any = null
+  const tools = createLlmFirstResponsesHubTools({
+    settings: { brandSearchEnabled: true }, conversation: { messages: [], pendingActions: [], workflowTasks: [] },
+    executeRoute: async (action, args, workflowId) => { dispatched = { action, args, workflowId }; return { ok: true } },
+  })
+  const tool = tools.find((item) => item.name === "hub_capability_find_brands")
+  assert.ok(tool)
+  const properties = tool.parameters.properties as Record<string, unknown>
+  assert.equal(Object.hasOwn(properties, "turnIntent"), false)
+  assert.equal(Object.hasOwn(properties, "workflowTaskDecision"), false)
+  await tool.execute({ searchTerms: ["home cooking"] })
+  assert.equal(dispatched.action, "find_brands")
+  assert.equal(dispatched.args.turnIntent, "query")
+  assert.equal(dispatched.args.workflowTaskDecision, "none")
+  assert.equal(dispatched.workflowId, "creator.brand.directory_search")
+})
+
+test("direct capability discovery preserves account feature gates", () => {
+  const tools = createLlmFirstResponsesHubTools({
+    settings: { brandSearchEnabled: false, brandPitchDraftEnabled: false, brandChatSendEnabled: false },
+    conversation: { messages: [], pendingActions: [], workflowTasks: [] },
+  })
+  assert.equal(tools.some((item) => item.name === "hub_capability_find_brands"), false)
+  assert.equal(tools.some((item) => item.name === "hub_capability_recommend_brands"), false)
+  assert.equal(tools.some((item) => item.name === "hub_capability_send_brand_email"), false)
+})
+
+test("direct capability adapter binds a matching pending action to its saved task", async () => {
+  let dispatched: any = null
+  const conversation = {
+    messages: [
+      { role: "assistant", content: "Confirm the reviewed action?", createdAt: new Date(), metadata: { kind: "brand_send_contact_picker", pendingActionId: "pending-1", workflowTaskId: "task-1" } },
+      { role: "user", content: "Yes, confirm." },
+    ],
+    pendingActions: [{ actionId: "pending-1", type: "brand_email_batch_send", status: "pending", workflowTaskId: "task-1" }],
+    activeWorkflow: { taskId: "task-1", pendingActionId: "pending-1", status: "awaiting_confirmation", action: "send_brand_email", interactionKind: "brand_send_contact_picker" },
+  }
+  const tools = createLlmFirstResponsesHubTools({
+    settings: { brandChatSendEnabled: true }, conversation,
+    executeRoute: async (action, args) => { dispatched = { action, args }; return { ok: true } },
+  })
+  const tool = tools.find((item) => item.name === "hub_capability_send_brand_email")
+  assert.ok(tool)
+  await tool.execute({ brandNames: ["Sample Brand Cedar"] })
+  assert.equal(dispatched.action, "send_brand_email")
+  assert.equal(dispatched.args.turnIntent, "pending_reply")
+  assert.equal(dispatched.args.workflowTaskDecision, "continue_current")
+  assert.equal(dispatched.args.workflowResumeTaskId, "task-1")
+})
+
+test("direct capability adapter ignores model-authored execution controls and memory updates", async () => {
+  let dispatched: any = null
+  const tools = createLlmFirstResponsesHubTools({
+    settings: { brandSearchEnabled: true }, conversation: { messages: [], pendingActions: [], workflowTasks: [] },
+    executeRoute: async (action, args) => { dispatched = { action, args }; return { ok: true } },
+  })
+  const tool = tools.find((item) => item.name === "hub_capability_find_brands")
+  assert.ok(tool)
+  await tool.execute({
+    searchTerms: ["ceramics"], turnIntent: "execute", workflowTaskDecision: "resume_paused",
+    workflowResumeTaskId: "foreign-task", creatorMemoryUpdatesJson: "spoofed-memory", hubTaskMemoryJson: "{}",
+  })
+  assert.equal(dispatched.args.turnIntent, "query")
+  assert.equal(dispatched.args.workflowTaskDecision, "none")
+  assert.equal(dispatched.args.workflowResumeTaskId, "")
+  assert.equal(dispatched.args.creatorMemoryUpdatesJson, "[]")
+  assert.equal(dispatched.args.hubTaskMemoryJson, "{}")
+})
+
+test("Bio Writer is exposed as its own Registry capability and dispatches the real specialist workflow", async () => {
+  let dispatched: any = null
+  const tools = createLlmFirstResponsesHubTools({
+    settings: {}, conversation: { messages: [], pendingActions: [], workflowTasks: [] },
+    executeRoute: async (action, args, workflowId) => { dispatched = { action, args, workflowId }; return { ok: true } },
+  })
+  const bio = tools.find((item) => item.name === "hub_capability_profile_bio_writer")
+  assert.ok(bio)
+  assert.equal(bio.workflowId, "creator.bio.draft")
+  await bio.execute({ objective: "A concise ceramics bio", requestedContentLanguage: "English", workflowResumeTaskId: "" })
+  assert.equal(dispatched.action, "account_request")
+  assert.equal(dispatched.workflowId, "creator.bio.draft")
+  assert.equal(dispatched.args.bioDraftRoute, "direct_specialist")
+  assert.equal(dispatched.args.accountManagerRoute, "direct_tool")
+  assert.equal(dispatched.args.requestedContentLanguage, "English")
+})
+
+test("direct capability can resume only a server-listed paused task", async () => {
+  let dispatched: any = null
+  const tools = createLlmFirstResponsesHubTools({
+    settings: { brandSearchEnabled: true },
+    conversation: { messages: [], pendingActions: [], workflowTasks: [{ taskId: "paused-task", status: "paused", action: "find_brands" }] },
+    executeRoute: async (action, args) => { dispatched = { action, args }; return { ok: true } },
+  })
+  const search = tools.find((item) => item.name === "hub_capability_find_brands")
+  assert.ok(search)
+  assert.deepEqual((search.parameters.properties as any).workflowResumeTaskId.enum, ["", "paused-task"])
+  await search.execute({ searchTerms: ["ceramics"], workflowResumeTaskId: "unowned-task" })
+  assert.equal(dispatched.args.workflowTaskDecision, "none")
+  assert.equal(dispatched.args.workflowResumeTaskId, "")
+  await search.execute({ searchTerms: ["ceramics"], workflowResumeTaskId: "paused-task" })
+  assert.equal(dispatched.args.workflowTaskDecision, "resume_paused")
+  assert.equal(dispatched.args.workflowResumeTaskId, "paused-task")
+})
+
+test("persisted structured result retrieval is conversation scoped and returns sanitized metadata", async () => {
+  const messages = [{ _id: "saved-result-1", role: "assistant", content: "Found Cedar.", metadata: { kind: "brand_recommendations", emails: ["private@example.test"], brands: ["Cedar"] } }]
+  const tool = createPersistedConversationResultTool({ messages })
+  const found: any = await tool.execute({ reference: "saved-result-1" })
+  const missing: any = await tool.execute({ reference: "other-conversation-result" })
+  assert.equal(found.ok, true)
+  assert.equal(found.metadata.kind, "brand_recommendations")
+  assert.deepEqual(found.metadata.brands, ["Cedar"])
+  assert.equal(JSON.stringify(found).includes("private@example.test"), false)
+  assert.deepEqual(missing, { ok: false, error: "conversation_result_not_found" })
+})
+
+test("LLM-first context preserves complete recent turns and structured result references", () => {
+  const message = { _id: "result-1", role: "assistant", content: "A saved draft summary", createdAt: new Date(), metadata: { kind: "email_draft_created", workflowTaskId: "task-1" } }
+  const longContent = "A complete assistant response. ".repeat(100)
+  const context = JSON.parse(buildLlmFirstHubContext({
+    prompt: "Can you revise that saved draft?", conversation: { messages: [message, { role: "assistant", content: longContent }], activeWorkflow: null },
+    creatorMemory: [{ key: "niche", category: "preference", value: "ceramics", confidence: 1 }], platformKnowledge: [], scopeGuardReason: "",
+  }))
+  assert.equal(context.recentConversation[1].content, longContent)
+  assert.equal(context.persistentCreatorMemory[0].value, "ceramics")
+  assert.equal(context.previousStructuredResults[0].reference, "result-1")
+})
