@@ -37,6 +37,7 @@ import { creatorVisibleBrandFilter } from "../lib/brandVisibility.js"
 import { processDueBrandDiscoveryWorkflows } from "../services/brandDiscoveryWorkflow.js"
 import { listBrandIntelligence } from "../services/brandIntelligence.js"
 import { sendPushOnce } from "../services/webPush.js"
+import { listAiTeamCapabilityDefinitions, listAiTeamWorkflowDefinitions } from "../services/aiTeamWorkflowRegistry.js"
 
 const MINUTE = 60_000
 const CATEGORIES_LIMIT = 40
@@ -1523,7 +1524,16 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   if (result.metadata && typeof result.metadata === "object") {
     if (!result.metadata.workflowDisposition) result.metadata.workflowDisposition = structuredDisposition
   } else if (structuredDisposition === "awaiting_input") {
-    result.metadata = { kind: "manager_action_clarification", workflowDisposition: "awaiting_input", workflowStage: "details" }
+    result.metadata = {
+      kind: "manager_action_clarification",
+      workflowDisposition: "awaiting_input",
+      workflowStage: "details",
+      workflowDomain: String(
+        execution.workflowTaskDecision === "start_new" || execution.workflowTaskDecision === "none"
+          ? ""
+          : previousWorkflow?.domain || "account",
+      ).slice(0, 60) || "account",
+    }
     result.text = "I need one more detail before I can run that workflow. No changes or messages were sent."
   } else if (structuredDisposition === "active") {
     result.metadata = { kind: "manager_workflow_active", workflowDisposition: "active", workflowStage: "execution" }
@@ -1772,6 +1782,7 @@ export async function getAdminAiTeamCatalog(_req: Request, res: Response) {
   return res.json({
     generatedAt: new Date().toISOString(),
     organization: { generalManagerId: "general-manager", managerHandoffAgentIds: AI_MANAGER_HANDOFF_AGENT_IDS, departments: AI_TEAM_DEPARTMENTS },
+    workflowRegistry: { scope: "creator", workflows: listAiTeamWorkflowDefinitions(), capabilities: listAiTeamCapabilityDefinitions() },
     agents, tools, automations,
     totalConfiguredExecutions: executionCount,
     lastExecutionAt: latestExecution?.createdAt || null,

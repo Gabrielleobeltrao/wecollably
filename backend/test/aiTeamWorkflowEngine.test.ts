@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { runAiTeamRegisteredWorkflow } from "../src/services/aiTeamWorkflowEngine.js"
-import { getAiTeamWorkflowDefinition, listAiTeamWorkflowDefinitions, validateAiTeamWorkflowRegistry } from "../src/services/aiTeamWorkflowRegistry.js"
+import { runAiTeamRegisteredDomainHandler, runAiTeamRegisteredWorkflow } from "../src/services/aiTeamWorkflowEngine.js"
+import { getAiTeamWorkflowDefinition, getAiTeamWorkflowForManagerAction, listAiTeamCapabilityDefinitions, listAiTeamWorkflowDefinitions, validateAiTeamWorkflowRegistry } from "../src/services/aiTeamWorkflowRegistry.js"
 import type { AiTeamToolResult, AiTeamTypedTool } from "../src/services/aiTeamAgentLoop.js"
 
 test("workflow registry declares unique steps and valid deterministic edges", () => {
@@ -11,6 +11,99 @@ test("workflow registry declares unique steps and valid deterministic edges", ()
   assert.deepEqual(bio.steps.map((step) => step.id), ["read_creator_profile_for_bio", "write_profile_bio"])
   assert.deepEqual(bio.steps[0]?.next, ["write_profile_bio"])
   assert.deepEqual(bio.completion, ["user_confirmation"])
+  assert.equal(getAiTeamWorkflowForManagerAction("find_brands")?.id, "creator.brand.directory_search")
+  assert.equal(getAiTeamWorkflowForManagerAction("recommend_brands")?.id, "creator.brand.recommendations")
+  assert.notEqual(getAiTeamWorkflowForManagerAction("find_brands")?.id, getAiTeamWorkflowForManagerAction("recommend_brands")?.id)
+})
+
+test("creator capability inventory is complete, classified, and cannot expose manual or pending work", () => {
+  assert.deepEqual(validateAiTeamWorkflowRegistry(), [])
+  const capabilities = listAiTeamCapabilityDefinitions()
+  const byId = new Map(capabilities.map((item) => [item.id, item]))
+  assert.ok(capabilities.length >= 75, "the catalog must cover the supplied creator capability inventory")
+  for (const id of [
+    "creator.brand.search", "creator.brand.recommendations", "creator.brand.campaign_application",
+    "creator.email.attachments", "creator.followup.schedule", "creator.inbox.delete",
+    "creator.opportunity.negotiate", "creator.signature.insert", "creator.profile.photo",
+    "creator.social.connect", "creator.portfolio.reorder", "creator.affiliate.payout",
+    "creator.billing.portal", "creator.workflow.handoff", "creator.task.cancel",
+  ]) assert.ok(byId.has(id), `missing capability ${id}`)
+  for (const item of capabilities) {
+    assert.ok(item.permission.length > 0, `${item.id} must name its permission contract`)
+    assert.ok(item.note.length > 0, `${item.id} must state actual support boundaries`)
+    if (item.status === "implemented") {
+      assert.ok(item.workflowId, `${item.id} is implemented and must resolve to a registered workflow`)
+      assert.ok(listAiTeamWorkflowDefinitions().some((workflow) => workflow.id === item.workflowId))
+    }
+    if (item.status === "manual" || item.status === "pending") {
+      assert.equal(item.workflowId, null, `${item.id} must not be exposed as an executable workflow`)
+      assert.notEqual(item.confirmation, "none", `${item.id} must state why it is manual/pending`)
+    }
+  }
+})
+
+test("registered engine rejects an intermediate success that does not satisfy workflow completion", async () => {
+  const calls: string[] = []
+  const read: AiTeamTypedTool<{ profile?: string }> = {
+    name: "read_creator_profile_for_bio", permission: "creator.profile.read", idempotencyKey: () => null,
+    execute: async (state) => { calls.push("read"); state.profile = "facts"; return { disposition: "completed" } },
+  }
+  const write: AiTeamTypedTool<{ profile?: string }> = {
+    name: "write_profile_bio", permission: "creator.profile.bio.draft", idempotencyKey: () => null,
+    execute: async () => { calls.push("write"); return { disposition: "awaiting_confirmation", value: { draft: "draft" } } },
+  }
+  const result = await runAiTeamRegisteredWorkflow({
+    workflowId: "creator.bio.draft", initialStep: read.name, state: {},
+    tools: new Map([[read.name, read], [write.name, write]]), canRun: () => true, maxSteps: 2,
+  })
+  assert.equal(result.disposition, "failed")
+  assert.equal((result.steps[0]?.value as any).reason, "intermediate_workflow_step_cannot_complete")
+  assert.deepEqual(calls, ["read"], "the workflow must not advance after an invalid terminal disposition")
+})
+
+test("registered engine requires completion conditions declared by the selected workflow", async () => {
+  const writer: AiTeamTypedTool<null> = {
+    name: "write_profile_bio", permission: "creator.profile.bio.draft", idempotencyKey: () => null,
+    execute: async () => ({ disposition: "completed", value: { draft: "draft" } }),
+  }
+  const result = await runAiTeamRegisteredWorkflow({
+    workflowId: "creator.bio.draft", initialStep: writer.name, state: null,
+    tools: new Map([
+      ["read_creator_profile_for_bio", {
+        name: "read_creator_profile_for_bio", permission: "creator.profile.read", idempotencyKey: () => null,
+        execute: async () => ({ disposition: "continue", nextTool: "write_profile_bio" }),
+      } as AiTeamTypedTool<null>],
+      [writer.name, writer],
+    ]), canRun: () => true,
+  })
+  assert.equal(result.disposition, "failed")
+  assert.equal((result.steps[0]?.value as any).reason, "workflow_completion_condition_not_registered")
+})
+
+test("tool_result completion requires a structured tool value", async () => {
+  const apply: AiTeamTypedTool<null> = {
+    name: "creator_account_workflow", permission: "creator.account_request", idempotencyKey: () => null,
+    execute: async () => ({ disposition: "completed" }),
+  }
+  const result = await runAiTeamRegisteredWorkflow({
+    workflowId: "creator.bio.apply", initialStep: apply.name, state: null,
+    tools: new Map([[apply.name, apply]]), canRun: () => true,
+  })
+  assert.equal(result.disposition, "failed")
+  assert.equal((result.steps[0]?.value as any).reason, "workflow_tool_result_missing")
+})
+
+test("generic handler clarification persists the registry domain", async () => {
+  const result = await runAiTeamRegisteredDomainHandler({
+    workflowId: "creator.brand.outreach",
+    name: "creator_brand_outreach_workflow",
+    permission: "brand_chat_send",
+    action: "send_brand_email",
+    execute: async () => ({ text: "Which template should I use?", execution: { status: "succeeded", steps: [] }, metadata: null }),
+  })
+  assert.equal(result.metadata?.kind, "manager_action_clarification")
+  assert.equal(result.metadata?.workflowDomain, "brand_outreach")
+  assert.equal(result.metadata?.workflowDisposition, "awaiting_input")
 })
 
 test("registered workflow advances through allowed tool results then pauses at confirmation", async () => {
@@ -35,7 +128,7 @@ test("registered workflow advances through allowed tool results then pauses at c
 
 test("registered workflow rejects undeclared transitions and permission substitutions", async () => {
   const invalidTransition: AiTeamTypedTool<null> = {
-    name: "search_brand_directory", permission: "creator.brand_search", idempotencyKey: () => null,
+    name: "recommend_profile_matched_brands", permission: "creator.brand_search", idempotencyKey: () => null,
     execute: async (): Promise<AiTeamToolResult> => ({ disposition: "continue", nextTool: "creator_brand_outreach_workflow" }),
   }
   const transition = await runAiTeamRegisteredWorkflow({
@@ -55,8 +148,8 @@ test("registered workflow rejects undeclared transitions and permission substitu
 test("new task requests cannot add implementation steps outside the registry", async () => {
   const extra: AiTeamTypedTool<null> = { name: "old_task_send", permission: "brand_chat_send", idempotencyKey: () => null, execute: async () => ({ disposition: "completed" }) }
   await assert.rejects(() => runAiTeamRegisteredWorkflow({
-    workflowId: "creator.brand.recommendations", initialStep: "search_brand_directory", state: null,
-    tools: new Map([["search_brand_directory", { ...extra, name: "search_brand_directory", permission: "creator.brand_search" }], [extra.name, extra]]),
+    workflowId: "creator.brand.recommendations", initialStep: "recommend_profile_matched_brands", state: null,
+    tools: new Map([["recommend_profile_matched_brands", { ...extra, name: "recommend_profile_matched_brands", permission: "creator.brand_search" }], [extra.name, extra]]),
     canRun: () => true,
   }), /not registered/)
 })

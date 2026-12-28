@@ -109,3 +109,35 @@ Os testes de `aiTeamWorkflowEngine.test.ts` validam integridade do catálogo, co
 O sistema já possui `AiTeamPlatformControl.managerChatEnabled` como kill switch global e `User.managerChatEnabledByAdmin` como controle por conta. Para rollback, o administrador pode desabilitar globalmente o Manager Chat; o mecanismo é global, não uma liberação percentual nem uma coorte. A aplicação faz bootstrap dos índices necessários antes de iniciar tráfego. Como não houve acesso ao Mongo de produção nesta validação, o release controlado exige conferir os índices efetivos e logs de startup no primeiro canário antes de ampliar tráfego.
 
 Os logs de execução acrescentados anteriormente continuam guardando resumo de ferramenta/erro, sem conteúdo de e-mail ou endereços; as alterações deste checkpoint não adicionam dados sensíveis a logs. O frontend não sofreu mudanças: o build verifica compilação dos seletores, enquanto validação visual/real de navegador não foi executada neste checkpoint.
+
+## Registry, seleção e conclusão de workflow (2026-12-27)
+
+- As ações semânticas do Manager resolvem via `managerActions` do Registry. Pergunta, recomendação e busca de diretório não são reescritas como ações de envio por overrides; somente o planner pode selecionar outreach com base na intenção atual e o handler existente continua exigindo revisão/confirmação.
+- Busca comum e recomendação personalizada estão separadas. Brand Discovery agendado e recomendação do Hub compartilham o matching de perfil/categorias e os sinais de Brand Intelligence; a consulta comum continua usando termos explícitos ou tags salvas. Nenhuma recomendação envia e-mail.
+- O Engine aplica as condições `completion`, exige resultado estruturado para `tool_result` e rejeita `completed` de uma etapa que tenha continuação declarada.
+- Perguntas genéricas emitidas por handlers levam `workflowDomain` do Registry até a transição persistida. Assim, uma clarificação de outreach permanece no domínio de outreach; quando a decisão é iniciar uma tarefa nova, a anterior não fornece esse domínio.
+- Testes cobrem resolução de ações do catálogo, completude de etapa, domínio da clarificação, retomada após pergunta paralela e mudança de assunto no fluxo HTTP real controller → Manager → inbox handler → persistência simulada. Serviços externos e persistência Mongo são simulados.
+
+## Matriz de capacidades Creator (2026-12-27)
+
+`aiTeamWorkflowRegistry.ts` agora mantém dois conjuntos distintos: workflows executáveis e um inventário de cobertura das capacidades Creator. Cada capability informa intenção/domínio, entradas, classe do efeito, permissão, confirmação, conclusão, estado de integração e nota verificável. `workflowId` só existe quando a capacidade aponta para um workflow do catálogo. Os registros `manual` e `pending` não podem apontar para workflow executável; capacidades `partial` indicam que há apenas uma parte do contrato ou uma rota especializada ainda fora do Engine. O endpoint administrativo `/api/ai-team/admin/catalog` inclui `workflowRegistry` com `scope: creator`; o planner não recebe essa lista como conjunto de ferramentas.
+
+| Domínio do inventário | Cobertura | Estado atual |
+| --- | ---: | --- |
+| Brand Discovery / Outreach (`creator.brand.*`) | 11 | 5 implementadas, 5 parciais, 1 manual |
+| E-mail (`creator.email.*`) | 4 | 1 implementada, 3 parciais |
+| Follow-ups (`creator.followup.*`) | 6 | 1 implementada, 5 parciais |
+| Inbox (`creator.inbox.*`) | 16 | 7 implementadas, 8 parciais, 1 pendente (forward) |
+| Opportunities (`creator.opportunity.*`) | 4 | 4 parciais; o Collab focado existe, ainda sem integração geral no Engine |
+| Templates (`creator.templates.*`) | 6 | 6 implementadas pelo handler existente |
+| Assinaturas (`creator.signature.*`) | 7 | 6 implementadas, 1 parcial (inserção em mensagem) |
+| Bio/perfil (`creator.bio.*`, `creator.profile.*`) | 8 | 6 implementadas, 2 manuais (upload de foto e preview público) |
+| Social/Featured Work (`creator.social.*`, `creator.portfolio.*`) | 10 | 5 implementadas, 3 parciais, 2 manuais |
+| Afiliados (`creator.affiliate.*`) | 6 | 5 parciais por existir especialista fora do Engine; saque permanece manual e não pode ser iniciado pelo agente |
+| Conta/planos/billing (`creator.account.*`, `creator.plan.*`, `creator.billing.*`) | 9 | 3 implementadas, 2 parciais, 4 manuais |
+| Workflows/tarefas (`creator.workflow.*`, `creator.task.*`) | 10 | 5 implementadas, 5 parciais |
+| **Total** | **97** | **45 implementadas, 41 parciais, 10 manuais e 1 pendente** |
+
+Os números descrevem o código e a integração do Hub, não apenas a existência de uma tela. “Manual” indica que uma operação autenticada/UI existente é o caminho de execução, sem ferramenta Hub. “Pendente” indica que falta uma operação Hub adequada; não é uma autorização para improvisar. “Parcial” nunca permite ao modelo completar etapas ausentes. Affiliate Specialist ainda tem dispatch próprio fora do Registry/Engine; campanhas/aplicações usam o Collab especializado; OAuth, arquivos e billing continuam em fluxos autenticados próprios. Business, Talent Management e Admin não fazem parte deste catálogo Creator e devem conservar isolamento e catálogos separados.
+
+O teste `aiTeamWorkflowEngine.test.ts` valida IDs únicos, contratos de permissão, notas de cobertura, referências dos itens `implemented` e a ausência de workflow executável em itens `manual`/`pending`. Esta mudança documenta cobertura e não adiciona operações nem permissões.

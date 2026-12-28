@@ -50,3 +50,22 @@ Validation performed for this change:
 - These tests use service/model stubs where noted; no production database, external email provider, or production Hub conversation was exercised.
 
 Release note: no deployment or commit has been made. The backend suite passed; production behavior still needs controlled release monitoring and was not exercised against live services.
+
+## Hub Registry consolidation follow-up (2026-12-27)
+
+- Removidos os overrides de intenção que convertiam consultas/recomendações em envio. O catálogo agora resolve ações do Manager por `managerActions`, incluindo `find_brands` e `recommend_brands` separadamente.
+- Recomendações interativas reutilizam a rotina de matching de perfil/categorias e Brand Intelligence já usada pelo Brand Discovery agendado. A busca no diretório segue correspondência explícita e não autoriza outreach.
+- O Engine valida as condições de conclusão do Registry, exige resultado estruturado quando o contrato diz `tool_result` e bloqueia a conclusão emitida por etapa com continuação declarada.
+- O domínio de esclarecimentos genéricos é persistido a partir do workflow registrado; uma tarefa nova não herda domínio da anterior.
+- Regressões incluídas para resolução do catálogo, conclusão declarativa e domínio de esclarecimento. O teste HTTP existente atravessa controller → Manager → handler real → persistência simulada e confirma isolamento ao mudar de assunto.
+- Validação nesta revisão: `npm --prefix backend run build` passou; suíte focada de workflows/controller **47/47 passou**; suíte completa `npm --prefix backend test` **96/96 passou**. `git diff --check` também passou.
+- A suíte completa ainda emite um aviso Mongoose preexistente de índice duplicado em `relationshipId`; isso não falha o build nem os testes e não foi alterado neste escopo.
+- Os testes de integração exercitam controller → Manager → Engine/handler → persistência simulada, incluindo mudança de assunto; provedores externos e Mongo de produção não foram acionados. Não houve envio real, commit, push ou deploy.
+
+## Inventário de capacidades do Registry Creator (2026-12-27)
+
+- Contraposto o inventário solicitado às rotas, handlers e serviços atuais e adicionado um catálogo de cobertura com **97 capacidades**. Cada entrada indica efeito, permissão, condição de confirmação/conclusão, workflow de destino quando realmente roteável e uma nota de limite funcional.
+- O inventário é separado do catálogo de workflows executáveis. Só entradas `implemented` precisam apontar a workflow registrado; `partial` registra cobertura incompleta, e `manual`/`pending` não apontam a uma rota que o Hub possa executar. O endpoint admin de catálogo publica a cobertura com `scope: creator`, sem fornecê-la ao planner como permissões.
+- Status observados: 45 implementadas, 41 parciais, 10 manuais e 1 pendente. O forward tem endpoint autenticado na plataforma, mas permanece indisponível pelo Hub até ter handler registrado; o usuário deve usar a inbox UI.
+- Testes: build backend passou; regressões de registry + controller/handlers **17/17 passaram**; suíte backend completa **97/97 passou**. Aviso Mongoose de índice duplicado `relationshipId` permanece preexistente.
+- Não houve alteração de permissão, nova operação de envio, migração de outros domínios para Creator, acesso ao Mongo de produção, envio real, commit, push ou deploy.
