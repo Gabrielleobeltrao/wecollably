@@ -39,7 +39,8 @@ export type AiTeamPersistentIdempotency = {
 
 export type AiTeamDomainHandlerResult = {
   text?: string
-  execution?: { status?: string; steps?: Array<{ status?: string; kind?: string; toolName?: string }> }
+  errorCode?: string
+  execution?: { status?: string; errorCode?: string; steps?: Array<{ status?: string; kind?: string; toolName?: string }> }
   metadata?: Record<string, any> | null
   [key: string]: unknown
 }

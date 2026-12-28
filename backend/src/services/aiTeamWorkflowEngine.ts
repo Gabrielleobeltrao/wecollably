@@ -1,13 +1,101 @@
 import {
   runAiTeamAgentLoop,
-  classifyAiTeamDomainOutcome,
   type AiTeamAgentLoopResult,
   type AiTeamDomainHandlerResult,
   type AiTeamPersistentIdempotency,
   type AiTeamToolResult,
   type AiTeamTypedTool,
 } from "./aiTeamAgentLoop.js"
-import { getAiTeamWorkflowDefinition } from "./aiTeamWorkflowRegistry.js"
+import { getAiTeamWorkflowDefinition, type AiTeamWorkflowCompletionEvidence, type AiTeamWorkflowDefinition } from "./aiTeamWorkflowRegistry.js"
+
+export type AiTeamRegisteredOutcome = "active" | "awaiting_input" | "awaiting_confirmation" | "completed" | "failed" | "blocked"
+
+function evidenceMatches(evidence: AiTeamWorkflowCompletionEvidence, metadata: Record<string, any> | null, steps: Array<{ status?: string; kind?: string; toolName?: string }>) {
+  if (!metadata || (evidence.metadataKind && String(metadata.kind || "") !== evidence.metadataKind)) return false
+  if (evidence.metadataField && !(Array.isArray(metadata.fields) && metadata.fields.map(String).includes(evidence.metadataField))) return false
+  if (evidence.metadataKey && String(metadata[evidence.metadataKey] || "") !== String(evidence.metadataValue || "")) return false
+  if (evidence.metadataFields && Object.entries(evidence.metadataFields).some(([key, value]) => String(metadata[key] || "") !== value)) return false
+  return steps.some((step) => String(step.toolName || "") === evidence.toolName
+    && step.status === "succeeded"
+    && ["tool", "workflow"].includes(String(step.kind || "")))
+}
+
+/** Resolve a registered handler result only against the selected workflow's
+ * declared stops and operation receipts. This deliberately does not inspect
+ * the conversational text or infer completion from a generic action name. */
+export function resolveAiTeamRegisteredOutcome(input: {
+  workflowId: string
+  operation?: string | null
+  executionStatus?: unknown
+  metadata?: Record<string, any> | null
+  steps?: Array<{ status?: string; kind?: string; toolName?: string }>
+}): { disposition: AiTeamRegisteredOutcome; errorCode?: string } {
+  const workflow = getAiTeamWorkflowDefinition(input.workflowId)
+  const metadata = input.metadata && typeof input.metadata === "object" ? input.metadata : null
+  const steps = input.steps || []
+  const status = String(input.executionStatus || "").toLowerCase()
+  if (status === "failed") return { disposition: "failed", errorCode: "workflow_handler_failed" }
+  if (status === "blocked") return { disposition: "blocked", errorCode: "workflow_handler_blocked" }
+  if (status === "partial") return { disposition: "active" }
+
+  const declared = new Set(workflow.completion)
+  const explicit = String(metadata?.workflowDisposition || "").toLowerCase()
+  if (explicit === "failed" || explicit === "blocked") return { disposition: explicit }
+  if (explicit === "active" && declared.has("user_input")) return { disposition: "active" }
+  if (explicit === "awaiting_input" && declared.has("user_input")) return { disposition: "awaiting_input" }
+  if (explicit === "awaiting_confirmation" && declared.has("user_confirmation")) return { disposition: "awaiting_confirmation" }
+  const operationEvidence = String(input.operation || "").trim()
+    ? workflow.operationCompletionEvidence?.[String(input.operation).trim()]
+    : undefined
+  const evidence = operationEvidence || workflow.completionEvidence || []
+  const hasEvidence = evidence.some((item) => evidenceMatches(item, metadata, steps))
+  // A completed operation receipt takes precedence over an interaction kind
+  // that may still be present in response metadata (for example a search that
+  // returned a selectable result list).
+  if (hasEvidence && declared.has("tool_result")) return { disposition: "completed" }
+  const kind = String(metadata?.kind || "")
+  if (kind && declared.has("user_input") && (workflow.interactionKinds?.awaiting_input || []).includes(kind)) {
+    return { disposition: "awaiting_input" }
+  }
+  if (kind && declared.has("user_confirmation") && (workflow.interactionKinds?.awaiting_confirmation || []).includes(kind)) {
+    return { disposition: "awaiting_confirmation" }
+  }
+
+  const terminalRequested = explicit === "completed" || status === "succeeded"
+  if (terminalRequested) {
+    if (hasEvidence) return { disposition: "completed" }
+    // A workflow that accepts more user input can safely pause when a
+    // registered handler asks for missing information. It cannot be reported
+    // complete merely because its handler returned HTTP/application success.
+    if (declared.has("user_input") && steps.length === 0) return { disposition: "awaiting_input" }
+    return { disposition: "failed", errorCode: "workflow_completion_evidence_missing" }
+  }
+  if (hasEvidence && declared.has("tool_result")) return { disposition: "completed" }
+  return { disposition: "failed", errorCode: "workflow_completion_evidence_missing" }
+}
+
+/** Checklist rows are derived from registered steps, then marked only by
+ * structured per-step receipts. */
+export function buildAiTeamRegisteredChecklist(input: {
+  workflowId: string
+  disposition: AiTeamRegisteredOutcome
+  steps?: Array<{ tool?: string; disposition?: string }>
+}): Array<{ key: string; label: string; state: "pending" | "current" | "complete" }> {
+  const workflow = getAiTeamWorkflowDefinition(input.workflowId)
+  const executed = new Map((input.steps || []).map((step) => [String(step.tool || ""), String(step.disposition || "")]))
+  return workflow.steps.map((step) => {
+    const result = executed.get(step.id)
+    const isComplete = input.disposition === "completed" || result === "continue"
+    const isCurrent = input.disposition === "awaiting_input" || input.disposition === "awaiting_confirmation"
+      ? !isComplete && (result === "needs_input" || result === "awaiting_confirmation" || !result)
+      : input.disposition === "active" && !isComplete && !result
+    return {
+      key: step.id,
+      label: step.label || step.id.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
+      state: isComplete ? "complete" : isCurrent ? "current" : "pending",
+    }
+  })
+}
 
 export type AiTeamRegisteredLoopInput<TState> = {
   workflowId: string
@@ -105,6 +193,7 @@ export async function runAiTeamRegisteredDomainHandler<T extends AiTeamDomainHan
   name: string
   permission: string
   action: string
+  operation?: string | (() => string)
   execute: () => Promise<T>
   canRun?: (permission: string) => boolean | Promise<boolean>
 }): Promise<T> {
@@ -119,22 +208,36 @@ export async function runAiTeamRegisteredDomainHandler<T extends AiTeamDomainHan
     idempotencyKey: () => null,
     execute: async () => {
       const value = await input.execute()
-      const disposition = classifyAiTeamDomainOutcome({
-        action: input.action,
+      const operation = typeof input.operation === "function" ? input.operation() : input.operation
+      const outcome = resolveAiTeamRegisteredOutcome({
+        workflowId: workflow.id,
+        operation,
         executionStatus: value.execution?.status,
         metadata: value.metadata,
         steps: value.execution?.steps,
       })
-      const publicDisposition = disposition === "failed" || disposition === "blocked" ? undefined : disposition
-      if (publicDisposition && value.metadata && typeof value.metadata === "object") {
-        value.metadata.workflowDisposition = publicDisposition
-        value.metadata.workflowDomain = workflow.domain
-      } else if (publicDisposition && disposition === "awaiting_input" && value.metadata == null) {
-        value.metadata = { kind: "manager_action_clarification", workflowDisposition: publicDisposition, workflowDomain: workflow.domain }
+      const publicDisposition = outcome.disposition
+      value.metadata = {
+        ...(value.metadata && typeof value.metadata === "object" ? value.metadata : publicDisposition === "awaiting_input" ? { kind: "manager_action_clarification" } : {}),
+        workflowId: workflow.id,
+        ...(operation ? { operation } : {}),
+        workflowDisposition: publicDisposition,
+        workflowDomain: workflow.domain,
+        workflowChecklist: buildAiTeamRegisteredChecklist({ workflowId: workflow.id, disposition: publicDisposition, steps: [] }),
+      }
+      if (publicDisposition === "failed" || publicDisposition === "blocked") {
+        if (value.execution && value.execution.status === "succeeded") value.execution.status = publicDisposition
+        value.errorCode = outcome.errorCode || "workflow_completion_evidence_missing"
+        if (!value.text || value.execution?.status === "failed") {
+          value.text = "I couldn’t verify that this workflow completed. No completion was recorded; please review the task or try again."
+        }
+      }
+      if (publicDisposition === "awaiting_input" && !value.metadata.kind) {
+        value.metadata.kind = "manager_action_clarification"
         value.text = "I need one more detail before I can run that workflow. No changes or messages were sent."
       }
-      const loopDisposition: AiTeamToolResult["disposition"] = disposition === "active" || disposition === "awaiting_input"
-        ? "needs_input" : disposition === "blocked" ? "failed" : disposition
+      const loopDisposition: AiTeamToolResult["disposition"] = publicDisposition === "active" || publicDisposition === "awaiting_input"
+        ? "needs_input" : publicDisposition === "blocked" ? "failed" : publicDisposition
       return { disposition: loopDisposition, value }
     },
   }
@@ -148,5 +251,9 @@ export async function runAiTeamRegisteredDomainHandler<T extends AiTeamDomainHan
   })
   const result = loop.steps[0]?.value as T | undefined
   if (!result) throw new Error(`Domain workflow ${input.workflowId} did not return a structured result (${loop.stopReason}).`)
+  if (loop.disposition === "failed" && result.execution?.status === "succeeded") {
+    result.execution.status = "failed"
+    result.execution.errorCode = result.errorCode || "registered_workflow_execution_failed"
+  }
   return result
 }

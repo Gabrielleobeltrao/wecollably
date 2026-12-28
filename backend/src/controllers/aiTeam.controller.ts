@@ -18,6 +18,9 @@ import { AI_AGENT_MODEL_CONFIG, AI_MANAGER_HANDOFF_AGENT_IDS, AI_TEAM_AGENT_TAGS
 import { AiTeamError, decideCreatorUsernameChange, decideCreatorWorkflowSettingsAction, ensureMaxInboxAutoIndexSettings, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, isCreatorWorkspaceAccount, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox, sanitizeManagerEmailHtml, isNewBrandCategoryLookup } from "../services/aiTeamManager.js"
 import { aiTeamWorkflowMemory, buildAiTeamTaskCheckpoint, isAiTeamWorkflowCancellation, mergeAiTeamTaskOperationalState, transitionAiTeamWorkflow } from "../services/aiTeamWorkflowState.js"
 import { classifyAiTeamDomainOutcome } from "../services/aiTeamAgentLoop.js"
+import { buildAiTeamRegisteredChecklist, resolveAiTeamRegisteredOutcome } from "../services/aiTeamWorkflowEngine.js"
+import { getAiTeamWorkflowDefinition } from "../services/aiTeamWorkflowRegistry.js"
+import { getAiTeamWorkflowForManagerAction } from "../services/aiTeamWorkflowRegistry.js"
 import { getAiCreditsStatus } from "../services/aiCredits.js"
 import { isVoyageConfigured, isVoyageVectorSearchConfigured } from "../services/voyageEmbeddings.js"
 import { AiProviderUsage } from "../models/aiProviderUsage.js"
@@ -1515,12 +1518,39 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   // registered tool/workflow results to decide whether this routed task is
   // done; an empty or explanatory reply cannot close an unexecuted domain task.
   const actionForLifecycle = String(execution.routedAction || execution.intent || "")
-  const structuredDisposition = classifyAiTeamDomainOutcome({
+  const lifecycleMetadata = result.metadata && typeof result.metadata === "object" ? result.metadata : null
+  const registeredWorkflowId = String(lifecycleMetadata?.workflowId || getAiTeamWorkflowForManagerAction(actionForLifecycle)?.id || "")
+  const executionSteps = Array.isArray(execution.steps) ? execution.steps.map((step: any) => step?.toObject?.() || step) : []
+  const registeredOutcome = registeredWorkflowId
+    ? resolveAiTeamRegisteredOutcome({ workflowId: registeredWorkflowId, operation: lifecycleMetadata?.operation, executionStatus: execution.status, metadata: lifecycleMetadata, steps: executionSteps })
+    : null
+  const structuredDisposition = registeredOutcome?.disposition || classifyAiTeamDomainOutcome({
     action: actionForLifecycle,
     executionStatus: execution.status,
-    metadata: result.metadata && typeof result.metadata === "object" ? result.metadata : null,
-    steps: Array.isArray(execution.steps) ? execution.steps.map((step: any) => step?.toObject?.() || step) : [],
+    metadata: lifecycleMetadata,
+    steps: executionSteps,
   })
+  if (registeredWorkflowId && registeredOutcome) {
+    const checklist = buildAiTeamRegisteredChecklist({
+      workflowId: registeredWorkflowId,
+      disposition: registeredOutcome.disposition,
+      steps: executionSteps.map((step: any) => ({ tool: String(step.toolName || ""), disposition: step.status === "succeeded" ? "continue" : step.status })),
+    })
+    result.metadata = {
+      ...(lifecycleMetadata || {}),
+      workflowId: registeredWorkflowId,
+      workflowDomain: getAiTeamWorkflowDefinition(registeredWorkflowId).domain,
+      workflowDisposition: structuredDisposition,
+      workflowChecklist: checklist,
+    }
+    if ((registeredOutcome.disposition === "failed" || registeredOutcome.disposition === "blocked") && execution.status === "succeeded") {
+      execution.status = registeredOutcome.disposition
+      execution.errorCode = registeredOutcome.errorCode || "workflow_completion_evidence_missing"
+      result.errorCode = execution.errorCode
+      result.text = "I couldn’t verify that this workflow completed. No completion was recorded; please review the task or try again."
+      await execution.save()
+    }
+  }
   if (result.metadata && typeof result.metadata === "object") {
     if (!result.metadata.workflowDisposition) result.metadata.workflowDisposition = structuredDisposition
   } else if (structuredDisposition === "awaiting_input") {

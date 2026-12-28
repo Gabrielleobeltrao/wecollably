@@ -7886,6 +7886,7 @@ export async function executeCreatorManagerRequest({
       name: "creator_account_workflow",
       permission: "creator.account_request",
       action: plan.action,
+      operation: () => plan.accountOperation,
       execute: () => executeCreatorAccountRequest({ user, prompt, conversation, execution, plan, managerPlanResult, startedAt, directBioSpecialist }),
       canRun: (permission) => permission === "creator.account_request",
     })
@@ -8058,6 +8059,12 @@ export async function executeCreatorManagerRequest({
       : language === "pt"
         ? "Não encontrei marcas visíveis com contatos elegíveis que combinem com o perfil e as categorias informadas. Você pode atualizar o perfil ou tentar outras categorias."
         : "I couldn’t find visible brands with eligible contacts matching the profile and categories provided. You can update your profile or try other categories."
+    execution.steps.push({
+      agentId: "brand-intelligence-manager", agentName: "Brand Recommendation Workflow", kind: "tool", toolName: "recommend_profile_matched_brands", status: "succeeded",
+      promptSummary: "Rank visible, eligible brands against this creator's saved profile and the available Brand Intelligence signals.",
+      outputSummary: `Completed profile-matched brand discovery and returned ${results.length} reviewable recommendation(s). No outreach was prepared or sent.`,
+      durationMs: 0,
+    })
     execution.status = "succeeded"
     execution.resultSummary = `Used profile fit and Brand Intelligence to return ${results.length} personalized brand recommendations; no outreach was prepared or sent.`
     execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()

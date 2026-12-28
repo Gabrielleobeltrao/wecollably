@@ -5,10 +5,24 @@
  */
 export type AiTeamWorkflowStepDefinition = {
   id: string
+  /** Human-facing task checklist text; execution identity remains `id`. */
+  label?: string
   permission: string
   kind: "tool" | "specialist" | "handler"
   /** Explicit deterministic continuations. Empty means this step is terminal. */
   next: readonly string[]
+}
+
+export type AiTeamWorkflowCompletionEvidence = {
+  /** Exact successful backend operation recorded in the execution receipt. */
+  toolName: string
+  /** Optional operation result discriminator, also stored in the structured result. */
+  metadataKind?: string
+  /** Optional field-level proof, used when a handler can update multiple fields. */
+  metadataField?: string
+  metadataKey?: string
+  metadataValue?: string
+  metadataFields?: Readonly<Record<string, string>>
 }
 
 export type AiTeamWorkflowDefinition = {
@@ -21,6 +35,11 @@ export type AiTeamWorkflowDefinition = {
   inputs: readonly string[]
   steps: readonly AiTeamWorkflowStepDefinition[]
   completion: readonly ("tool_result" | "user_input" | "user_confirmation" | "explicit_terminal")[]
+  /** Exact evidence required before a tool_result/explicit terminal may close the task. */
+  completionEvidence?: readonly AiTeamWorkflowCompletionEvidence[]
+  /** Optional stricter evidence for handlers that expose multiple operations. */
+  operationCompletionEvidence?: Readonly<Record<string, readonly AiTeamWorkflowCompletionEvidence[]>>
+  interactionKinds?: Readonly<Partial<Record<"awaiting_input" | "awaiting_confirmation", readonly string[]>>>
 }
 
 export type AiTeamCapabilityStatus = "implemented" | "partial" | "pending" | "manual"
@@ -51,8 +70,17 @@ const definition = (value: AiTeamWorkflowDefinition): AiTeamWorkflowDefinition =
   ...value,
   inputs: Object.freeze([...value.inputs]),
   managerActions: Object.freeze([...(value.managerActions || [])]),
-  steps: Object.freeze(value.steps.map((step) => Object.freeze({ ...step, next: Object.freeze([...step.next]) }))),
+  steps: Object.freeze(value.steps.map((step) => Object.freeze({
+    ...step,
+    label: step.label || step.id.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
+    next: Object.freeze([...step.next]),
+  }))),
   completion: Object.freeze([...value.completion]),
+  completionEvidence: Object.freeze([...(value.completionEvidence || [])].map((item) => Object.freeze({ ...item }))),
+  operationCompletionEvidence: Object.freeze(Object.fromEntries(Object.entries(value.operationCompletionEvidence || {}).map(([operation, items]) => [
+    operation, Object.freeze(items.map((item) => Object.freeze({ ...item }))),
+  ]))),
+  interactionKinds: Object.freeze(Object.fromEntries(Object.entries(value.interactionKinds || {}).map(([status, kinds]) => [status, Object.freeze([...(kinds || [])])]))),
 })
 
 const catalog: AiTeamWorkflowDefinition[] = [
@@ -62,28 +90,63 @@ const catalog: AiTeamWorkflowDefinition[] = [
   ], completion: ["user_confirmation"] }),
   definition({ id: "creator.bio.apply", domain: "account", intent: "apply_approved_bio", description: "Apply only the exact bio value explicitly approved by the creator, through the existing account handler validation.", inputs: ["approvedBio"], steps: [
     { id: "creator_account_workflow", permission: "creator.account_request", kind: "handler", next: [] },
-  ], completion: ["tool_result"] }),
+  ], completion: ["user_input", "tool_result"], completionEvidence: [
+    { toolName: "update_creator_profile", metadataKind: "profile_updated", metadataField: "bio" },
+  ], interactionKinds: { awaiting_input: ["account_request_clarification", "text_choice"] } }),
   definition({ id: "creator.brand.directory_search", domain: "brand_directory", intent: "find_brands", managerActions: ["find_brands"], description: "Search visible brand records from explicit terms/tags and return query matches for user selection. This is not a personalized recommendation or send workflow.", inputs: ["searchTerms", "brandCategories", "excludePreviouslyContacted", "resultLimit"], steps: [
     { id: "search_brand_directory", permission: "creator.brand_search", kind: "tool", next: [] },
-  ], completion: ["user_input", "explicit_terminal"] }),
+  ], completion: ["user_input", "tool_result"], completionEvidence: [{ toolName: "search_brand_directory" }, { toolName: "find_brands_by_category" }], interactionKinds: { awaiting_input: ["brand_search_results", "text_choice"] } }),
   definition({ id: "creator.brand.recommendations", domain: "brand_directory", intent: "recommend_brands", managerActions: ["recommend_brands"], description: "Use the creator's saved profile, Brand Discovery matching, and Brand Intelligence signals to rank visible eligible brands. Return suggestions for review; never prepare or send outreach.", inputs: ["profile", "brandCategories", "excludePreviouslyContacted", "resultLimit"], steps: [
     { id: "recommend_profile_matched_brands", permission: "creator.brand_search", kind: "tool", next: [] },
-  ], completion: ["user_input", "explicit_terminal"] }),
+  ], completion: ["user_input", "tool_result"], completionEvidence: [{ toolName: "recommend_profile_matched_brands" }], interactionKinds: { awaiting_input: ["brand_search_results", "text_choice"] } }),
   definition({ id: "creator.brand.pitch_draft", domain: "brand_outreach", intent: "draft_brand_pitch", managerActions: ["draft_brand_pitch"], description: "Run the existing brand-scoped draft handler, which checks brand/contact eligibility, loads scoped facts, invokes Pitch Writer, and persists an unsent draft.", inputs: ["brandId", "objective", "writingMode"], steps: [
     { id: "creator_brand_pitch_draft_workflow", permission: "brand_pitch_draft", kind: "handler", next: [] },
-  ], completion: ["user_input", "tool_result"] }),
+  ], completion: ["user_input", "tool_result"], completionEvidence: [{ toolName: "save_email_draft", metadataKind: "email_draft_created" }], interactionKinds: { awaiting_input: ["manager_action_clarification", "text_choice"] } }),
   definition({ id: "creator.brand.outreach", domain: "brand_outreach", intent: "send_brand_email", managerActions: ["send_brand_email"], description: "Use the existing reviewed outreach handler; it owns eligibility, recipient selection, confirmation, quota, and persistent idempotency.", inputs: ["brandIds", "templateId", "objective", "writingMode", "recipients"], steps: [
     { id: "creator_brand_outreach_workflow", permission: "brand_chat_send", kind: "handler", next: [] },
-  ], completion: ["user_input", "user_confirmation", "tool_result"] }),
+  ], completion: ["user_input", "user_confirmation", "tool_result"], completionEvidence: [
+    { toolName: "send_brand_email", metadataKind: "brand_email_sent" },
+    { toolName: "send_brand_email_batch", metadataKind: "brand_email_batch_sent" },
+    { toolName: "confirm_pending_manager_action", metadataKind: "manager_confirmation_decision", metadataFields: { confirmedType: "brand_outreach", status: "confirmed" } },
+  ], interactionKinds: { awaiting_input: ["brand_send_clarification", "brand_send_contact_picker", "text_choice", "manager_action_clarification"], awaiting_confirmation: ["brand_send_contact_picker"] } }),
   definition({ id: "creator.brand.outreach.resume", domain: "brand_outreach", intent: "resume_brand_email", description: "Validate the task and pending action before resuming the existing outreach handler.", inputs: ["taskId", "pendingActionId", "brandIds", "templateId", "objective", "writingMode", "recipients"], steps: [
     { id: "validate_outreach_context", permission: "brand_chat_send", kind: "tool", next: ["resume_brand_outreach"] },
     { id: "resume_brand_outreach", permission: "brand_chat_send", kind: "handler", next: [] },
   ], completion: ["user_input", "user_confirmation", "tool_result"] }),
-  definition({ id: "creator.account", domain: "account", intent: "account_request", managerActions: ["account_request"], description: "Delegate account/profile operations to existing Creator Account Manager and server tools.", inputs: ["objective", "operation", "exactValues"], steps: [{ id: "creator_account_workflow", permission: "creator.account_request", kind: "handler", next: [] }], completion: ["user_input", "user_confirmation", "tool_result"] }),
-  definition({ id: "creator.templates", domain: "templates", intent: "template_request", managerActions: ["template_request", "signature_request"], description: "Use existing template manager and template services.", inputs: ["objective", "templateType", "templateId"], steps: [{ id: "creator_template_workflow", permission: "creator.template_request", kind: "handler", next: [] }], completion: ["user_input", "user_confirmation", "tool_result"] }),
-  definition({ id: "creator.workflow_settings", domain: "workflows", intent: "workflow_request", managerActions: ["workflow_request"], description: "Propose workflow settings through the existing validated workflow service.", inputs: ["objective", "workflowSettings"], steps: [{ id: "creator_workflow_settings", permission: "creator.workflow_settings", kind: "handler", next: [] }], completion: ["user_input", "user_confirmation", "tool_result"] }),
-  definition({ id: "creator.inbox", domain: "inbox", intent: "inbox_request", managerActions: ["inbox_request"], description: "Use existing inbox operations and their permission checks.", inputs: ["objective", "operation", "conversationId"], steps: [{ id: "creator_inbox_workflow", permission: "creator.inbox_request", kind: "handler", next: [] }], completion: ["user_input", "user_confirmation", "tool_result"] }),
-  definition({ id: "creator.inbox.search", domain: "inbox", intent: "search_inbox", managerActions: ["search_inbox"], description: "Search the account-scoped inbox through the existing Max/consent guarded handler.", inputs: ["searchTerms", "coverage"], steps: [{ id: "creator_inbox_search_workflow", permission: "creator.inbox.search", kind: "handler", next: [] }], completion: ["user_input", "tool_result"] }),
+  definition({ id: "creator.account", domain: "account", intent: "account_request", managerActions: ["account_request"], description: "Delegate account/profile operations to existing Creator Account Manager and server tools.", inputs: ["objective", "operation", "exactValues"], steps: [{ id: "creator_account_workflow", permission: "creator.account_request", kind: "handler", next: [] }], completion: ["user_input", "user_confirmation", "tool_result"], operationCompletionEvidence: {
+    read_profile: [{ toolName: "read_creator_profile", metadataKind: "account_profile_answer" }],
+    read_plan: [{ toolName: "read_creator_plan_summary", metadataKind: "account_plan_answer" }],
+    update_profile: [{ toolName: "update_creator_profile", metadataKind: "profile_updated" }],
+    update_social_account: [{ toolName: "update_manual_social_account", metadataKind: "profile_updated" }],
+    add_featured_work: [{ toolName: "add_creator_featured_work_link", metadataKind: "profile_updated" }],
+    remove_featured_work: [{ toolName: "remove_creator_featured_work_link", metadataKind: "profile_updated" }],
+    set_featured_work_item_visibility: [{ toolName: "set_creator_featured_work_item_visibility", metadataKind: "profile_updated" }],
+    reorder_social_accounts: [{ toolName: "reorder_social_accounts", metadataKind: "profile_updated" }],
+    reorder_featured_work: [{ toolName: "reorder_featured_work", metadataKind: "profile_updated" }],
+    set_profile_visibility: [{ toolName: "set_creator_profile_visibility", metadataKind: "profile_updated" }],
+    set_profile_banner: [{ toolName: "set_creator_profile_banner", metadataKind: "profile_updated" }],
+    add_address: [{ toolName: "add_creator_address", metadataKind: "profile_updated" }],
+    update_notification_preferences: [{ toolName: "update_creator_notification_preferences", metadataKind: "profile_updated" }],
+    request_username_change: [{ toolName: "confirm_pending_manager_action", metadataKind: "manager_confirmation_decision", metadataFields: { confirmedType: "username_change", status: "confirmed" } }],
+  }, interactionKinds: { awaiting_input: ["account_request_clarification", "text_choice", "profile_banner_picker", "profile_photo_actions"], awaiting_confirmation: ["pending_username_change", "pending_affiliate_support_change"] } }),
+  definition({ id: "creator.templates", domain: "templates", intent: "template_request", managerActions: ["template_request", "signature_request"], description: "Use existing template manager and template services.", inputs: ["objective", "templateType", "templateId"], steps: [{ id: "creator_template_workflow", permission: "creator.template_request", kind: "handler", next: [] }], completion: ["user_input", "user_confirmation", "tool_result"], completionEvidence: [
+    { toolName: "list_creator_templates", metadataKind: "creator_templates" }, { toolName: "list_creator_signatures", metadataKind: "creator_templates" },
+    { toolName: "read_creator_template", metadataKind: "creator_template_detail" }, { toolName: "read_creator_signature", metadataKind: "creator_template_detail" },
+    { toolName: "check_creator_template_quota", metadataKind: "creator_template_quota" }, { toolName: "check_creator_signature_capacity", metadataKind: "creator_template_quota" },
+    { toolName: "confirm_pending_manager_action", metadataKind: "manager_confirmation_decision", metadataFields: { confirmedType: "template_change", status: "confirmed" } },
+  ], interactionKinds: { awaiting_input: ["manager_action_clarification", "text_choice"], awaiting_confirmation: ["creator_template_change", "pending_template_change"] } }),
+  definition({ id: "creator.workflow_settings", domain: "workflows", intent: "workflow_request", managerActions: ["workflow_request"], description: "Propose workflow settings through the existing validated workflow service.", inputs: ["objective", "workflowSettings"], steps: [{ id: "creator_workflow_settings", permission: "creator.workflow_settings", kind: "handler", next: [] }], completion: ["user_input", "user_confirmation", "tool_result"], completionEvidence: [
+    { toolName: "update_creator_workflow_settings", metadataKind: "workflow_settings_updated" },
+    { toolName: "confirm_pending_manager_action", metadataKind: "manager_confirmation_decision", metadataFields: { confirmedType: "workflow_settings", status: "confirmed" } },
+  ], interactionKinds: { awaiting_input: ["manager_action_clarification", "text_choice"], awaiting_confirmation: ["workflow_settings_review", "workflow_settings_change"] } }),
+  definition({ id: "creator.inbox", domain: "inbox", intent: "inbox_request", managerActions: ["inbox_request"], description: "Use existing inbox operations and their permission checks.", inputs: ["objective", "operation", "conversationId"], steps: [{ id: "creator_inbox_workflow", permission: "creator.inbox_request", kind: "handler", next: [] }], completion: ["user_input", "user_confirmation", "tool_result"], completionEvidence: [
+    { toolName: "create_or_assign_category", metadataKind: "inbox_category_created" },
+    { toolName: "read_creator_conversation", metadataKind: "inbox_thread_preview" },
+    { toolName: "archive_creator_conversation", metadataKind: "inbox_action_completed" }, { toolName: "trash_creator_conversation", metadataKind: "inbox_action_completed" },
+    { toolName: "restore_creator_conversation", metadataKind: "inbox_action_completed" }, { toolName: "delete_creator_conversation", metadataKind: "inbox_action_completed" },
+    { toolName: "categorize_creator_conversation", metadataKind: "inbox_action_completed" }, { toolName: "send_creator_inbox_reply", metadataKind: "inbox_action_completed" },
+  ], interactionKinds: { awaiting_input: ["manager_action_clarification", "text_choice", "inbox_reply_clarification", "inbox_compose_clarification", "inbox_category_picker", "inbox_conversation_picker"], awaiting_confirmation: ["inbox_action"] } }),
+  definition({ id: "creator.inbox.search", domain: "inbox", intent: "search_inbox", managerActions: ["search_inbox"], description: "Search the account-scoped inbox through the existing Max/consent guarded handler.", inputs: ["searchTerms", "coverage"], steps: [{ id: "creator_inbox_search_workflow", permission: "creator.inbox.search", kind: "handler", next: [] }], completion: ["user_input", "tool_result"], completionEvidence: [{ toolName: "read_creator_inbox", metadataKind: "inbox_search" }] }),
 ]
 
 const capability = (

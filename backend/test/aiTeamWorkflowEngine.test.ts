@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { runAiTeamRegisteredDomainHandler, runAiTeamRegisteredWorkflow } from "../src/services/aiTeamWorkflowEngine.js"
+import { buildAiTeamRegisteredChecklist, resolveAiTeamRegisteredOutcome, runAiTeamRegisteredDomainHandler, runAiTeamRegisteredWorkflow } from "../src/services/aiTeamWorkflowEngine.js"
 import { getAiTeamWorkflowDefinition, getAiTeamWorkflowForManagerAction, listAiTeamCapabilityDefinitions, listAiTeamWorkflowDefinitions, validateAiTeamWorkflowRegistry } from "../src/services/aiTeamWorkflowRegistry.js"
 import type { AiTeamToolResult, AiTeamTypedTool } from "../src/services/aiTeamAgentLoop.js"
 
@@ -20,7 +20,7 @@ test("creator capability inventory is complete, classified, and cannot expose ma
   assert.deepEqual(validateAiTeamWorkflowRegistry(), [])
   const capabilities = listAiTeamCapabilityDefinitions()
   const byId = new Map(capabilities.map((item) => [item.id, item]))
-  assert.ok(capabilities.length >= 75, "the catalog must cover the supplied creator capability inventory")
+  assert.equal(capabilities.length, 97, "the registered capability inventory must remain at 97 entries")
   for (const id of [
     "creator.brand.search", "creator.brand.recommendations", "creator.brand.campaign_application",
     "creator.email.attachments", "creator.followup.schedule", "creator.inbox.delete",
@@ -104,6 +104,66 @@ test("generic handler clarification persists the registry domain", async () => {
   assert.equal(result.metadata?.kind, "manager_action_clarification")
   assert.equal(result.metadata?.workflowDomain, "brand_outreach")
   assert.equal(result.metadata?.workflowDisposition, "awaiting_input")
+})
+
+test("bio apply pauses for missing information and does not accept a profile read as a write receipt", async () => {
+  const clarification = await runAiTeamRegisteredDomainHandler({
+    workflowId: "creator.bio.apply", name: "creator_account_workflow", permission: "creator.account_request",
+    action: "account_request", operation: "update_profile",
+    execute: async () => ({ text: "Which bio should I apply?", execution: { status: "succeeded", steps: [] }, metadata: { kind: "account_request_clarification", workflowDisposition: "awaiting_input" } }),
+  })
+  assert.equal(clarification.metadata?.workflowId, "creator.bio.apply")
+  assert.equal(clarification.metadata?.workflowDomain, "account")
+  assert.equal(clarification.metadata?.workflowDisposition, "awaiting_input")
+  assert.deepEqual(clarification.metadata?.workflowChecklist, [{ key: "creator_account_workflow", label: "Creator Account Workflow", state: "current" }])
+
+  const readOnly = await runAiTeamRegisteredDomainHandler({
+    workflowId: "creator.bio.apply", name: "creator_account_workflow", permission: "creator.account_request",
+    action: "account_request", operation: "update_profile",
+    execute: async () => ({ text: "Profile loaded", execution: { status: "succeeded", steps: [{ kind: "tool", toolName: "read_creator_profile", status: "succeeded" }] }, metadata: { kind: "account_profile_answer" } }),
+  })
+  assert.equal(readOnly.workflowDisposition, undefined)
+  assert.equal(readOnly.metadata?.workflowDisposition, "failed")
+  assert.equal(readOnly.errorCode, "workflow_completion_evidence_missing")
+  assert.equal(readOnly.execution?.status, "failed")
+})
+
+test("registered operation evidence requires the exact bio field and successful mutation tool", () => {
+  const base = {
+    workflowId: "creator.bio.apply", operation: "update_profile", executionStatus: "succeeded",
+    metadata: { kind: "profile_updated", fields: ["niche"] },
+    steps: [{ kind: "tool", toolName: "update_creator_profile", status: "succeeded" }],
+  }
+  assert.deepEqual(resolveAiTeamRegisteredOutcome(base), { disposition: "failed", errorCode: "workflow_completion_evidence_missing" })
+  assert.deepEqual(resolveAiTeamRegisteredOutcome({ ...base, metadata: { kind: "profile_updated", fields: ["bio"] } }), { disposition: "completed" })
+  assert.deepEqual(resolveAiTeamRegisteredOutcome({ ...base, metadata: { kind: "profile_updated", fields: ["bio"] }, steps: [{ ...base.steps[0], status: "failed" }] }), { disposition: "failed", errorCode: "workflow_completion_evidence_missing" })
+})
+
+test("registered brand search, recommendation, and individual or batch send require their own operation receipts", () => {
+  assert.equal(resolveAiTeamRegisteredOutcome({
+    workflowId: "creator.brand.directory_search", executionStatus: "succeeded", metadata: { kind: "brand_search_results" },
+    steps: [{ kind: "tool", toolName: "find_brands_by_category", status: "succeeded" }],
+  }).disposition, "completed")
+  assert.equal(resolveAiTeamRegisteredOutcome({
+    workflowId: "creator.brand.recommendations", executionStatus: "succeeded", metadata: { kind: "brand_search_results", recommendationMode: true },
+    steps: [{ kind: "tool", toolName: "recommend_profile_matched_brands", status: "succeeded" }],
+  }).disposition, "completed")
+  for (const [toolName, metadataKind] of [["send_brand_email", "brand_email_sent"], ["send_brand_email_batch", "brand_email_batch_sent"]]) {
+    assert.equal(resolveAiTeamRegisteredOutcome({
+      workflowId: "creator.brand.outreach", executionStatus: "succeeded", metadata: { kind: metadataKind },
+      steps: [{ kind: "tool", toolName, status: "succeeded" }],
+    }).disposition, "completed")
+  }
+  assert.equal(resolveAiTeamRegisteredOutcome({
+    workflowId: "creator.brand.outreach", executionStatus: "succeeded", metadata: { kind: "account_profile_answer" },
+    steps: [{ kind: "tool", toolName: "read_creator_profile", status: "succeeded" }],
+  }).disposition, "failed")
+})
+
+test("registered checklist labels and task domain come from the selected workflow catalog", () => {
+  assert.deepEqual(buildAiTeamRegisteredChecklist({
+    workflowId: "creator.brand.recommendations", disposition: "awaiting_input",
+  }), [{ key: "recommend_profile_matched_brands", label: "Recommend Profile Matched Brands", state: "current" }])
 })
 
 test("registered workflow advances through allowed tool results then pauses at confirmation", async () => {

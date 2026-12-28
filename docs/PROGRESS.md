@@ -69,3 +69,13 @@ Release note: no deployment or commit has been made. The backend suite passed; p
 - Status observados: 45 implementadas, 41 parciais, 10 manuais e 1 pendente. O forward tem endpoint autenticado na plataforma, mas permanece indisponível pelo Hub até ter handler registrado; o usuário deve usar a inbox UI.
 - Testes: build backend passou; regressões de registry + controller/handlers **17/17 passaram**; suíte backend completa **97/97 passou**. Aviso Mongoose de índice duplicado `relationshipId` permanece preexistente.
 - Não houve alteração de permissão, nova operação de envio, migração de outros domínios para Creator, acesso ao Mongo de produção, envio real, commit, push ou deploy.
+
+## Consolidação final do Registry — validação controlada (2026-12-27)
+
+- Corrigida a propagação do resultado do Engine nos adapters: falha/bloqueio não é apresentado como sucesso. `creator.bio.apply` solicita informação quando o handler ainda não produziu uma escrita e só conclui com recibo `update_creator_profile` bem-sucedido contendo o campo `bio`.
+- O lifecycle consulta evidência e condições do workflow registrado. Leituras não concluem alterações; passos falhos, resultados genéricos e permissões de confirmação declaradas sem interação concreta não viram conclusão/confirmação.
+- Busca e recomendação podem retornar opções sem ficarem falsamente pendentes: recibo específico da operação registrada prevalece sobre a metadata de seleção que acompanha os resultados. Esclarecimentos conservam domínio do Registry, não o domínio genérico inferido do nome da ação.
+- Foram preservadas as **97 capacidades catalogadas**. Capacidades parciais não foram integradas nesta etapa.
+- Validação: build backend passou; testes focados (`aiTeamWorkflowEngine`, `aiTeamWorkflowIntegration`, `aiTeamWorkflowControllerIntegration`) **21/21 passaram**; suíte completa backend **101/101 passou**; `git diff --check` passou.
+- A suíte continua mostrando aviso Mongoose preexistente para índice duplicado em `relationshipId`. Não falha build/teste e ficou fora do escopo.
+- Testes usam stubs para persistência/serviços externos. Não foram feitos envios reais nem acesso ao Mongo de produção. O backend está preparado para **validação controlada**, usando o kill switch existente; monitorar bio, busca/recomendação e envios individuais/em lote no canário antes de ampliar tráfego. Não houve deploy.
