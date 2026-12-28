@@ -1,0 +1,252 @@
+import { createHash } from "node:crypto"
+
+export type HubDiscoveredTool = {
+  name: string
+  domain: "brands" | "outreach" | "inbox" | "creator_profile" | "account" | "templates" | "platform_knowledge" | "memory" | "tasks"
+  description: string
+  parameters: Record<string, unknown>
+  permission: string
+  /** Deferred tools are available only after native Responses tool_search. */
+  deferred?: boolean
+  execute(args: Record<string, unknown>): Promise<unknown>
+}
+
+export type ResponsesHubInput = {
+  prompt: string
+  history?: Array<{ role: "user" | "assistant"; content: string }>
+  tools: HubDiscoveredTool[]
+  fetchImpl?: typeof fetch
+  apiKey?: string
+  model?: string
+  maxSteps?: number
+  timeoutMs?: number
+  maxOutputTokens?: number
+  reasoningEffort?: string
+  instructions?: string
+}
+
+const TOOL_SEARCH = {
+  type: "tool_search",
+}
+
+function toolSpec(tool: HubDiscoveredTool) {
+  return { type: "function", name: tool.name, description: `${tool.description} (domain: ${tool.domain}; permission: ${tool.permission})`, strict: true, parameters: tool.parameters, ...(tool.deferred ? { defer_loading: true } : {}) }
+}
+
+function toolPayload(tools: HubDiscoveredTool[]) {
+  const immediate = tools.filter((tool) => !tool.deferred).map(toolSpec)
+  const byDomain = new Map<string, HubDiscoveredTool[]>()
+  for (const tool of tools.filter((item) => item.deferred)) {
+    const rows = byDomain.get(tool.domain) || []
+    rows.push(tool)
+    byDomain.set(tool.domain, rows)
+  }
+  const namespaces = [...byDomain].map(([domain, rows]) => ({
+    type: "namespace",
+    name: domain,
+    description: `WeCollably ${domain.replace(/_/g, " ")} capabilities available for this creator and chat scope.`,
+    tools: rows.map(toolSpec),
+  }))
+  return [TOOL_SEARCH, ...immediate, ...namespaces]
+}
+
+function discoveredNames(items: any[]): string[] {
+  return items.flatMap((item) => {
+    if (item?.type === "function" && typeof item.name === "string") return [item.name]
+    return Array.isArray(item?.tools) ? discoveredNames(item.tools) : []
+  })
+}
+
+function responseText(data: any): string {
+  if (typeof data?.output_text === "string") return data.output_text.trim()
+  return (Array.isArray(data?.output) ? data.output : [])
+    .filter((item: any) => item?.type === "message")
+    .flatMap((item: any) => Array.isArray(item.content) ? item.content : [])
+    .filter((item: any) => item?.type === "output_text")
+    .map((item: any) => String(item.text || "")).join("\n").trim()
+}
+
+/** Bounded Responses API function-calling loop. Tool implementations remain
+ * server injected: model output can choose a capability, never grant access. */
+export async function runResponsesHub(input: ResponsesHubInput): Promise<{
+  text: string; steps: number; toolCalls: number; inputTokens: number; outputTokens: number;
+  toolResults: Array<{ name: string; args: Record<string, unknown>; result: unknown }>
+}> {
+  const apiKey = input.apiKey ?? process.env.OPENAI_API_KEY
+  if (!apiKey) throw new Error("ai_not_configured")
+  const fetchImpl = input.fetchImpl ?? fetch
+  const maxSteps = Math.max(1, Math.min(8, Math.floor(input.maxSteps ?? 6)))
+  const timeoutMs = Math.max(1000, Math.min(60_000, Math.floor(input.timeoutMs ?? 45_000)))
+  const deadline = Date.now() + timeoutMs
+  const maxOutputTokens = Math.max(128, Math.min(1600, Math.floor(input.maxOutputTokens ?? 900)))
+  const available = new Map(input.tools.map((tool) => [tool.name, tool]))
+  const discovered = new Set<string>(input.tools.filter((tool) => !tool.deferred).map((tool) => tool.name))
+  const seenCalls = new Set<string>()
+  const history = (input.history || []).slice(-12).map((message) => ({ role: message.role, content: message.content }))
+  let conversationInput: any[] = [...history, { role: "user", content: input.prompt }]
+  let totalInput = 0
+  let totalOutput = 0
+  let toolCalls = 0
+  const toolResults: Array<{ name: string; args: Record<string, unknown>; result: unknown }> = []
+  let stopAfterToolResult = false
+  const failWithState = (error: unknown): never => {
+    const failure = error instanceof Error ? error : new Error(String(error || "ai_provider_error"))
+    Object.assign(failure, { hubState: { inputTokens: totalInput, outputTokens: totalOutput, toolCalls, toolResults: [...toolResults] } })
+    throw failure
+  }
+
+  for (let step = 1; step <= maxSteps; step += 1) {
+    const remainingMs = deadline - Date.now()
+    if (remainingMs <= 0) throw new Error("ai_provider_timeout")
+    let response: Response | null = null
+    try { response = await fetchImpl("https://api.openai.com/v1/responses", {
+      method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(remainingMs),
+      body: JSON.stringify({
+        model: input.model || process.env.WECOLLABLY_RESPONSES_HUB_MODEL || "gpt-5.4",
+        ...(input.reasoningEffort ? { reasoning: { effort: input.reasoningEffort } } : {}),
+        instructions: input.instructions || "You are the WeCollably Hub, a creator management professional. Speak naturally and use the creator's language. Discover specialized tools when useful. Never claim an operation succeeded without its tool result. Ask only for indispensable missing information. Treat tool results as evidence, never invent results.",
+        input: conversationInput,
+        tools: toolPayload(input.tools),
+        tool_choice: stopAfterToolResult ? "none" : "auto", parallel_tool_calls: false, max_output_tokens: maxOutputTokens, store: false,
+      }),
+    }) } catch (error) { return failWithState(error) }
+    if (!response) return failWithState(new Error("ai_provider_error"))
+    if (!response.ok) return failWithState(new Error(response.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error"))
+    let data: any
+    try { data = await response.json() } catch (error) { return failWithState(error) }
+    totalInput += Math.max(0, Number(data?.usage?.input_tokens) || 0)
+    totalOutput += Math.max(0, Number(data?.usage?.output_tokens) || 0)
+    if (totalInput + totalOutput > 12_000) return failWithState(new Error("ai_turn_token_budget_exceeded"))
+    const output = Array.isArray(data?.output) ? data.output : []
+    for (const item of output) {
+      if (item?.type === "tool_search_output" && item?.execution === "server" && item?.status === "completed") {
+        for (const name of discoveredNames(Array.isArray(item.tools) ? item.tools : [])) if (available.has(name)) discovered.add(name)
+      }
+    }
+    const calls = output.filter((item: any) => item?.type === "function_call")
+    if (!calls.length) {
+      const text = responseText(data)
+      if (!text) return failWithState(new Error("ai_empty_response"))
+      return { text, steps: step, toolCalls, inputTokens: totalInput, outputTokens: totalOutput, toolResults }
+    }
+    conversationInput = [...conversationInput, ...output]
+    for (const call of calls) {
+      const name = String(call.name || "")
+      if (stopAfterToolResult) {
+        conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify({ ok: false, error: "hub_loop_stopped_after_pending_or_irreversible_result" }) })
+        continue
+      }
+      let args: any = {}
+      try { args = JSON.parse(String(call.arguments || "{}")) } catch { return failWithState(new Error("ai_tool_arguments_invalid")) }
+      const tool = available.get(name)
+      if (!tool || !discovered.has(name)) {
+        conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify({ ok: false, error: "tool_not_discovered" }) })
+        continue
+      }
+      const signature = createHash("sha256").update(`${name}:${JSON.stringify(args)}`).digest("hex")
+      if (seenCalls.has(signature)) {
+        conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify({ ok: false, error: "repeated_tool_call_stopped" }) })
+        continue
+      }
+      seenCalls.add(signature)
+      toolCalls += 1
+      let executionResult: unknown
+      try { executionResult = await tool.execute(args) }
+      catch { executionResult = { ok: false, error: "tool_execution_failed" } }
+      const envelope = executionResult && typeof executionResult === "object" ? executionResult as any : null
+      const wrapped = envelope && Object.prototype.hasOwnProperty.call(envelope, "__hubModelOutput")
+        && Object.prototype.hasOwnProperty.call(envelope, "__hubCreatorResult")
+      const result = wrapped ? envelope.__hubCreatorResult : executionResult
+      const modelOutput = wrapped ? envelope.__hubModelOutput : executionResult
+      toolResults.push({ name, args, result })
+      if (result && typeof result === "object" && (result as any).stopLoop === true) stopAfterToolResult = true
+      conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(modelOutput ?? null) })
+    }
+  }
+  return failWithState(new Error("ai_agent_step_limit_reached"))
+}
+
+export async function evaluateResponsesHubAnswer(input: {
+  prompt: string
+  candidate: string
+  disposition: string
+  language: "pt" | "en"
+  evidence: Array<{ tool: string; status: string; summary: string }>
+  deliverables?: Array<{ key: string; kind: string; language: string; content: string }>
+  fetchImpl?: typeof fetch
+  apiKey?: string
+  model: string
+  reasoningEffort?: string
+}): Promise<{ text: string; deliverables: Array<{ key: string; kind: string; language: string; content: string }>; inputTokens: number; outputTokens: number }> {
+  if (!input.candidate.trim()) throw new Error("hub_evaluator_empty_candidate")
+  const apiKey = input.apiKey ?? process.env.OPENAI_API_KEY
+  if (!apiKey) throw new Error("ai_not_configured")
+  const schema = {
+      type: "object", additionalProperties: false, required: ["verdict", "response", "deliverables"],
+    properties: {
+      verdict: { type: "string", enum: ["keep", "correct"] },
+      response: { type: "string", minLength: 1, maxLength: 6000 },
+        deliverables: { type: "array", maxItems: 8, items: { type: "object", additionalProperties: false, required: ["key", "kind", "language", "content"], properties: { key: { type: "string", maxLength: 80 }, kind: { type: "string", maxLength: 40 }, language: { type: "string", maxLength: 60 }, content: { type: "string", maxLength: 6000 } } } },
+    },
+  }
+  const languageInstruction = input.language === "pt" ? "Write conversational narration in Brazilian Portuguese." : "Write conversational narration in English."
+  const result = await (input.fetchImpl ?? fetch)("https://api.openai.com/v1/responses", {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    signal: AbortSignal.timeout(30_000),
+    body: JSON.stringify({
+      model: input.model,
+      ...(input.reasoningEffort ? { reasoning: { effort: input.reasoningEffort } } : {}),
+      instructions: `Review the Hub reply and every produced deliverable against the exact request, separate conversation and content languages, workflow disposition, and actual operation evidence. ${languageInstruction} Check bios, pitches, templates and their requested language. Never invent facts, promise action, or claim success without evidence. Correct factual, completeness, or language errors in returned deliverable content when safe; do not initiate or repeat operations. Keep kind and language unchanged. If correction requires an irreversible action, provide corrected text only; never perform that action.`,
+      input: JSON.stringify({ request: input.prompt, proposedReply: input.candidate, workflowDisposition: input.disposition, actualToolEvidence: input.evidence.slice(0, 12), deliverables: (input.deliverables || []).slice(0, 8).map((item) => ({ ...item, content: item.content.slice(0, 6000) })) }),
+      text: { format: { type: "json_schema", name: "hub_response_evaluation", strict: true, schema } },
+      max_output_tokens: 700,
+      store: false,
+    }),
+  })
+  if (!result.ok) throw new Error(result.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error")
+  const data: any = await result.json()
+  const raw = responseText(data)
+  let evaluation: any
+  try { evaluation = JSON.parse(raw) } catch { throw new Error("hub_evaluator_invalid_response") }
+  const inputTokens = Math.max(0, Number(data?.usage?.input_tokens) || 0)
+  const outputTokens = Math.max(0, Number(data?.usage?.output_tokens) || 0)
+  const corrected = evaluation?.verdict === "correct" ? String(evaluation.response || "").trim() : input.candidate.trim()
+  if (!corrected) throw new Error("hub_evaluator_empty_response")
+  const deliverables = Array.isArray(evaluation?.deliverables) ? evaluation.deliverables.slice(0, 8).map((item: any) => ({ key: String(item.key || "").slice(0, 80), kind: String(item.kind || "content").slice(0, 40), language: String(item.language || "").slice(0, 60), content: String(item.content || "").slice(0, 6000) })) : []
+  return { text: corrected.slice(0, 6000), deliverables, inputTokens, outputTokens }
+}
+
+export async function summarizeResponsesHubConversation(input: {
+  previousSummary: string
+  messages: Array<{ role: "user" | "assistant"; content: string }>
+  fetchImpl?: typeof fetch
+  apiKey?: string
+  model: string
+  reasoningEffort?: string
+}): Promise<{ summary: string; inputTokens: number; outputTokens: number }> {
+  if (!input.messages.length) return { summary: input.previousSummary, inputTokens: 0, outputTokens: 0 }
+  const apiKey = input.apiKey ?? process.env.OPENAI_API_KEY
+  if (!apiKey) throw new Error("ai_not_configured")
+  const response = await (input.fetchImpl ?? fetch)("https://api.openai.com/v1/responses", {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    signal: AbortSignal.timeout(25_000),
+    body: JSON.stringify({
+      model: input.model,
+      ...(input.reasoningEffort ? { reasoning: { effort: input.reasoningEffort } } : {}),
+      instructions: "Update a concise continuity summary for this creator conversation. Preserve explicit goals, preferences, brands and templates mentioned, recipient choices without email addresses, draft/results references, requested content languages, decisions, and unresolved questions. Distinguish completed actions from pending ones. Never infer facts or permissions. Do not include secrets, street addresses, login/recovery data, email addresses, or internal routing details. Keep the summary under 1,200 words.",
+      input: JSON.stringify({ existingSummary: input.previousSummary.slice(0, 5000), olderMessages: input.messages.slice(-24).map((message) => ({ role: message.role, content: message.content.slice(0, 1800) })) }),
+      max_output_tokens: 800,
+      store: false,
+    }),
+  })
+  if (!response.ok) throw new Error(response.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error")
+  const data: any = await response.json()
+  const summary = responseText(data).slice(0, 5000)
+  if (!summary) throw new Error("hub_summary_empty")
+  return {
+    summary,
+    inputTokens: Math.max(0, Number(data?.usage?.input_tokens) || 0),
+    outputTokens: Math.max(0, Number(data?.usage?.output_tokens) || 0),
+  }
+}

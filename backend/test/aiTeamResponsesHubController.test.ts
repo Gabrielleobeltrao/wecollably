@@ -1,0 +1,165 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import mongoose from "mongoose"
+import { sendCreatorManagerMessage } from "../src/controllers/aiTeam.controller.js"
+import { AiCreatorMemory } from "../src/models/aiCreatorMemory.js"
+import { AiTeamConversation } from "../src/models/aiTeamConversation.js"
+import { AiTeamExecution } from "../src/models/aiTeamExecution.js"
+import { AiTeamPlatformControl } from "../src/models/aiTeamPlatformControl.js"
+import { AiTeamSettings } from "../src/models/aiTeamSettings.js"
+import { Message } from "../src/models/message.js"
+import { TalentRelationship } from "../src/models/talentRelationship.js"
+import { User } from "../src/models/user.js"
+
+const userId = "507f1f77bcf86cd799439211"
+const chatId = "507f1f77bcf86cd799439212"
+
+test("controller → Responses Hub → account handler persists one real handler receipt", async () => {
+  const originals = {
+    platform: AiTeamPlatformControl.findOneAndUpdate,
+    settings: AiTeamSettings.findOneAndUpdate,
+    userFind: User.findById,
+    userUpdate: User.findOneAndUpdate,
+    memoryFind: AiCreatorMemory.find,
+    chatFind: AiTeamConversation.findOne,
+    executionFind: AiTeamExecution.findOne,
+    executionCreate: AiTeamExecution.create,
+    relationshipAggregate: TalentRelationship.aggregate,
+    messageAggregate: Message.aggregate,
+    messageCount: Message.countDocuments,
+    fetch: globalThis.fetch,
+    key: process.env.OPENAI_API_KEY,
+  }
+  process.env.OPENAI_API_KEY = "test-key"
+  const user: any = { _id: new mongoose.Types.ObjectId(userId), role: "Creator", plan: "max", aiCreditsUsage: {} }
+  let conversationSaves = 0
+  let executionSaves = 0
+  const conversation: any = {
+    _id: new mongoose.Types.ObjectId(chatId), userId: user._id, collabId: null, title: "Plan question",
+    messages: [], pendingActions: [], workflowTasks: [], activeWorkflow: null,
+    async save() { conversationSaves += 1 },
+  }
+  const executionRows: any[] = []
+  let persistedExecution: any = null
+  const originalFetch = originals.fetch
+  let apiCalls = 0
+  let hubCalls = 0
+
+  try {
+    ;(AiTeamPlatformControl as any).findOneAndUpdate = () => ({ lean: async () => ({ managerChatEnabled: true }) })
+    ;(AiTeamSettings as any).findOneAndUpdate = () => ({ lean: async () => ({
+      maxInboxDataEligibleSince: new Date(Date.now() - 60_000), brandSearchEnabled: true,
+      brandPitchDraftEnabled: true, brandChatSendEnabled: false,
+    }) })
+    ;(User as any).findById = () => ({ select() { return this }, lean: async () => user })
+    ;(User as any).findOneAndUpdate = () => ({ select() { return this }, lean: async () => ({ ...user, aiCreditsUsage: { monthKey: "test", used: 1, charged: 0 } }) })
+    ;(TalentRelationship as any).aggregate = async () => []
+    ;(Message as any).aggregate = async () => []
+    ;(Message as any).countDocuments = async () => 0
+    ;(AiCreatorMemory as any).find = () => ({ sort() { return this }, limit() { return this }, select() { return this }, lean: async () => [] })
+    ;(AiTeamConversation as any).findOne = (filter: any) => {
+      assert.equal(String(filter.userId), userId)
+      return {
+        lean: async () => conversation,
+        then: (resolve: any, reject: any) => Promise.resolve(conversation).then(resolve, reject),
+      }
+    }
+    ;(AiTeamExecution as any).findOne = (filter: any) => ({
+      lean: async () => filter.clientRequestId && persistedExecution ? persistedExecution : null,
+    })
+    ;(AiTeamExecution as any).create = async (input: any) => {
+      const row: any = {
+        ...input, userId: "test-user", _id: "test-hub-execution", steps: [],
+        async save() { executionSaves += 1; executionRows.push(this) },
+      }
+      persistedExecution = row
+      return row
+    }
+
+    globalThis.fetch = (async (url: any, init?: any) => {
+      if (!String(url).startsWith("https://api.openai.com/v1/responses")) return originalFetch(url, init)
+      apiCalls += 1
+      const body = JSON.parse(String(init?.body || "{}"))
+      if (Array.isArray(body.input) && hubCalls === 0) {
+        hubCalls += 1
+        const route = body.tools.flatMap((item: any) => item.type === "namespace" ? item.tools : [item])
+          .find((item: any) => item.name === "hub_route_account_request")
+        assert.ok(route, "account Registry route is available to the Hub")
+        const args: Record<string, any> = {}
+        const defaultValue = (schema: any): any => {
+          if (schema.anyOf) {
+            const nullable = schema.anyOf.find((part: any) => part.type === "null")
+            return nullable ? null : defaultValue(schema.anyOf[0])
+          }
+          if (schema.enum) return schema.enum[0]
+          if (schema.type === "object") return Object.fromEntries((schema.required || []).map((key: string) => [key, defaultValue(schema.properties[key])]))
+          if (schema.type === "array") return []
+          if (schema.type === "boolean") return false
+          if (schema.type === "integer" || schema.type === "number") return 0
+          return ""
+        }
+        for (const [key, schema] of Object.entries(route.parameters.properties)) args[key] = defaultValue(schema)
+        Object.assign(args, {
+          turnIntent: "query", workflowTaskDecision: "start_new", scopeDecision: "not_applicable",
+          responseLanguage: "en", accountOperation: "read_plan", accountFields: ["plan"],
+        })
+        return new Response(JSON.stringify({ output: [
+          { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: "hub_route_account_request" }] },
+          { type: "function_call", name: "hub_route_account_request", call_id: "account-plan-1", arguments: JSON.stringify(args) },
+        ], usage: { input_tokens: 70, output_tokens: 24 } }), { status: 200 })
+      }
+      if (Array.isArray(body.input)) {
+        hubCalls += 1
+        const receipt = body.input.find((item: any) => item.type === "function_call_output")
+        assert.ok(receipt, "the real handler receipt is returned to the model")
+        assert.match(receipt.output, /Max/i)
+        return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "Your account is on Max." }] }], usage: { input_tokens: 30, output_tokens: 8 } }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ verdict: "keep", response: "Your account is on Max.", deliverables: [] }) }] }], usage: { input_tokens: 20, output_tokens: 5 } }), { status: 200 })
+    }) as typeof fetch
+
+    const req: any = { params: { id: chatId }, body: { content: "What plan am I on?", requestId: "hub-controller-request-0001" }, user: { _id: userId, role: "Creator", plan: "max" } }
+    let statusCode = 200
+    let responseBody: any
+    const res: any = {
+      status(code: number) { statusCode = code; return this },
+      json(value: any) { responseBody = value; return this },
+    }
+    await sendCreatorManagerMessage(req, res)
+
+    assert.equal(statusCode, 200)
+    assert.equal(responseBody.message.content, "Your account is on Max.")
+    assert.equal(responseBody.message.metadata.kind, "account_plan_answer")
+    assert.equal(responseBody.execution.routedAction, "account_request")
+    assert.equal(responseBody.execution.status, "succeeded")
+    assert.equal(responseBody.execution.inputTokens, 120)
+    assert.equal(responseBody.execution.outputTokens, 37)
+    assert.equal(conversation.messages.length, 2)
+    assert.equal(conversation.activeWorkflow.status, "completed")
+    assert.ok(conversationSaves >= 2, "user message and final workflow receipt are persisted")
+    assert.ok(executionSaves >= 2, "handler and final Hub token usage are persisted")
+    assert.equal(hubCalls, 2, "Hub routed, read the handler result, and finalized the conversation")
+    assert.equal(apiCalls, 3, "Hub loop and content evaluator both ran")
+    const callsBeforeReplay = apiCalls
+    let replayBody: any
+    await sendCreatorManagerMessage(req, { status() { return this }, json(value: any) { replayBody = value; return this } } as any)
+    assert.equal(replayBody.message.content, responseBody.message.content)
+    assert.equal(apiCalls, callsBeforeReplay, "request replay returns the persisted receipt without rerunning the handler/model")
+    assert.equal(conversation.messages.length, 2)
+  } finally {
+    ;(AiTeamPlatformControl as any).findOneAndUpdate = originals.platform
+    ;(AiTeamSettings as any).findOneAndUpdate = originals.settings
+    ;(User as any).findById = originals.userFind
+    ;(User as any).findOneAndUpdate = originals.userUpdate
+    ;(AiCreatorMemory as any).find = originals.memoryFind
+    ;(AiTeamConversation as any).findOne = originals.chatFind
+    ;(AiTeamExecution as any).findOne = originals.executionFind
+    ;(AiTeamExecution as any).create = originals.executionCreate
+    ;(TalentRelationship as any).aggregate = originals.relationshipAggregate
+    ;(Message as any).aggregate = originals.messageAggregate
+    ;(Message as any).countDocuments = originals.messageCount
+    globalThis.fetch = originals.fetch
+    if (originals.key === undefined) delete process.env.OPENAI_API_KEY
+    else process.env.OPENAI_API_KEY = originals.key
+  }
+})

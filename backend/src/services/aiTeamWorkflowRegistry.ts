@@ -48,7 +48,7 @@ export type AiTeamCapabilityEffect = "read" | "generate" | "reversible_write" | 
 /**
  * Capability coverage is deliberately separate from executable workflows.
  * A row marked pending/manual is documentation only and must never become a
- * planner route. `workflowId` is set only when the Hub currently dispatches to
+ * Hub route. `workflowId` is set only when the Hub currently dispatches to
  * an existing, authorization-checked path (some shared handlers cover several
  * narrower capabilities, so `partial` is explicit).
  */
@@ -177,7 +177,7 @@ const capability = (
 /**
  * Creator-facing feature inventory from platform routes/services, reconciled
  * with actual Hub dispatch. Only implemented rows are fully routed today;
- * partial/pending/manual rows are not extra planner actions.
+ * partial/pending/manual rows are not extra Hub actions.
  */
 const capabilityCatalog: AiTeamCapabilityDefinition[] = [
   // Brand Discovery — Scout
@@ -315,7 +315,7 @@ export function listAiTeamCapabilityDefinitions(): readonly AiTeamCapabilityDefi
   return capabilityCatalog
 }
 
-/** Resolve a planner action through the catalog rather than maintaining a parallel workflow map. */
+/** Resolve a Hub action through the catalog rather than maintaining a parallel workflow map. */
 export function getAiTeamWorkflowForManagerAction(action: string): AiTeamWorkflowDefinition | null {
   return catalog.find((workflow) => workflow.managerActions?.includes(String(action))) || null
 }

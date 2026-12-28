@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { getPendingManagerInteraction, isNewBrandCategoryLookup, normalizeManagerRouterOutput, shouldResumeVisibleBrandSearchForSend } from "../src/services/aiTeamManager.js"
+import { getPendingManagerInteraction, isNewBrandCategoryLookup, normalizeResponsesHubRouteOutput, shouldResumeVisibleBrandSearchForSend } from "../src/services/aiTeamManager.js"
 
 const brandId = "507f1f77bcf86cd799439031"
 const recent = () => new Date(Date.now() - 60_000)
@@ -162,7 +162,7 @@ test("sending all saved brand results requires an explicit all signal", () => {
 })
 
 test("invalid optional planner arguments are ignored instead of failing the route", () => {
-  const plan = normalizeManagerRouterOutput({
+  const plan = normalizeResponsesHubRouteOutput({
     action: "find_brands",
     actionArgsJson: JSON.stringify({ searchTerms: ["wellness"], brandResultLimit: "twelve", inboxFolder: "inbox" }),
     hubTaskMemoryJson: "{}",
@@ -174,11 +174,11 @@ test("invalid optional planner arguments are ignored instead of failing the rout
   assert.equal(plan.action, "find_brands")
   assert.deepEqual(plan.searchTerms, ["wellness"])
   assert.equal(plan.brandResultLimit, 0)
-  assert.equal(plan.plannerWarnings?.length, 2)
+  assert.equal(plan.hubWarnings?.length, 2)
 })
 
-test("planner legacy aliases normalize brands and choiceOptions once at the routing boundary", () => {
-  const plan = normalizeManagerRouterOutput({
+test("UI aliases normalize brands and choiceOptions once at the routing boundary", () => {
+  const plan = normalizeResponsesHubRouteOutput({
     action: "send_brand_email",
     actionArgsJson: JSON.stringify({ brand: { name: "Northstar" }, brands: ["Northstar", "Juniper"], choices: [{ name: "Pitch Writer", id: "pitch-writer", description: "Write a custom pitch" }] }),
     response: "Choose a writing option.",
