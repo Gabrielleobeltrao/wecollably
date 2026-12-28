@@ -1,5 +1,6 @@
 import mongoose from "mongoose"
-import { runAiTeamAgentLoop, type AiTeamToolResult, type AiTeamTypedTool } from "./aiTeamAgentLoop.js"
+import { type AiTeamToolResult, type AiTeamTypedTool } from "./aiTeamAgentLoop.js"
+import { runAiTeamRegisteredDomainHandler, runAiTeamRegisteredWorkflow } from "./aiTeamWorkflowEngine.js"
 import { createHash } from "node:crypto"
 import { User, hasFollowups, hasOpenedNoReply, hasPlanFeature, hasProContacts, normalizePlan } from "../models/user.js"
 import { Conversation } from "../models/conversation.js"
@@ -513,6 +514,8 @@ export function getPendingManagerInteraction(conversation: any): any {
       return itemKind === "brand_send_clarification"
         || itemKind === "brand_send_contact_picker"
         || itemKind === "brand_search_results"
+        || itemKind === "account_request_clarification"
+        || itemKind === "manager_action_clarification"
         || itemKind === "inbox_reply_clarification"
         || itemKind === "inbox_compose_clarification"
         || (itemKind === "text_choice" && ["brand_send_template_choice", "brand_send_recipient_policy"].includes(String(item?.metadata?.purpose || "")))
@@ -585,6 +588,20 @@ export function getPendingManagerInteraction(conversation: any): any {
       conversationId: metadata.kind === "inbox_reply_clarification" && mongoose.isValidObjectId(metadata.conversationId)
         ? String(metadata.conversationId)
         : "",
+    }
+  }
+  if (metadata.kind === "account_request_clarification" || metadata.kind === "manager_action_clarification"
+    || (metadata.kind === "text_choice" && String(metadata.purpose || "") === "account_request_clarification")) {
+    const previousAt = new Date(previousMessage.createdAt || 0).getTime()
+    if (!Number.isFinite(previousAt) || (!isResumingPausedTask && Date.now() - previousAt > 20 * 60_000)) return null
+    const metadataTaskId = String(metadata.workflowTaskId || "")
+    if (activeTaskId && (!metadataTaskId || metadataTaskId !== activeTaskId)) return null
+    return {
+      kind: "account_request_clarification",
+      assistantQuestion: String(previousMessage.content || "").slice(0, 900),
+      field: String(metadata.field || "details").slice(0, 60),
+      objective: String(activeWorkflow.objective || "").slice(0, 600),
+      workflowStage: String(metadata.workflowStage || activeWorkflow.operationalState?.stage || "details").slice(0, 60),
     }
   }
   if (metadata.kind === "brand_send_contact_picker") {
@@ -5012,8 +5029,13 @@ async function executeCreatorAccountRequest({ user, prompt, conversation, execut
   const userId = userIdOf(user)
   let accountManagerResult: Awaited<ReturnType<typeof createCreatorAccountManagerPlan>> | null = null
   let activeCredits = managerPlanResult.credits
+  // A generic account request must be interpreted by the account-domain
+  // manager before it can be answered as if the task were complete. The
+  // general planner often leaves the route blank for bio requests; silently
+  // skipping this delegation was the production path that promised a handoff
+  // without invoking Profile Bio Writer.
   const useAccountManager = !directBioSpecialist && (
-    plan.accountManagerRoute === "creator_account_manager" || plan.bioDraftRoute === "through_account_manager"
+    !plan.accountOperation || plan.accountManagerRoute === "creator_account_manager" || plan.bioDraftRoute === "through_account_manager"
   )
   if (useAccountManager) {
     const accountManagerStartedAt = Date.now()
@@ -5110,7 +5132,15 @@ async function executeCreatorAccountRequest({ user, prompt, conversation, execut
   if (!operation || !operationNames[operation]) {
     execution.status = "succeeded"; execution.resultSummary = "Asked for a supported account operation before accessing account data."
     execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
-    return { text: String(plan.response || "What account or profile detail would you like to check or update?"), execution, credits: activeCredits, metadata: buildTextChoiceMetadata(plan) }
+    const choices = buildTextChoiceMetadata(plan)
+    return {
+      text: String(plan.response || "What account or profile detail would you like to check or update?"),
+      execution,
+      credits: activeCredits,
+      metadata: choices
+        ? { ...choices, purpose: "account_request_clarification", workflowDisposition: "awaiting_input" }
+        : { kind: "account_request_clarification", field: "operation", workflowDisposition: "awaiting_input" },
+    }
   }
 
   execution.intent = `account_${operation}`
@@ -5188,43 +5218,75 @@ async function executeCreatorAccountRequest({ user, prompt, conversation, execut
   }
 
   if (operation === "draft_bio") {
-    const readStartedAt = Date.now()
-    const profile: any = await User.findById(userId).select({ firstName: 1, lastName: 1, "creatorProfile.bio": 1, "creatorProfile.niche": 1, "creatorProfile.contentStyle": 1, "creatorProfile.languages": 1 }).lean()
-    if (!profile) throw new AiTeamError("user_not_found", 404)
-    execution.steps.push({
-      agentId: directBioSpecialist ? "profile-bio-writer" : "creator-account-service",
-      agentName: directBioSpecialist ? "Profile Bio Writer" : "Creator Account Tools",
-      kind: "tool", toolName: "read_creator_profile", status: "succeeded",
-      promptSummary: directBioSpecialist
-        ? "The General Manager routed this focused bio task directly to the specialist, which used its shared allowlisted profile-read tool."
-        : "Read the minimum profile fields, then pass them to Profile Bio Writer for a draft.",
-      outputSummary: "Loaded only name, niche, content style, current public bio, and languages for this account; no social metrics or private account data were included.", durationMs: Math.max(0, Date.now() - readStartedAt),
-    })
-    const specialistStartedAt = Date.now()
-    const bioResult = await callJsonModel<{ bio: string }>(user, JSON.stringify({
-      objective: String(plan.accountBioGoal || prompt).trim().slice(0, 600),
-      outputLanguage: language === "pt" ? "Portuguese" : "English",
-      profileFacts: {
-        name: [profile.firstName, profile.lastName].filter(Boolean).join(" "),
-        niche: profile.creatorProfile?.niche || [],
-        contentStyle: profile.creatorProfile?.contentStyle || "",
-        currentBio: String(profile.creatorProfile?.bio || "").slice(0, 900),
-        languages: profile.creatorProfile?.languages || [],
+    type BioWorkflowState = { profile: any | null; bio: string; credits: any }
+    const readProfileTool: AiTeamTypedTool<BioWorkflowState, any> = {
+      name: "read_creator_profile_for_bio",
+      permission: "creator.profile.read",
+      idempotencyKey: () => null,
+      execute: async (state) => {
+        const readStartedAt = Date.now()
+        const profile: any = await User.findById(userId).select({ firstName: 1, lastName: 1, "creatorProfile.bio": 1, "creatorProfile.niche": 1, "creatorProfile.contentStyle": 1, "creatorProfile.languages": 1 }).lean()
+        if (!profile) throw new AiTeamError("user_not_found", 404)
+        state.profile = profile
+        execution.steps.push({
+          agentId: "creator-account-service", agentName: "Creator Account Tools", kind: "tool", toolName: "read_creator_profile", status: "succeeded",
+          promptSummary: "Read the allowlisted public-profile facts required by Profile Bio Writer.",
+          outputSummary: "Loaded only name, niche, content style, current public bio, and languages for this account; no social metrics or private account data were included.", durationMs: Math.max(0, Date.now() - readStartedAt),
+        })
+        return { disposition: "continue", nextTool: "write_profile_bio", value: { profileLoaded: true } }
       },
-    }), "profile_bio_draft", PROFILE_BIO_SCHEMA as unknown as Record<string, unknown>, PROFILE_BIO_WRITER_SYSTEM, { agentId: "profile-bio-writer" })
-    addModelUsage(execution, bioResult)
-    const bio = String(bioResult.value.bio || "").trim().slice(0, 900)
-    if (bio.length < 20) throw new AiTeamError("profile_bio_draft_invalid", 502)
-    execution.steps.push({
-      agentId: "profile-bio-writer", agentName: "Profile Bio Writer", kind: "specialist", status: "succeeded", model: bioResult.model,
-      promptSummary: "Draft a public creator bio from the creator's goal and the allowlisted profile context.",
-      outputSummary: "Returned an editable bio draft. It was not saved or published.", durationMs: Math.max(0, Date.now() - specialistStartedAt),
-      inputTokens: bioResult.inputTokens, outputTokens: bioResult.outputTokens, creditsCharged: bioResult.creditsCharged, estimatedCostUsd: bioResult.estimatedCostUsd,
+    }
+    const writeBioTool: AiTeamTypedTool<BioWorkflowState, any> = {
+      name: "write_profile_bio",
+      permission: "creator.profile.bio.draft",
+      idempotencyKey: () => null,
+      execute: async (state) => {
+        const profile = state.profile
+        if (!profile) return { disposition: "failed", value: { reason: "profile_read_missing" } }
+        const specialistStartedAt = Date.now()
+        const bioResult = await callJsonModel<{ bio: string }>(user, JSON.stringify({
+          objective: String(plan.accountBioGoal || prompt).trim().slice(0, 600),
+          outputLanguage: language === "pt" ? "Portuguese" : "English",
+          profileFacts: {
+            name: [profile.firstName, profile.lastName].filter(Boolean).join(" "),
+            niche: profile.creatorProfile?.niche || [],
+            contentStyle: profile.creatorProfile?.contentStyle || "",
+            currentBio: String(profile.creatorProfile?.bio || "").slice(0, 900),
+            languages: profile.creatorProfile?.languages || [],
+          },
+        }), "profile_bio_draft", PROFILE_BIO_SCHEMA as unknown as Record<string, unknown>, PROFILE_BIO_WRITER_SYSTEM, { agentId: "profile-bio-writer" })
+        addModelUsage(execution, bioResult)
+        const bio = String(bioResult.value.bio || "").trim().slice(0, 900)
+        if (bio.length < 20) throw new AiTeamError("profile_bio_draft_invalid", 502)
+        state.bio = bio
+        state.credits = bioResult.credits
+        execution.steps.push({
+          agentId: "profile-bio-writer", agentName: "Profile Bio Writer", kind: "specialist", status: "succeeded", model: bioResult.model,
+          promptSummary: "Draft a public creator bio from the creator's goal and the allowlisted profile context.",
+          outputSummary: "Returned an editable bio draft. It was not saved or published.", durationMs: Math.max(0, Date.now() - specialistStartedAt),
+          inputTokens: bioResult.inputTokens, outputTokens: bioResult.outputTokens, creditsCharged: bioResult.creditsCharged, estimatedCostUsd: bioResult.estimatedCostUsd,
+        })
+        return { disposition: "awaiting_confirmation", value: { bio }, receiptValue: { draftReady: true } }
+      },
+    }
+    const bioWorkflowState: BioWorkflowState = { profile: null, bio: "", credits: activeCredits }
+    const bioLoop = await runAiTeamRegisteredWorkflow({
+      workflowId: "creator.bio.draft",
+      initialStep: readProfileTool.name,
+      state: bioWorkflowState,
+      tools: new Map([[readProfileTool.name, readProfileTool], [writeBioTool.name, writeBioTool]]),
+      canRun: (permission) => ["creator.profile.read", "creator.profile.bio.draft"].includes(permission),
+      maxSteps: 2,
     })
+    const bioState = bioLoop.steps[bioLoop.steps.length - 1]?.value as { bio?: string } | undefined
+    const bio = String(bioState?.bio || "").trim()
+    if (bioLoop.disposition !== "awaiting_confirmation" || bio.length < 20) {
+      throw new AiTeamError(`profile_bio_workflow_${bioLoop.stopReason}`, 502)
+    }
     execution.status = "succeeded"; execution.resultSummary = "Profile Bio Writer returned a draft for creator approval; no profile data was changed."
     execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
     const responseText = language === "pt" ? "Preparei uma sugestão de bio. Revise o texto e escolha se quer aplicar ao seu perfil." : "I drafted a bio for you. Review it and choose whether to apply it to your profile."
-    return { text: responseText, execution, credits: bioResult.credits, metadata: { kind: "profile_bio_draft", bio } }
+    return { text: responseText, execution, credits: bioWorkflowState.credits, metadata: { kind: "profile_bio_draft", workflowDisposition: "awaiting_confirmation", workflowStage: "review", bio } }
   }
 
   if (operation === "update_profile") {
@@ -7129,10 +7191,14 @@ export async function executeCreatorManagerRequest({
     }
     const taskId = String(conversation.activeWorkflow?.taskId || "")
     const inputKey = `${String(pendingInteraction.pendingActionId)}:${field}:${createHash("sha256").update(String(prompt).normalize("NFKC").trim().toLocaleLowerCase()).digest("hex").slice(0, 32)}`
-    const loop = await runAiTeamAgentLoop({
-      initialTool: validateTool.name, state: { pendingActionId: String(pendingInteraction.pendingActionId), taskId, inputKey },
+    const loop = await runAiTeamRegisteredWorkflow({
+      workflowId: "creator.brand.outreach.resume",
+      initialStep: validateTool.name, state: { pendingActionId: String(pendingInteraction.pendingActionId), taskId, inputKey },
       tools: new Map([[validateTool.name, validateTool], [resumeTool.name, resumeTool]]), maxSteps: 4,
-      canRun: (permission) => permission === "brand_chat_send" && settings?.brandChatSendEnabled === true,
+      // The existing outreach handler owns the granular settings, plan,
+      // recipient, confirmation, and idempotency checks. This loop gate only
+      // verifies that the server registered the intended tool.
+      canRun: (permission) => permission === "brand_chat_send",
       persistentIdempotency: {
         begin: async (receipt) => {
           const scope = { userId: new mongoose.Types.ObjectId(userId), conversationId: conversation._id, taskId: String((receipt.state as ResumeState).taskId || "legacy"), toolName: receipt.toolName, idempotencyKey: receipt.key }
@@ -7743,7 +7809,14 @@ export async function executeCreatorManagerRequest({
 
   if (plan.action === "workflow_request") {
     try {
-      return await createCreatorWorkflowChange({ user, conversation, plan, settings, execution, startedAt, credits: managerPlanResult.credits })
+      return await runAiTeamRegisteredDomainHandler({
+        workflowId: "creator.workflow_settings",
+        name: "creator_workflow_settings",
+        permission: "creator.workflow_settings",
+        action: plan.action,
+        execute: () => createCreatorWorkflowChange({ user, conversation, plan, settings, execution, startedAt, credits: managerPlanResult.credits }),
+        canRun: (permission) => permission === "creator.workflow_settings",
+      })
     } catch (error: any) {
       execution.status = "blocked"; execution.errorCode = String(error?.code || "workflow_change_invalid").slice(0, 100)
       execution.resultSummary = "The workflow proposal was rejected by server-side settings validation. No workflow settings changed."
@@ -7772,11 +7845,26 @@ export async function executeCreatorManagerRequest({
   }
 
   if (plan.action === "account_request") {
-    return executeCreatorAccountRequest({ user, prompt, conversation, execution, plan, managerPlanResult, startedAt, directBioSpecialist })
+    return runAiTeamRegisteredDomainHandler({
+      workflowId: plan.accountOperation === "update_profile" && plan.accountFields.includes("bio")
+        ? "creator.bio.apply" : "creator.account",
+      name: "creator_account_workflow",
+      permission: "creator.account_request",
+      action: plan.action,
+      execute: () => executeCreatorAccountRequest({ user, prompt, conversation, execution, plan, managerPlanResult, startedAt, directBioSpecialist }),
+      canRun: (permission) => permission === "creator.account_request",
+    })
   }
 
   if (plan.action === "template_request" || plan.action === "signature_request") {
-    return executeCreatorTemplateRequest({ user, conversation, prompt, execution, plan, managerPlanResult, startedAt, context, signatureOnly: plan.action === "signature_request" })
+    return runAiTeamRegisteredDomainHandler({
+      workflowId: "creator.templates",
+      name: "creator_template_workflow",
+      permission: "creator.template_request",
+      action: plan.action,
+      execute: () => executeCreatorTemplateRequest({ user, conversation, prompt, execution, plan, managerPlanResult, startedAt, context, signatureOnly: plan.action === "signature_request" }),
+      canRun: (permission) => permission === "creator.template_request",
+    })
   }
 
   if (plan.action === "find_brands") {
@@ -7795,23 +7883,42 @@ export async function executeCreatorManagerRequest({
       execution.status = "succeeded"; execution.intent = "find_brands_category_unavailable"
       execution.resultSummary = "No exact existing brand category tag could be resolved."
       execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
-      return { text, execution, credits: managerPlanResult.credits, metadata: null }
+      return { text, execution, credits: managerPlanResult.credits, metadata: { kind: "manager_action_clarification", field: "category", workflowDisposition: "awaiting_input" } }
     }
     const searchTerms = normalizeBrandSearchTerms(plan.searchTerms, excludePreviouslyContacted)
     if (!searchTerms.length && !excludePreviouslyContacted && !brandCategories.length) {
       const text = "Which brands, categories, products, or collaboration types should I search for? I need explicit search terms; I won’t infer brand fit from a short profile bio."
       execution.status = "succeeded"; execution.resultSummary = "Asked for explicit directory-search terms; no creator-brand fit was inferred from the profile."
       execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
-      return { text, execution, credits: managerPlanResult.credits, metadata: null }
+      return { text, execution, credits: managerPlanResult.credits, metadata: { kind: "manager_action_clarification", field: "search_terms", workflowDisposition: "awaiting_input" } }
     }
-    const results = await findBrandsForCreator({
-      user: activePlanUser,
-      searchTerms,
-      brandCategories,
-      excludePreviouslyContacted,
-      limit: requestedBrandBatchLimit(prompt) ?? 0,
-      execution,
+    type BrandRecommendationState = { results: any[] }
+    const searchTool: AiTeamTypedTool<BrandRecommendationState, any[]> = {
+      name: "search_brand_directory",
+      permission: "creator.brand_search",
+      idempotencyKey: () => null,
+      execute: async (state) => {
+        state.results = await findBrandsForCreator({
+          user: activePlanUser,
+          searchTerms,
+          brandCategories,
+          excludePreviouslyContacted,
+          limit: requestedBrandBatchLimit(prompt) ?? 0,
+          execution,
+        })
+        return { disposition: "needs_input", value: state.results }
+      },
+    }
+    const searchWorkflow = await runAiTeamRegisteredWorkflow({
+      workflowId: "creator.brand.recommendations",
+      initialStep: searchTool.name,
+      state: { results: [] },
+      tools: new Map([[searchTool.name, searchTool]]),
+      canRun: (permission) => permission === "creator.brand_search" && settings?.brandSearchEnabled !== false,
+      maxSteps: 1,
     })
+    if (searchWorkflow.disposition !== "needs_input") throw new AiTeamError("brand_recommendation_workflow_failed", 502)
+    const results = (searchWorkflow.steps[0]?.value as any[]) || []
     const responseLanguage = plan.responseLanguage === "pt" ? "pt" : "en"
     const text = results.length
       ? excludePreviouslyContacted
@@ -7860,6 +7967,13 @@ export async function executeCreatorManagerRequest({
 
 
   if (plan.action === "search_inbox") {
+    return runAiTeamRegisteredDomainHandler({
+      workflowId: "creator.inbox.search",
+      name: "creator_inbox_search_workflow",
+      permission: "creator.inbox.search",
+      action: plan.action,
+      canRun: (permission) => permission === "creator.inbox.search",
+      execute: async () => {
     if (!isActiveMaxInboxPlan(user)) {
       execution.status = "blocked"; execution.errorCode = "ai_max_plan_required"
       execution.resultSummary = "Manager inbox search is included with Max."
@@ -7884,15 +7998,31 @@ export async function executeCreatorManagerRequest({
     execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
     return {
       text, execution, credits: managerPlanResult.credits,
-      metadata: { kind: "inbox_search", operation: "search", coverage: search.coverage, selectionOperation: inferInboxSelectionOperation(prompt), requestPrompt: prompt, semantic: search.semantic, capabilities: inboxCapabilities(settings), results: search.results },
+      metadata: { kind: "inbox_search", workflowDisposition: "awaiting_input", operation: "search", coverage: search.coverage, selectionOperation: inferInboxSelectionOperation(prompt), requestPrompt: prompt, semantic: search.semantic, capabilities: inboxCapabilities(settings), results: search.results },
     }
+      },
+    })
   }
 
   if (plan.action === "inbox_request") {
-    return executeInboxManagerRequest({ user, prompt, conversation, settings, execution, plan, context, managerPlanResult, startedAt })
+    return runAiTeamRegisteredDomainHandler({
+      workflowId: "creator.inbox",
+      name: "creator_inbox_workflow",
+      permission: "creator.inbox_request",
+      action: plan.action,
+      execute: () => executeInboxManagerRequest({ user, prompt, conversation, settings, execution, plan, context, managerPlanResult, startedAt }),
+      canRun: (permission) => permission === "creator.inbox_request",
+    })
   }
 
   if (plan.action === "draft_brand_pitch") {
+    return runAiTeamRegisteredDomainHandler({
+      workflowId: "creator.brand.pitch_draft",
+      name: "creator_brand_pitch_draft_workflow",
+      permission: "brand_pitch_draft",
+      action: plan.action,
+      canRun: (permission) => permission === "brand_pitch_draft",
+      execute: async () => {
     if (settings?.brandPitchDraftEnabled === false) {
       execution.status = "blocked"; execution.errorCode = "manager_brand_pitch_draft_disabled"
       execution.resultSummary = "AI brand pitch drafting is disabled in Manager permissions."
@@ -8006,10 +8136,21 @@ export async function executeCreatorManagerRequest({
       text, execution, credits: pitch.credits,
       metadata: { kind: "email_draft_created", draftId: String(savedDraft._id), brandId: String(selectedBrand._id), brandName: selectedBrand.name, subject },
     }
+      },
+    })
   }
 
   if (plan.action === "send_brand_email") {
-    return executeBrandEmailSendWorkflow({ user, prompt, conversation, settings, execution, plan, managerPlanResult, startedAt, context })
+    return runAiTeamRegisteredDomainHandler({
+      workflowId: "creator.brand.outreach",
+      name: "creator_brand_outreach_workflow",
+      permission: "brand_chat_send",
+      action: plan.action,
+      execute: () => executeBrandEmailSendWorkflow({ user, prompt, conversation, settings, execution, plan, managerPlanResult, startedAt, context }),
+      // The handler performs the authoritative feature, plan, recipient,
+      // confirmation, and idempotency checks and returns the user-facing block.
+      canRun: (permission) => permission === "brand_chat_send",
+    })
   }
 
   if (plan.action === "unsupported") {

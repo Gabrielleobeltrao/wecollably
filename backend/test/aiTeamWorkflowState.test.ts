@@ -72,6 +72,29 @@ test("search results stay in an input-waiting state until the user chooses a nex
   assert.equal(aiTeamWorkflowMemory(brandSearch)?.status, "awaiting_user")
 })
 
+test("successful response delivery does not complete a bio workflow before approval and update", () => {
+  const draft = transitionAiTeamWorkflow({
+    prompt: "Improve my profile bio",
+    action: "account_request",
+    executionStatus: "succeeded",
+    metadata: { kind: "profile_bio_draft", workflowDisposition: "awaiting_confirmation", workflowStage: "review" },
+    now: fixedNow,
+  }).workflow
+  assert.equal(draft.status, "awaiting_confirmation")
+  assert.equal(aiTeamWorkflowMemory(draft)?.status, "awaiting_user")
+
+  const applied = transitionAiTeamWorkflow({
+    current: draft,
+    prompt: "Use this bio",
+    action: "account_request",
+    executionStatus: "succeeded",
+    metadata: { kind: "profile_updated", fields: ["bio"], workflowDisposition: "completed" },
+    now: new Date(fixedNow.getTime() + 1000),
+  }).workflow
+  assert.equal(applied.taskId, draft.taskId)
+  assert.equal(applied.status, "completed")
+})
+
 test("unrelated workflow creates its own task while previous task context remains non-authoritative", () => {
   const first = transitionAiTeamWorkflow({
     prompt: "Update my profile bio",

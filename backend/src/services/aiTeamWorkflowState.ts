@@ -328,6 +328,8 @@ export function transitionAiTeamWorkflow(input: {
     "inbox_search_results",
     "inbox_conversation_picker",
     "inbox_thread_preview",
+    "account_request_clarification",
+    "manager_action_clarification",
   ])
   let status: AiTeamWorkflowStatus
   const disposition = String(metadata.workflowDisposition || "")

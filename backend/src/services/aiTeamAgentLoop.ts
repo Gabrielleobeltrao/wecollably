@@ -37,6 +37,106 @@ export type AiTeamPersistentIdempotency = {
   fail?(input: { toolName: string; key: string; state: unknown }): Promise<void>
 }
 
+export type AiTeamDomainHandlerResult = {
+  text?: string
+  execution?: { status?: string; steps?: Array<{ status?: string; kind?: string; toolName?: string }> }
+  metadata?: Record<string, any> | null
+  [key: string]: unknown
+}
+
+const NON_OPERATIONAL_ROUTE_TOOLS = new Set(["dispatch_registered_route", "search_platform_knowledge"])
+
+/**
+ * Convert a registered domain handler's structured result into task lifecycle
+ * state. Natural-language text is intentionally never used as evidence that a
+ * tool ran or that an operational task completed.
+ */
+export function classifyAiTeamDomainOutcome(input: {
+  action: string
+  executionStatus?: unknown
+  metadata?: Record<string, any> | null
+  steps?: Array<{ status?: string; kind?: string; toolName?: string }>
+}): "active" | "awaiting_input" | "awaiting_confirmation" | "completed" | "failed" | "blocked" {
+  const status = String(input.executionStatus || "").toLowerCase()
+  if (status === "failed") return "failed"
+  if (status === "blocked") return "blocked"
+  const explicit = String(input.metadata?.workflowDisposition || "").toLowerCase()
+  if (["active", "awaiting_input", "awaiting_confirmation", "completed", "failed", "blocked"].includes(explicit)) {
+    return explicit as ReturnType<typeof classifyAiTeamDomainOutcome>
+  }
+  const kind = String(input.metadata?.kind || "")
+  if (kind === "hub_workflow_handoff") return "active"
+  if (["brand_send_input_expired", "pending_confirmation_expired"].includes(kind)) return "active"
+  if (["profile_bio_draft", "brand_send_contact_picker", "pending_username_change", "pending_affiliate_support_change", "pending_template_change", "creator_template_change", "workflow_settings_review", "workflow_settings_change", "inbox_action"].includes(kind)) {
+    return "awaiting_confirmation"
+  }
+  if (["brand_send_clarification", "brand_search_results", "inbox_search_results", "inbox_reply_clarification", "inbox_compose_clarification", "inbox_category_picker", "inbox_conversation_picker", "inbox_thread_preview", "text_choice", "account_request_clarification", "manager_action_clarification", "profile_banner_picker"].includes(kind)) {
+    return "awaiting_input"
+  }
+  if (["email_draft_created", "brand_email_sent", "brand_email_batch_sent", "profile_updated", "account_profile_answer", "account_plan_answer", "affiliate_account_answer", "creator_templates", "creator_template_detail", "inbox_category_created", "inbox_indexed", "inbox_action_completed"].includes(kind)) {
+    return "completed"
+  }
+  if (status === "partial") return "active"
+  const completedTool = (input.steps || []).some((step) => step.status === "succeeded"
+    && ["tool", "workflow"].includes(String(step.kind || ""))
+    && !NON_OPERATIONAL_ROUTE_TOOLS.has(String(step.toolName || "")))
+  if (completedTool) return "completed"
+  if (String(input.action || "") === "clarify") return "awaiting_input"
+  // A routed domain task with no structured interaction and no successful
+  // operational tool cannot be reported as completed. Keep it open for input.
+  if (["account_request", "template_request", "signature_request", "workflow_request", "find_brands", "index_inbox", "search_inbox", "inbox_request", "draft_brand_pitch", "send_brand_email"].includes(String(input.action || ""))) {
+    return "awaiting_input"
+  }
+  return "completed"
+}
+
+/** Run an existing registered handler through the same typed loop used by multi-step workflows. */
+export async function runAiTeamDomainHandler<T extends AiTeamDomainHandlerResult>(input: {
+  name: string
+  permission: string
+  action: string
+  execute: () => Promise<T>
+  canRun?: (permission: string) => boolean | Promise<boolean>
+}): Promise<T> {
+  const tool: AiTeamTypedTool<null, T> = {
+    name: input.name,
+    permission: input.permission,
+    idempotencyKey: () => null,
+    execute: async () => {
+      const value = await input.execute()
+      const disposition = classifyAiTeamDomainOutcome({
+        action: input.action,
+        executionStatus: value.execution?.status,
+        metadata: value.metadata,
+        steps: value.execution?.steps,
+      })
+      const workflowDisposition = disposition === "failed" || disposition === "blocked"
+        ? undefined
+        : disposition
+      if (workflowDisposition && value.metadata && typeof value.metadata === "object") {
+        value.metadata.workflowDisposition = workflowDisposition
+      } else if (workflowDisposition && disposition === "awaiting_input" && value.metadata == null) {
+        value.metadata = { kind: "manager_action_clarification", workflowDisposition }
+        value.text = "I need one more detail before I can run that workflow. No changes or messages were sent."
+      }
+      const loopDisposition: AiTeamToolDisposition = disposition === "active" || disposition === "awaiting_input"
+        ? "needs_input"
+        : disposition === "blocked" ? "failed" : disposition
+      return { disposition: loopDisposition, value }
+    },
+  }
+  const loop = await runAiTeamAgentLoop({
+    initialTool: input.name,
+    state: null,
+    tools: new Map([[tool.name, tool]]),
+    canRun: (permission) => input.canRun ? input.canRun(permission) : permission === input.permission,
+    maxSteps: 1,
+  })
+  const result = loop.steps[0]?.value as T | undefined
+  if (!result) throw new Error(`Domain workflow ${input.name} did not return a structured result (${loop.stopReason}).`)
+  return result
+}
+
 export async function runAiTeamAgentLoop<TState>(input: {
   initialTool: string
   state: TState

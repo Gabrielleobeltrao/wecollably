@@ -6,7 +6,19 @@ As rotas do AI Team ficam em `backend/src/routes/aiTeam.routes.ts`; `aiTeam.cont
 
 O planner retorna uma ação estruturada e uma decisão de ciclo de tarefa (`continue_current`, `start_new`, `resume_paused` ou `none`). No fluxo de outreach com uma pergunta ou escolha pendente, o Manager consulta o planner antes de consumir texto livre. Isso permite distinguir uma resposta da tarefa de uma pergunta paralela ou intenção nova. Cancelamento explícito é resolvido antes de interpretar o texto como resposta. Escolhas estruturadas da interface seguem pelos handlers da seleção pendente.
 
-## Três camadas de estado
+## Arquitetura compartilhada em cinco camadas
+
+1. **Hub** (`aiTeamManager.ts` + controller): conversa, interpreta intenção, decide entre resposta livre e uma intenção registrada, e comunica o resultado. Ele não define sozinho os passos operacionais.
+2. **Workflow Registry** (`aiTeamWorkflowRegistry.ts`): catálogo server-owned com IDs, domínio/intenção, entradas, passos, permissões de cada passo, transições determinísticas permitidas e condições de parada. Um fluxo sem registro não pode ser executado pelo engine.
+3. **Workflow Engine** (`aiTeamWorkflowEngine.ts`, com o driver tipado de `aiTeamAgentLoop.ts`): valida catálogo, ferramentas, permissões declaradas, arestas de continuação, limite de passos e resultados estruturados. Ele coordena estado e para em input/confirmação/falha sem inferir sucesso pelo texto do Hub.
+4. **Collabs**: especialistas como Profile Bio Writer, Pitch Writer, Creator Account Manager e Brand Intelligence. Entram apenas nas etapas que precisam de geração ou análise; não são autoridades de permissão nem definem a próxima etapa operacional.
+5. **Tools**: serviços e operações reais do backend. Eles continuam verificando autorização, dados, plano, confirmação, concorrência e idempotência, e são a fonte da verdade sobre execução.
+
+O catálogo atual cobre bio draft/aplicação aprovada, recomendações/busca de marcas, draft de pitch, envio inicial e retomada de outreach, conta Creator, templates/assinaturas, configurações de workflow e operações/search da inbox. A migração é progressiva: contratos de domínio ainda chamam handlers existentes como uma etapa registrada. O envio individual/em lote continua dentro do serviço de outreach existente e o registry não copia sua lógica.
+
+O planner pode classificar e fornecer entradas, mas só o Registry decide quais etapas e dependências existem. O Engine percorre apenas as transições `next` declaradas e cada ferramenta retorna uma disposição estruturada. Perguntas paralelas não consomem interação pendente incompatível; uma tarefa pausada mantém estado por `taskId`, sem compartilhar seleções com uma tarefa nova.
+
+### Memória e autoridade
 
 - **Memória conversacional:** mensagens da conversa, resumo/checkpoint e memória do creator. Serve para contexto e continuidade; uma lembrança ou resposta do modelo não concede permissão.
 - **Estado operacional:** `activeWorkflow.operationalState`, isolado por `taskId`, guarda etapa, marcas, template, objetivo, modo de escrita e contagem/dados de destinatários. Uma tarefa nova não adota dados de outra; estado legado sem `taskId` é descartado ao entrar no limite de uma tarefa identificada. E-mails de destinatários permanecem dados server-side, não são enviados no contexto do planner.
@@ -16,7 +28,7 @@ Os dados persistidos da conversa e os schemas correspondentes estão em `backend
 
 ## Execução de tarefas
 
-`aiTeamAgentLoop.ts` é um driver server-owned de ferramentas tipadas: valida ferramenta, permissão, limite de passos e resultado; uma ferramenta pode devolver a próxima ferramenta. Atualmente, o uso no Manager está focado em retomar entradas tipadas do outreach: valida o contexto/ação pendente e chama o workflow de outreach já existente. Não é um loop autônomo global para todos os agentes ou domínios.
+`aiTeamAgentLoop.ts` é o driver server-owned de ferramentas tipadas; `aiTeamWorkflowEngine.ts` é sua fronteira de execução contra o catálogo. O engine rejeita ferramenta não catalogada, incompatibilidade de permissão e continuação não declarada. Não é um planner autônomo global: o modelo não pode inventar ferramentas ou procedimentos. Cada handler continua mantendo suas validações.
 
 O loop do outreach tem limite local de quatro etapas (o driver limita a seis no máximo). Ele não inventa destinatários nem confirma envio. Os serviços existentes revalidam marca, template, elegibilidade, permissões, limites e confirmação. O envio da proposta continua condicionado à confirmação explícita apropriada.
 
@@ -27,6 +39,16 @@ Idempotência tem duas proteções distintas:
 - Ações de envio pendentes usam a própria ação no banco e uma reivindicação atômica de estado antes de chamar o serviço. Isso protege o envio mesmo em duas requisições concorrentes.
 
 Não trate a primeira proteção como uma idempotência universal para cada ferramenta/plataforma. Ao conectar outros domínios ao loop, cada operação com efeito externo precisa definir chave estável, autorização, confirmação e política de replay próprias, reaproveitando seu serviço atual.
+
+### Lifecycle operacional por resultado estruturado
+
+`runAiTeamRegisteredDomainHandler` adapta handlers existentes de conta/perfil, templates/assinaturas, workflows e inbox ao catálogo e ao driver. Bio, busca/recomendações de marca e retomada de outreach usam o runner registrado de múltiplas etapas. Isso não substitui os serviços: os handlers continuam donos da validação e das operações. O controller define o lifecycle a partir de `workflowDisposition`, metadata de interação e etapas operacionais registradas; texto como “vou encaminhar” não é recibo de execução. `dispatch_registered_route` e busca de conhecimento não contam como operação de domínio.
+
+Uma resposta HTTP/modelo pode ter sucesso enquanto a tarefa segue aberta. Clarificação e busca ficam em `awaiting_input`; propostas e rascunhos que precisam de ação do usuário ficam em `awaiting_confirmation`; resultado persistido ou ferramenta concluída pode fechar a tarefa. Falha e bloqueio continuam distintos de conclusão.
+
+O caminho de bio usa `creator.bio.draft` para executar leitura de perfil permitida → Profile Bio Writer na mesma solicitação. O resultado permanece como rascunho e aguarda revisão; não grava a bio. A aplicação do texto aprovado é catalogada separadamente como `creator.bio.apply`; o handler de `update_profile` salva somente o valor exato escolhido pelo creator e mantém validação existente. Nenhuma autoridade de escrita foi concedida ao agente de redação.
+
+Os adaptadores de domínio usam uma etapa registrada por invocação do handler; a continuação automática entre ferramentas ocorre dentro dos workflows que declaram dependências (como leitura + redação da bio e validação + retomada do outreach). O resultado de uma resposta pode ser conversacionalmente bem-sucedido enquanto a tarefa permanece aberta. Uma interação que depende do usuário encerra esse ciclo deliberadamente e é retomada numa nova solicitação, vinculada à tarefa/ação persistida. Não há worker assíncrono novo nem promessa de execução em background.
 
 ## Normalização e status
 
@@ -46,6 +68,15 @@ cd backend && npx tsx --test test/aiTeamWorkflowState.test.ts test/aiTeamAgentLo
 ```
 
 Antes de alterar uma permissão ou efeito externo, confira o handler/serviço correspondente e os testes do domínio. Este documento descreve o código atual; ele não substitui a validação dos contratos e das configurações de runtime.
+
+Os testes de `aiTeamWorkflowEngine.test.ts` validam integridade do catálogo, continuação declarada, negação de mudança de permissão e rejeição de ferramenta não registrada. Os testes existentes cobrem lifecycle e continuidade de bio, recuperação de busca de marca, seleção individual/em lote, confirmação e idempotência. As regressões HTTP usam handlers reais nos caminhos cobertos; integrações externas são simuladas e não houve envio real a marcas.
+
+### Execução multi-etapa e conclusão (2026-12-27)
+
+- `aiTeamAgentLoop.ts` classifica estado operacional por resultado estruturado. Resposta conversacional bem-sucedida não fecha uma tarefa se houve apenas roteamento, conhecimento do produto ou ausência de operação; o resultado vira pedido de informação ou continua ativo.
+- Os handlers registrados de conta/perfil, templates/assinaturas, workflows e inbox passam pelo adaptador tipado do loop. Validações de domínio, feature flags, confirmações e idempotência continuam nos serviços existentes.
+- Bio: leitura allowlisted e Profile Bio Writer rodam em sequência sem nova mensagem. O loop para em aprovação; aplicar continua sendo uma chamada separada com o texto exato aceito pelo creator.
+- Cobertura adicionada para lifecycle de domínios, handler sem operação real, encadeamento de duas ferramentas e transição bio rascunho → aprovação → perfil atualizado.
 
 ## Checkpoint de validação V1 (2026-12-27)
 

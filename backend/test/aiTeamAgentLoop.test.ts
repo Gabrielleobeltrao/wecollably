@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { runAiTeamAgentLoop, type AiTeamTypedTool } from "../src/services/aiTeamAgentLoop.js"
+import { classifyAiTeamDomainOutcome, runAiTeamAgentLoop, runAiTeamDomainHandler, type AiTeamTypedTool } from "../src/services/aiTeamAgentLoop.js"
 import { mergeAiTeamTaskOperationalState } from "../src/services/aiTeamWorkflowState.js"
 
 const brandA = "aaaaaaaaaaaaaaaaaaaaaaaa"
@@ -93,6 +93,99 @@ test("loop rejects an unbounded continue without a typed next tool", async () =>
   const result = await runAiTeamAgentLoop({ initialTool: "incomplete", state: {}, tools: new Map([["incomplete", incomplete]]), canRun: () => true })
   assert.equal(result.disposition, "failed")
   assert.equal(result.stopReason, "invalid_continuation")
+})
+
+test("domain lifecycle is based on structured operations, not reassuring response text", async () => {
+  const routedOnly = classifyAiTeamDomainOutcome({
+    action: "account_request",
+    executionStatus: "succeeded",
+    steps: [{ status: "succeeded", kind: "tool", toolName: "dispatch_registered_route" }],
+  })
+  assert.equal(routedOnly, "awaiting_input")
+
+  const knowledgeOnly = classifyAiTeamDomainOutcome({
+    action: "template_request",
+    executionStatus: "succeeded",
+    steps: [{ status: "succeeded", kind: "tool", toolName: "search_platform_knowledge" }],
+  })
+  assert.equal(knowledgeOnly, "awaiting_input")
+
+  assert.equal(classifyAiTeamDomainOutcome({
+    action: "account_request", executionStatus: "succeeded",
+    metadata: { kind: "profile_bio_draft" },
+  }), "awaiting_confirmation")
+  assert.equal(classifyAiTeamDomainOutcome({
+    action: "inbox_request", executionStatus: "succeeded",
+    metadata: { kind: "inbox_search_results" },
+  }), "awaiting_input")
+  assert.equal(classifyAiTeamDomainOutcome({
+    action: "send_brand_email", executionStatus: "succeeded",
+    metadata: { kind: "brand_send_contact_picker" },
+  }), "awaiting_confirmation")
+  assert.equal(classifyAiTeamDomainOutcome({
+    action: "template_request", executionStatus: "succeeded",
+    steps: [{ status: "succeeded", kind: "tool", toolName: "persist_creator_template" }],
+  }), "completed")
+
+  const domainCases = [
+    ["account_request", { kind: "account_request_clarification" }, "awaiting_input"],
+    ["template_request", { kind: "creator_template_change" }, "awaiting_confirmation"],
+    ["signature_request", { kind: "pending_template_change" }, "awaiting_confirmation"],
+    ["workflow_request", { kind: "workflow_settings_review" }, "awaiting_confirmation"],
+    ["inbox_request", { kind: "inbox_action" }, "awaiting_confirmation"],
+    ["find_brands", { kind: "brand_search_results" }, "awaiting_input"],
+    ["send_brand_email", { kind: "brand_email_batch_sent" }, "completed"],
+    ["draft_brand_pitch", { kind: "email_draft_created" }, "completed"],
+  ] as const
+  for (const [action, metadata, expected] of domainCases) {
+    assert.equal(classifyAiTeamDomainOutcome({ action, executionStatus: "succeeded", metadata }), expected, action)
+  }
+})
+
+test("registered domain handler cannot claim completion without an operation or persisted interaction", async () => {
+  let calls = 0
+  const result = await runAiTeamDomainHandler({
+    name: "creator_account_workflow", permission: "creator.account_request", action: "account_request",
+    execute: async () => {
+      calls += 1
+      return { text: "I'm forwarding this to the profile specialist now.", execution: { status: "succeeded", steps: [{ kind: "tool", toolName: "dispatch_registered_route", status: "succeeded" }] }, metadata: null }
+    },
+  })
+  assert.equal(calls, 1)
+  assert.equal(result.metadata?.workflowDisposition, "awaiting_input")
+  assert.equal(result.metadata?.kind, "manager_action_clarification")
+  assert.match(String(result.text), /No changes or messages were sent/)
+})
+
+test("a bio request automatically runs its authorized read and writer steps, then stops for creator approval", async () => {
+  const state = { profile: null as null | { name: string }, bio: "" }
+  const calls: string[] = []
+  const read: AiTeamTypedTool<typeof state> = {
+    name: "read_creator_profile_for_bio", permission: "creator.profile.read", idempotencyKey: () => null,
+    execute: async (current) => {
+      calls.push("read")
+      current.profile = { name: "Avery Creator" }
+      return { disposition: "continue", nextTool: "write_profile_bio", value: { profileLoaded: true } }
+    },
+  }
+  const write: AiTeamTypedTool<typeof state> = {
+    name: "write_profile_bio", permission: "creator.profile.bio.draft", idempotencyKey: () => null,
+    execute: async (current, prior) => {
+      calls.push("writer")
+      assert.equal(current.profile?.name, "Avery Creator")
+      assert.deepEqual(prior[0]?.value, { profileLoaded: true })
+      current.bio = "Avery creates thoughtful beauty and lifestyle content for her community."
+      return { disposition: "awaiting_confirmation", value: { bio: current.bio }, receiptValue: { draftReady: true } }
+    },
+  }
+  const result = await runAiTeamAgentLoop({
+    initialTool: read.name, state, tools: new Map([[read.name, read], [write.name, write]]),
+    canRun: (permission) => ["creator.profile.read", "creator.profile.bio.draft"].includes(permission), maxSteps: 2,
+  })
+  assert.deepEqual(calls, ["read", "writer"], "the workflow advances without another user message")
+  assert.equal(result.disposition, "awaiting_confirmation")
+  assert.equal((result.steps[1]?.value as any)?.bio, state.bio)
+  assert.equal(state.bio.length >= 20, true)
 })
 
 test("durable idempotency replays completed results across separate loop executions", async () => {

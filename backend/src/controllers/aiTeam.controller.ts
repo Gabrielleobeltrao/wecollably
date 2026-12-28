@@ -17,6 +17,7 @@ import { Brand } from "../models/brand.js"
 import { AI_AGENT_MODEL_CONFIG, AI_MANAGER_HANDOFF_AGENT_IDS, AI_TEAM_AGENT_TAGS, AI_TEAM_AGENTS, AI_TEAM_AUTOMATION_TAGS, AI_TEAM_AUTOMATIONS, AI_TEAM_COLLAB_IDENTITIES, AI_TEAM_DEPARTMENTS, AI_TEAM_TOOL_TAGS, AI_TEAM_TOOLS, canonicalAiAgentId, getAiAgentInputContract, getAiAgentModelConfig, getAiTeamCollabIdentity } from "../services/aiTeamCatalog.js"
 import { AiTeamError, decideCreatorUsernameChange, decideCreatorWorkflowSettingsAction, ensureMaxInboxAutoIndexSettings, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, isCreatorWorkspaceAccount, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox, sanitizeManagerEmailHtml, isNewBrandCategoryLookup } from "../services/aiTeamManager.js"
 import { aiTeamWorkflowMemory, buildAiTeamTaskCheckpoint, isAiTeamWorkflowCancellation, mergeAiTeamTaskOperationalState, transitionAiTeamWorkflow } from "../services/aiTeamWorkflowState.js"
+import { classifyAiTeamDomainOutcome } from "../services/aiTeamAgentLoop.js"
 import { getAiCreditsStatus } from "../services/aiCredits.js"
 import { isVoyageConfigured, isVoyageVectorSearchConfigured } from "../services/voyageEmbeddings.js"
 import { AiProviderUsage } from "../models/aiProviderUsage.js"
@@ -1509,6 +1510,24 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     }
   }
   const previousWorkflow: any = conversation.activeWorkflow?.toObject?.() || conversation.activeWorkflow || null
+  // The model's conversational response is not the operational receipt. Use
+  // registered tool/workflow results to decide whether this routed task is
+  // done; an empty or explanatory reply cannot close an unexecuted domain task.
+  const actionForLifecycle = String(execution.routedAction || execution.intent || "")
+  const structuredDisposition = classifyAiTeamDomainOutcome({
+    action: actionForLifecycle,
+    executionStatus: execution.status,
+    metadata: result.metadata && typeof result.metadata === "object" ? result.metadata : null,
+    steps: Array.isArray(execution.steps) ? execution.steps.map((step: any) => step?.toObject?.() || step) : [],
+  })
+  if (result.metadata && typeof result.metadata === "object") {
+    if (!result.metadata.workflowDisposition) result.metadata.workflowDisposition = structuredDisposition
+  } else if (structuredDisposition === "awaiting_input") {
+    result.metadata = { kind: "manager_action_clarification", workflowDisposition: "awaiting_input", workflowStage: "details" }
+    result.text = "I need one more detail before I can run that workflow. No changes or messages were sent."
+  } else if (structuredDisposition === "active") {
+    result.metadata = { kind: "manager_workflow_active", workflowDisposition: "active", workflowStage: "execution" }
+  }
   // A plain-text cancellation must also revoke the matching live action; a
   // cancelled workflow must never leave an old send/confirmation button valid.
   if (isAiTeamWorkflowCancellation(executionPrompt) && previousWorkflow?.pendingActionId) {

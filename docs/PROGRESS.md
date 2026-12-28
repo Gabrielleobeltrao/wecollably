@@ -1,5 +1,20 @@
 # Progresso e checkpoints
 
+## Hub — consolidação do workflow compartilhado (2026-12-27)
+
+- Adicionada arquitetura server-owned em cinco camadas na documentação: Hub, Workflow Registry, Workflow Engine, Collabs e Tools.
+- Criado `aiTeamWorkflowRegistry.ts`, com contratos explícitos de domínio, entradas, passos, permissões, transições determinísticas e condições de conclusão/pausa para bio draft/aplicação aprovada, busca de marcas, outreach e retomada, conta, templates/assinaturas, configurações e inbox.
+- Criado `aiTeamWorkflowEngine.ts`: valida que todas as implementações de ferramenta pertencem ao workflow, confere a permissão declarada e impede transições fora do catálogo. O engine reaproveita o driver e os serviços atuais; não reimplementa envio, validação de plano, confirmação ou idempotência.
+- Migrados para o engine registrado: leitura → Profile Bio Writer; busca de recomendações de marcas; validação → retomada de outreach; e adapters de conta, templates/assinaturas, workflow settings e inbox. O caminho de outreach individual/em lote permanece no serviço atual, acessado pelo handler registrado.
+- A aplicação da bio aprovada tem contrato próprio e continua usando o valor explícito selecionado pelo creator e a validação existente. Conversação livre e tarefas paralelas continuam fora da autoridade operacional do workflow pendente.
+- Draft de pitch e busca read-only da inbox agora usam adapters registrados sobre os handlers existentes. Esses contratos ainda são etapas únicas no registry; seus passos internos continuam implementados e validados pelos serviços atuais.
+- Adicionados testes para integridade do registry, transição permitida, transição inventada, divergência de permission e tentativa de ferramenta fora do catálogo. Os testes existentes mantêm regressões do caminho bio, busca e outreach individual/em lote com handlers/serviços reais e dependências simuladas.
+- `npm --prefix backend run build`: passou.
+- Regressões focadas do Hub (engine, AgentLoop, estado, integração, busca pendente, controller e lifecycle): **54/54 passaram**.
+- `npm --prefix backend test`: **91/91 passaram**. Aviso Mongoose preexistente de índice duplicado `relationshipId` continua aparecendo e não falha os testes.
+- Não houve build de frontend porque nenhum arquivo de frontend mudou. Não houve conexão com Mongo de produção, provider de e-mail ou deploy.
+- Nenhum commit, push ou deploy foi feito.
+
 ## Hub V1 — validação de release (2026-12-27)
 
 - Escopo congelado. A correção deste checkpoint é limitada a isolamento de retomada por tarefa, validação da interação pendente mais recente, alias de `brands` para `brand` e atualização do fixture HTTP do reply para simular o limitador de burst e a persistência já usados pelo handler real.
@@ -17,3 +32,21 @@
 
 1. No deploy controlado, conferir os índices efetivos da coleção `aiteamconversations` e sucesso do startup antes de abrir tráfego amplo.
 2. Liberar manualmente com `managerChatEnabled` como kill switch; monitorar erros e duplicações sem registrar conteúdo ou endereços privados.
+## Hub execution lifecycle follow-up (2026-12-27)
+
+Implemented after the V1 routing validation:
+
+- Domain handlers now pass through the typed AgentLoop adapter for account/profile, templates/signatures, workflow settings, inbox, and outreach. Their existing services still enforce permissions, feature flags, confirmation, and send idempotency.
+- Controller lifecycle is derived from structured workflow disposition, pending-interaction metadata, and successful operational tool steps. A successful conversational response, route dispatch, or knowledge lookup alone cannot mark a supported operational task complete.
+- The bio draft path now chains allowlisted profile read → Profile Bio Writer in one request. It stops at creator review; only the existing exact-value update path changes the profile after the creator acts.
+- Added regressions for no-op route promises, lifecycle across account/template/signature/workflow/inbox/brand domains, automatic two-step bio preparation, and draft → approval → update task transitions.
+
+Validation performed for this change:
+
+- `npm --prefix backend run build`: passed.
+- Focused Hub suite (`aiTeamAgentLoop`, `aiTeamWorkflowState`, `aiTeamWorkflowIntegration`, `aiTeamWorkflowControllerIntegration`, `aiTeamActionLifecycleHttp`): **38/38 passed** after final edits.
+- Full backend suite `npm --prefix backend test`: **87/87 passed** after final code/test edits.
+- Frontend: unchanged; no frontend build run for this backend-only change.
+- These tests use service/model stubs where noted; no production database, external email provider, or production Hub conversation was exercised.
+
+Release note: no deployment or commit has been made. The backend suite passed; production behavior still needs controlled release monitoring and was not exercised against live services.
