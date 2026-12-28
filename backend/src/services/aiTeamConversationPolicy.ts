@@ -100,7 +100,7 @@ export function applyHubConversationalPolicy<T extends HubConversationalPlan>(
   }
 
   // Explicit execution is routed through the registered action as returned by
-  // the planner. The Engine still owns permissions, confirmation and evidence.
+  // the Hub. The Engine still owns permissions, confirmation and evidence.
   if (plan.action === "answer") {
     plan.action = "clarify"
     if (!plan.response.trim()) {

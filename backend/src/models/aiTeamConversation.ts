@@ -47,7 +47,7 @@ const AiTeamTaskCheckpointSchema = new Schema({
   updatedAt: { type: Date, default: Date.now },
 }, { _id: false })
 // Operational task state is server-owned. Recipient addresses stay here (and
-// in pendingActions) only; they are never copied into planner memory.
+// in pendingActions) only; they are never copied into Hub memory.
 const AiTeamTaskOperationalStateSchema = new Schema({
   taskId: { type: String, default: null, maxlength: 48 },
   stage: { type: String, default: "understanding", maxlength: 60 },
@@ -124,9 +124,9 @@ const AiTeamPendingActionSchema = new Schema({
   brandSendText: { type: String, default: null, maxlength: 6000 },
   brandSendContactEmails: { type: [String], default: [] },
   // Stable task context for multi-turn, multi-brand outreach. Recipient
-  // addresses remain server-side and are never included in planner context.
+  // addresses remain server-side and are never included in Hub context.
   brandSendOriginalPrompt: { type: String, default: null, maxlength: 1200 },
-  // Follow-up facts are kept with the pending action so a planner reroute or
+  // Follow-up facts are kept with the pending action so a Hub reroute or
   // temporary topic detour cannot discard details the creator already gave.
   brandSendUserNotes: { type: [{ type: String, maxlength: 1200 }], default: [] },
   brandSendBrandNames: { type: [String], default: [] },

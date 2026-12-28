@@ -103,16 +103,16 @@ Release note: no deployment or commit has been made. The backend suite passed; p
 - Permitido o filtro de inbox como leitura na Conversation Policy, preservando a autorização do handler.
 - Consulta classificada com rota mutável agora é recuperada como resposta à pergunta atual, com histórico, memória do creator e conhecimento de plataforma limitados. A recuperação não pode despachar uma operação.
 - Erros de conclusão do Engine usam o apresentador compartilhado; clarificações estruturadas informam o campo faltante em linguagem natural.
-- Regressões novas exercitam o planner de ponta a ponta com mensagens naturais de múltiplos turnos: consulta paralela durante confirmação de envio, pergunta de filtro da inbox e resposta a uma interação pendente. Um provider fixture reproduz o resultado do modelo no limite real de `createManagerPlan`; não houve chamada de LLM em produção.
+- Regressões novas exercitam o planner de ponta a ponta com mensagens naturais de múltiplos turnos: consulta paralela durante confirmação de envio, pergunta de filtro da inbox e resposta a uma interação pendente. Um provider fixture reproduz o resultado do modelo no limite real de `createResponsesHubTurn`; não houve chamada de LLM em produção.
 - Validação final: build backend passou; suíte completa **114/114 passou**; `git diff --check` passou. Permanece o aviso Mongoose já existente de índice duplicado `relationshipId`.
 - Nenhum envio, banco ou serviço de produção foi acionado. Pronto para canário controlado, com atenção à classificação do modelo vivo antes de ampliar tráfego.
 
-## Responses Hub integrado sob feature flag (2026-12-28)
+## Responses Hub integrado inicialmente (2026-12-28)
 
-- `WECOLLABLY_RESPONSES_HUB_ENABLED=true` agora desvia `createManagerPlan` ao loop Responses. Modelo e reasoning effort são lidos do catálogo central General Manager. A flag desligada mantém o comportamento anterior para rollback.
+- A primeira integração selecionava o loop Responses por flag; essa seleção e o caminho alternativo foram removidos na consolidação V1 mais recente abaixo.
 - Tool search nativo hospedado carrega funções deferred derivadas do Workflow Registry e capabilities implementadas; escopo do Collab e permissões/flags da conta filtram o catálogo entregue ao modelo. A function call seleciona uma rota tipada; execução segue pelo `executeCreatorManagerRequest`, Engine e serviço/handler atuais.
 - O controller avalia a resposta depois de resolver recibos do workflow; correção é de comunicação e não repete mutações. Foram adicionados resumo progressivo e campos de resumo no documento de conversa, preservando histórico completo e estado operacional separado.
-- Validação final local: `npm --prefix backend run build` passou; `npm --prefix backend test` passou **120/120**; `git diff --check` passou. Testes novos cobrem flag no limite real `createManagerPlan`, tool search nativo, execução sem repetição, evaluator, resumo e filtro de permissão por operação.
+- Validação final local: `npm --prefix backend run build` passou; `npm --prefix backend test` passou **120/120**; `git diff --check` passou. Testes novos cobrem flag no limite real `createResponsesHubTurn`, tool search nativo, execução sem repetição, evaluator, resumo e filtro de permissão por operação.
 - Chamada real ao modelo não foi possível: `OPENAI_API_KEY` está ausente no ambiente. Os cenários específicos de Jessica também não existem no repositório; usei o conjunto local de continuidade do Hub e não inventei transcrições. Não houve produção, email real, commit, push ou deploy.
 - Para fechar validação externa faltam credencial de desenvolvimento injetada com segurança e transcrições/casos aprovados da Jessica. Nenhuma operação foi executada contra serviço externo durante os testes.
 
@@ -121,7 +121,7 @@ Release note: no deployment or commit has been made. The backend suite passed; p
 - Tool calls do Hub agora executam o handler registrado durante o loop e retornam recibos/metadata seguros à Responses API. O modelo pode usar um resultado real de recomendação ou busca para escolher o passo seguinte. A Conversation Policy e os handlers ainda aplicam a validação antes do dispatch.
 - O loop bloqueia novas chamadas após confirmação/entrada pendente, bloqueio/falha e dispatch irreversível de envio ou resposta/exclusão de inbox. O prompt nativo foi reduzido e o idioma solicitado para o conteúdo está separado do idioma da conversa para bio, pitch e template.
 - O evaluator recebe tanto a resposta quanto os conteúdos produzidos. Pode rever o email draft ainda não enviado e a proposta de template pendente pelo action ID; nenhuma operação irreversível é repetida. Bio corrigida é devolvida como rascunho.
-- Nova cobertura verifica recibo real no turno seguinte, bloqueio de tool após confirmação e o adapter de `createManagerPlan`. `npm --prefix backend run build` passou; suíte completa backend **122/122 passou** (aviso existente de índice Mongoose `relationshipId`).
+- Nova cobertura verifica recibo real no turno seguinte, bloqueio de tool após confirmação e o adapter de `createResponsesHubTurn`. `npm --prefix backend run build` passou; suíte completa backend **122/122 passou** (aviso existente de índice Mongoose `relationshipId`).
 - Validação conversacional com modelo real segue bloqueada porque `OPENAI_API_KEY` está ausente; transcrições/casos aprovados da Jessica também não existem neste workspace. Não alego resultado dos cenários ao vivo. Executei apenas fixtures locais e nenhuma operação externa.
 
 ## Correções de integração do Responses Hub (2026-12-28)
@@ -133,3 +133,11 @@ Release note: no deployment or commit has been made. The backend suite passed; p
 - Regressão integrada `controller → Responses Hub → account handler → persistência → replay` passou, junto às regressões de idioma, metadata, interrupção e falha após operação. Build passou; suíte backend **127/127 passou**; `git diff --check` passou.
 - A avaliação live com o modelo configurado no catálogo foi executada em adapters simulados e sem efeitos externos. Resultado observado: mudança de assunto encerrou como resposta; pedido de recomendação não despachou envio; confirmação final selecionou o handler simulado e parou em `awaiting_confirmation`; “yes” para seleção de destinatário pediu esclarecimento e não enviou; a solicitação em português para template em francês manteve a conversa em português e o idioma do conteúdo como `français`. Uma execução anterior variou no turno de confirmação (respondeu sem despacho), o que reforça a natureza probabilística do planner; nenhum envio real ocorreu.
 - O teste de controller usa provider fixture, e não modelo real. Os casos/transcrições aprovados da Jessica não existem neste workspace, portanto não foram reproduzidos. Nenhuma operação externa foi executada.
+
+## Responses Hub V1 consolidado (2026-12-28)
+
+- O Responses Hub é agora o único orquestrador conversacional. `createResponsesHubTurn` usa o modelo e reasoning effort do catálogo; a feature flag, o planner JSON legado, seu system prompt/schema e o fallback de chamada JSON foram removidos.
+- `executeCreatorManagerRequest` continua sendo a fronteira compartilhada de handlers: function calls do Hub passam por Registry, Engine, Collabs e ferramentas existentes. Resolver cancelamento, confirmação server-owned e seleção estruturada segue determinístico; retomada de texto livre usa a decisão do Hub já validada pelo handler.
+- O controller não consulta mais flag para avaliação de conteúdo ou resumo progressivo. Não houve alterações ao catálogo de capabilities, permissões, confirmação, memória persistente, idempotência ou serviços de execução.
+- Regressões agora usam fixture do protocolo Responses, cobrindo tool search nativo, dispatch pelo Hub, consulta segura durante tarefa pendente, filtro de inbox, resposta pendente, recibo após falha de finalização e integração controller → Hub → handler → persistência/replay.
+- Validação desta etapa: `npm --prefix backend run build` passou; `npm --prefix backend test` passou **126/126**; regressões focadas Hub + controller passaram **8/8**; `git diff --check` passou. A suíte ainda emite apenas o aviso Mongoose preexistente de índice duplicado `relationshipId`.

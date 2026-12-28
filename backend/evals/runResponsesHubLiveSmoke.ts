@@ -1,11 +1,9 @@
 import "dotenv/config"
-import { createManagerPlan } from "../src/services/aiTeamManager.js"
+import { createResponsesHubTurn } from "../src/services/aiTeamManager.js"
 import { getAiAgentModelConfig } from "../src/services/aiTeamCatalog.js"
 
 if (!process.env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY is required for this live smoke evaluation")
 
-const previousFlag = process.env.WECOLLABLY_RESPONSES_HUB_ENABLED
-process.env.WECOLLABLY_RESPONSES_HUB_ENABLED = "true"
 const settings = {
   brandSearchEnabled: true,
   brandPitchDraftEnabled: true,
@@ -23,7 +21,7 @@ const report: Array<Record<string, unknown>> = []
 
 async function planTurn(prompt: string, conversation: any = {}, selectedBrandAvailable = false, selectedTemplateAvailable = false) {
   const routes: Array<{ action: string; args: Record<string, unknown>; workflowId: string | null }> = []
-  const result = await createManagerPlan(
+  const result = await createResponsesHubTurn(
     user, prompt, { collabId: null, messages: [], pendingActions: [], workflowTasks: [], ...conversation },
     settings, selectedBrandAvailable, selectedTemplateAvailable, false, [], "",
     {
@@ -51,7 +49,6 @@ async function planTurn(prompt: string, conversation: any = {}, selectedBrandAva
   return { result, routes }
 }
 
-try {
   const topicChange = await planTurn("Before continuing the outreach, how can I change the languages shown on my profile?", {
     messages: [
       { role: "assistant", content: "Please confirm whether to send the reviewed pitch to Aster." },
@@ -111,7 +108,3 @@ try {
   report.push({ case: "conversation_and_deliverable_languages_separated", action: languageSwitch.result.value.action, conversationLanguage: languageSwitch.result.value.responseLanguage, contentLanguage: languageSwitch.result.value.requestedContentLanguage, model })
 
   process.stdout.write(`${JSON.stringify({ ok: true, model, report }, null, 2)}\n`)
-} finally {
-  if (previousFlag === undefined) delete process.env.WECOLLABLY_RESPONSES_HUB_ENABLED
-  else process.env.WECOLLABLY_RESPONSES_HUB_ENABLED = previousFlag
-}

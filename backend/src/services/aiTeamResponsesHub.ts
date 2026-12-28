@@ -1,11 +1,5 @@
 import { createHash } from "node:crypto"
 
-/** The Responses Hub is opt-in until its domain adapters have completed shadow
- * and regression evaluation. The existing Manager remains the default path. */
-export function isResponsesHubEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.WECOLLABLY_RESPONSES_HUB_ENABLED === "true"
-}
-
 export type HubDiscoveredTool = {
   name: string
   domain: "brands" | "outreach" | "inbox" | "creator_profile" | "account" | "templates" | "platform_knowledge" | "memory" | "tasks"

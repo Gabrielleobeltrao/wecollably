@@ -1,61 +1,13 @@
 import assert from "node:assert/strict"
-import test from "node:test"
-import { createManagerPlan, normalizeManagerRouterOutput } from "../src/services/aiTeamManager.js"
+import test, { afterEach, beforeEach } from "node:test"
+import { createResponsesHubTurn, normalizeResponsesHubRouteOutput } from "../src/services/aiTeamManager.js"
 
-type ModelCall = {
-  value: Record<string, unknown>
-  model: string
-  inputTokens: number
-  outputTokens: number
-  totalTokens: number
-  creditsCharged: number
-  estimatedCostUsd: number
-  providerRetryAttempts: number
-  credits: null
-}
-
-function modelCall(value: Record<string, unknown>): ModelCall {
-  return {
-    value,
-    model: "conversation-fixture",
-    inputTokens: 100,
-    outputTokens: 30,
-    totalTokens: 130,
-    creditsCharged: 0,
-    estimatedCostUsd: 0,
-    providerRetryAttempts: 0,
-    credits: null,
-  }
-}
-
-function plannerResult(input: {
-  turnIntent: "conversation" | "query" | "execute" | "pending_reply"
-  action: string
-  response: string
-  actionArgs?: Record<string, unknown>
-  workflowTaskDecision?: "continue_current" | "start_new" | "resume_paused" | "none"
-}) {
-  return {
-    turnIntent: input.turnIntent,
-    scopeDecision: "not_applicable",
-    scopeHelpTargetType: "none",
-    scopeHelpTargetCollabId: "",
-    scopeHelpTargetPath: "",
-    action: input.action,
-    response: input.response,
-    responseLanguage: "pt",
-    routeConfidence: "high",
-    actionArgsJson: JSON.stringify(input.actionArgs || {}),
-    hubTaskMemoryJson: "{}",
-    creatorMemoryUpdatesJson: "[]",
-    workflowTaskDecision: input.workflowTaskDecision || "none",
-    workflowResumeTaskId: "",
-  }
-}
-
-function usage(value: Record<string, unknown>) {
-  return modelCall(value)
-}
+const originalApiKey = process.env.OPENAI_API_KEY
+beforeEach(() => { process.env.OPENAI_API_KEY = "test-key" })
+afterEach(() => {
+  if (originalApiKey === undefined) delete process.env.OPENAI_API_KEY
+  else process.env.OPENAI_API_KEY = originalApiKey
+})
 
 const settings = {
   inboxReadEnabled: true,
@@ -68,7 +20,7 @@ const settings = {
 }
 
 test("action-argument deliverable language survives router normalization", () => {
-  const plan = normalizeManagerRouterOutput({
+  const plan = normalizeResponsesHubRouteOutput({
     action: "draft_brand_pitch",
     actionArgsJson: JSON.stringify({ requestedContentLanguage: "French", pitchBody: "Bonjour." }),
     requestedContentLanguage: "",
@@ -81,10 +33,8 @@ test("action-argument deliverable language survives router normalization", () =>
   assert.equal(plan.pitchBody, "Bonjour.")
 })
 
-test("Responses Hub flag routes through the native Registry function-call path", async () => {
-  const priorFlag = process.env.WECOLLABLY_RESPONSES_HUB_ENABLED
+test("Responses Hub is the default native Registry function-call path", async () => {
   const priorApiKey = process.env.OPENAI_API_KEY
-  process.env.WECOLLABLY_RESPONSES_HUB_ENABLED = "true"
   process.env.OPENAI_API_KEY = "test-key"
   const requests: any[] = []
   const routedCalls: any[] = []
@@ -104,7 +54,7 @@ test("Responses Hub flag routes through the native Registry function-call path",
     return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "I found Aster and North." }] }], usage: { input_tokens: 40, output_tokens: 12 } }), { status: 200 })
   }
   try {
-    const result = await createManagerPlan(
+    const result = await createResponsesHubTurn(
       { _id: "creator-1", plan: "max", aiCreditsUsage: {} },
       "Find skincare brands",
       { collabId: null, messages: [], workflowTasks: [], pendingActions: [] },
@@ -134,17 +84,13 @@ test("Responses Hub flag routes through the native Registry function-call path",
     assert.equal(inboxTool.parameters.properties.inboxOperation.enum.includes("delete_permanently"), false)
     assert.equal(requests[0].reasoning.effort, "low")
   } finally {
-    if (priorFlag === undefined) delete process.env.WECOLLABLY_RESPONSES_HUB_ENABLED
-    else process.env.WECOLLABLY_RESPONSES_HUB_ENABLED = priorFlag
     if (priorApiKey === undefined) delete process.env.OPENAI_API_KEY
     else process.env.OPENAI_API_KEY = priorApiKey
   }
 })
 
 test("a post-handler model failure returns the persisted handler receipt and all observed tokens", async () => {
-  const priorFlag = process.env.WECOLLABLY_RESPONSES_HUB_ENABLED
   const priorApiKey = process.env.OPENAI_API_KEY
-  process.env.WECOLLABLY_RESPONSES_HUB_ENABLED = "true"
   process.env.OPENAI_API_KEY = "test-key"
   let requests = 0
   let routed = 0
@@ -161,7 +107,7 @@ test("a post-handler model failure returns the persisted handler receipt and all
     throw new Error("simulated model outage after handler execution")
   }
   try {
-    const result = await createManagerPlan(
+    const result = await createResponsesHubTurn(
       { _id: "creator-1", plan: "max", aiCreditsUsage: {} },
       "Recommend brands for me",
       { collabId: null, messages: [], workflowTasks: [], pendingActions: [] },
@@ -179,17 +125,13 @@ test("a post-handler model failure returns the persisted handler receipt and all
     assert.equal(routed, 1, "the handler must not be invoked again after model finalization fails")
     assert.equal(requests, 2)
   } finally {
-    if (priorFlag === undefined) delete process.env.WECOLLABLY_RESPONSES_HUB_ENABLED
-    else process.env.WECOLLABLY_RESPONSES_HUB_ENABLED = priorFlag
     if (priorApiKey === undefined) delete process.env.OPENAI_API_KEY
     else process.env.OPENAI_API_KEY = priorApiKey
   }
 })
 
 test("no-tool conversation turn finalizes with its full model usage", async () => {
-  const priorFlag = process.env.WECOLLABLY_RESPONSES_HUB_ENABLED
   const priorApiKey = process.env.OPENAI_API_KEY
-  process.env.WECOLLABLY_RESPONSES_HUB_ENABLED = "true"
   process.env.OPENAI_API_KEY = "test-key"
   let requests = 0
   const fetchImpl: typeof fetch = async () => {
@@ -200,7 +142,7 @@ test("no-tool conversation turn finalizes with its full model usage", async () =
     }), { status: 200 })
   }
   try {
-    const result = await createManagerPlan(
+    const result = await createResponsesHubTurn(
       { _id: "creator-1", plan: "max", aiCreditsUsage: {} },
       "Where can I edit my profile?",
       { collabId: null, messages: [], workflowTasks: [], pendingActions: [] },
@@ -214,187 +156,83 @@ test("no-tool conversation turn finalizes with its full model usage", async () =
     assert.deepEqual(result.responsesHubResults, [])
     assert.equal(requests, 1)
   } finally {
-    if (priorFlag === undefined) delete process.env.WECOLLABLY_RESPONSES_HUB_ENABLED
-    else process.env.WECOLLABLY_RESPONSES_HUB_ENABLED = priorFlag
     if (priorApiKey === undefined) delete process.env.OPENAI_API_KEY
     else process.env.OPENAI_API_KEY = priorApiKey
   }
 })
 
-test("Hub planner classifies natural multi-turn utterances and recovers a query misrouted as sending", async () => {
-  const modelPrompts: Array<{ schemaName: string; value: any }> = []
-  const conversation: any = {
-    collabId: null,
-    messages: [
-      { role: "user", content: "Quero preparar uma proposta para duas marcas de skincare." },
-      { role: "assistant", content: "Encontrei dois contatos. Quer que eu envie a proposta para os dois?" },
-    ],
-    activeWorkflow: {
-      taskId: "outreach-task-1",
-      status: "awaiting_confirmation",
-      domain: "brand_outreach",
-      action: "send_brand_email",
-      objective: "Enviar o rascunho para dois contatos de marcas de skincare.",
-      interactionKind: "brand_send_final_confirmation",
-      pendingActionId: "pending-send-1",
-      operationalState: { stage: "confirmation", brandIds: ["brand-a", "brand-b"], writingMode: "template" },
-    },
-    pendingActions: [{
-      actionId: "pending-send-1",
-      type: "brand_email_batch_send",
-      status: "pending",
-      expiresAt: new Date(Date.now() + 60_000),
-    }],
+function responseForRoute(routeName: string, requestedArgs: Record<string, unknown>, finalTexts: string[]) {
+  let callCount = 0
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    callCount += 1
+    const request = JSON.parse(String(init?.body || "{}"))
+    if (callCount === 1) {
+      const flattened = request.tools.flatMap((tool: any) => tool.type === "namespace" ? tool.tools : [tool])
+      const route = flattened.find((tool: any) => tool.name === routeName)
+      assert.ok(route, `Hub should expose ${routeName}`)
+      const args: Record<string, unknown> = {}
+      for (const [key, schema] of Object.entries(route.parameters.properties as Record<string, any>)) {
+        args[key] = Array.isArray(schema.enum) ? schema.enum[0]
+          : schema.type === "array" ? []
+            : schema.type === "boolean" ? false
+              : schema.type === "number" ? 0 : ""
+      }
+      Object.assign(args, requestedArgs)
+      return new Response(JSON.stringify({ output: [
+        { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: routeName }] },
+        { type: "function_call", name: routeName, call_id: `route-${callCount}`, arguments: JSON.stringify(args) },
+      ], usage: { input_tokens: 80, output_tokens: 25 } }), { status: 200 })
+    }
+    const text = finalTexts[Math.min(callCount - 2, finalTexts.length - 1)]
+    return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text }] }], usage: { input_tokens: 40, output_tokens: 12 } }), { status: 200 })
   }
+  return { fetchImpl, get calls() { return callCount } }
+}
 
+test("Responses Hub recovers a query that its own tool choice misroutes as sending", async () => {
   const userTurn = "Antes disso, você acha que marcas de skincare costumam trabalhar com creators pequenos?"
-  const result = await createManagerPlan(
-    { _id: "000000000000000000000001", role: "Creator" },
-    userTurn,
-    conversation,
-    settings,
-    false,
-    false,
-    false,
-    [{
-      id: "creator-partnerships", title: "Creator partnerships", kind: "guide", topic: "brand outreach",
-      summary: "Paid and product partnerships vary by brand.", body: "A brand's past behavior does not guarantee an offer.",
-      steps: [], version: 1, updatedAt: new Date(),
-    } as any],
-    "",
-    {
-      creatorMemory: [{ key: "niche", category: "profile", value: "skincare", confidence: 0.95 }],
-      callModel: async (_user: any, prompt: string, schemaName: string) => {
-        const parsed = JSON.parse(prompt)
-        modelPrompts.push({ schemaName, value: parsed })
-        if (schemaName === "hub_conversational_query_recovery") {
-          return usage({ response: "Sim. Muitas marcas de skincare trabalham com creators menores, especialmente quando o conteúdo e o público combinam; isso varia por marca e não garante uma parceria paga." })
-        }
-        // Deliberately model the observed classifier failure: a natural-language
-        // question during a pending send is labeled query but gets a send route.
-        assert.equal(parsed.currentRequest, userTurn)
-        assert.equal(parsed.recentConversation.length, 2)
-        assert.equal(parsed.activeWorkflow.taskId, "outreach-task-1")
-        return usage(plannerResult({
-          turnIntent: "query",
-          action: "send_brand_email",
-          response: "Vou enviar para as duas marcas.",
-          workflowTaskDecision: "continue_current",
-        }))
-      },
-    },
+  const fixture = responseForRoute("hub_route_send_brand_email", {
+    turnIntent: "query", workflowTaskDecision: "continue_current", brandNames: ["Aster"],
+  }, ["I will send the pitch.", "Sim. Isso varia por marca e não garante uma parceria paga."])
+  const result = await createResponsesHubTurn(
+    { _id: "000000000000000000000001", plan: "max", role: "Creator" }, userTurn,
+    { collabId: null, messages: [{ role: "assistant", content: "Quer que eu envie para as duas marcas?" }], activeWorkflow: { taskId: "outreach-task-1", status: "awaiting_confirmation", domain: "brand_outreach", action: "send_brand_email", objective: "Enviar pitch" }, pendingActions: [], workflowTasks: [] },
+    settings, false, false, false, [], "", { creatorMemory: [], responsesFetch: fixture.fetchImpl, skipResponsesUsageCharge: true },
   )
-
-  assert.equal(modelPrompts.length, 2, "the planner and conversational recovery both see the real turn")
-  assert.equal(modelPrompts[0].schemaName, "manager_request_plan_compact")
-  assert.equal(modelPrompts[1].schemaName, "hub_conversational_query_recovery")
-  assert.equal(result.value.turnIntent, "query")
   assert.equal(result.value.action, "answer")
-  assert.equal(result.value.workflowTaskDecision, "start_new")
-  assert.match(result.value.response, /creators menores/)
-  assert.doesNotMatch(result.value.response, /enviar|enviei|vou fazer/i)
-  assert.equal(result.value.conversationRecoveryRequired, false)
-  assert.equal(result.totalTokens, 260)
+  assert.match(result.value.response, /varia por marca/)
+  assert.equal(result.totalTokens, 80 + 25 + 40 + 12 + 40 + 12)
+  assert.equal(fixture.calls, 3)
 })
 
-test("Hub planner routes a natural inbox-filter question as a read, without consuming another task", async () => {
+test("Responses Hub routes inbox filters as read tools without resuming an unrelated task", async () => {
   const currentRequest = "Você consegue filtrar minha inbox para mostrar só mensagens recebidas e não lidas desta semana?"
-  let plannerPrompt: any = null
-  const result = await createManagerPlan(
-    { _id: "000000000000000000000002", role: "Creator" },
-    currentRequest,
-    {
-      collabId: null,
-      messages: [
-        { role: "user", content: "Atualiza minha bio para destacar conteúdo de beleza." },
-        { role: "assistant", content: "Qual é o texto exato que você quer colocar na bio?" },
-      ],
-      activeWorkflow: {
-        taskId: "bio-task-1", status: "awaiting_input", domain: "account", action: "account_request",
-        objective: "Atualizar a bio do perfil.", interactionKind: "account_request_clarification",
-        pendingActionId: "", operationalState: { stage: "details" },
-      },
-      pendingActions: [],
-    },
-    settings,
-    false,
-    false,
-    false,
-    [],
-    "",
-    {
-      creatorMemory: [],
-      callModel: async (_user: any, prompt: string, schemaName: string) => {
-        assert.equal(schemaName, "manager_request_plan_compact")
-        plannerPrompt = JSON.parse(prompt)
-        return usage(plannerResult({
-          turnIntent: "query",
-          action: "inbox_request",
-          response: "Vou filtrar a inbox.",
-          actionArgs: { inboxOperation: "filter", inboxDirection: "received", inboxUnreadOnly: true, inboxDateFrom: "2026-12-21" },
-          workflowTaskDecision: "continue_current",
-        }))
-      },
-    },
+  const fixture = responseForRoute("hub_route_inbox_request", {
+    turnIntent: "query", workflowTaskDecision: "start_new", inboxOperation: "filter",
+    inboxDirection: "received", inboxUnreadOnly: true, inboxDateFrom: "2026-12-21",
+  }, ["Filtrei a inbox para mensagens recebidas e não lidas desta semana."])
+  const result = await createResponsesHubTurn(
+    { _id: "000000000000000000000002", plan: "max", role: "Creator" }, currentRequest,
+    { collabId: null, messages: [], activeWorkflow: { taskId: "bio-task-1", status: "awaiting_input", domain: "account", action: "account_request", objective: "Atualizar a bio" }, pendingActions: [], workflowTasks: [] },
+    settings, false, false, false, [], "", { creatorMemory: [], responsesFetch: fixture.fetchImpl, skipResponsesUsageCharge: true },
   )
-
-  assert.equal(plannerPrompt.currentRequest, currentRequest)
-  assert.match(plannerPrompt.activeWorkflow.objective, /bio/)
-  assert.equal(result.value.turnIntent, "query")
   assert.equal(result.value.action, "inbox_request")
   assert.equal(result.value.inboxOperation, "filter")
   assert.equal(result.value.workflowTaskDecision, "start_new")
+  assert.equal(fixture.calls, 2)
 })
 
-test("Hub planner keeps a direct answer to a live recipient question in the existing task", async () => {
-  const currentRequest = "Para os dois contatos que você mostrou, e pode usar o template inicial que já escolhemos."
-  const result = await createManagerPlan(
-    { _id: "000000000000000000000003", role: "Creator" },
-    currentRequest,
-    {
-      collabId: null,
-      messages: [
-        {
-          role: "assistant",
-          content: "Qual contato devo usar: o de parcerias ou o de imprensa?",
-          createdAt: new Date(),
-          metadata: {
-            kind: "text_choice", purpose: "brand_send_recipient_policy", workflowTaskId: "outreach-task-2",
-            pendingActionId: "pending-send-2", choiceOptions: [{ label: "Parcerias", value: "partnerships" }, { label: "Imprensa", value: "press" }],
-          },
-        },
-        { role: "user", content: currentRequest },
-      ],
-      activeWorkflow: {
-        taskId: "outreach-task-2", status: "awaiting_input", domain: "brand_outreach", action: "send_brand_email",
-        objective: "Preparar um primeiro contato para a marca selecionada.", interactionKind: "brand_send_recipient_picker",
-        pendingActionId: "pending-send-2", operationalState: { stage: "recipient_selection", templateId: "template-1", writingMode: "template" },
-      },
-      pendingActions: [{ actionId: "pending-send-2", type: "brand_email_batch_send", status: "pending", expiresAt: new Date(Date.now() + 60_000) }],
-    },
-    settings,
-    true,
-    true,
-    false,
-    [],
-    "",
-    {
-      creatorMemory: [],
-      callModel: async (_user: any, prompt: string, schemaName: string) => {
-        assert.equal(schemaName, "manager_request_plan_compact")
-        const parsed = JSON.parse(prompt)
-        assert.equal(parsed.pendingInteraction.kind, "brand_send_clarification")
-        return usage(plannerResult({
-          turnIntent: "pending_reply",
-          action: "send_brand_email",
-          response: "Vou preparar a prévia para os dois contatos com o template inicial.",
-          actionArgs: { brandNames: ["Aster"], templateName: "Initial" },
-          workflowTaskDecision: "continue_current",
-        }))
-      },
-    },
+test("Responses Hub preserves a direct answer to a live recipient interaction", async () => {
+  const currentRequest = "Use os dois contatos que você mostrou e o template inicial que escolhemos."
+  const fixture = responseForRoute("hub_route_send_brand_email", {
+    turnIntent: "pending_reply", workflowTaskDecision: "continue_current", brandNames: ["Aster"],
+    templateName: "Initial", usePreviousBrandResults: true,
+  }, ["Vou preparar a prévia para os dois contatos. Nenhum envio foi realizado."])
+  const result = await createResponsesHubTurn(
+    { _id: "000000000000000000000003", plan: "max", role: "Creator" }, currentRequest,
+    { collabId: null, messages: [{ role: "assistant", content: "Qual contato devo usar?", metadata: { kind: "text_choice", purpose: "brand_send_recipient_policy", workflowTaskId: "outreach-task-2", pendingActionId: "pending-send-2", choiceOptions: [{ label: "Parcerias", value: "partnerships" }, { label: "Imprensa", value: "press" }] } }], activeWorkflow: { taskId: "outreach-task-2", status: "awaiting_input", domain: "brand_outreach", action: "send_brand_email", objective: "Preparar primeiro contato", interactionKind: "brand_send_recipient_picker", pendingActionId: "pending-send-2", operationalState: { stage: "recipient_selection", templateId: "template-1", writingMode: "template" } }, pendingActions: [{ actionId: "pending-send-2", type: "brand_email_batch_send", status: "pending", expiresAt: new Date(Date.now() + 60_000) }], workflowTasks: [] },
+    settings, true, true, false, [], "", { creatorMemory: [], responsesFetch: fixture.fetchImpl, skipResponsesUsageCharge: true },
   )
-
   assert.equal(result.value.turnIntent, "pending_reply")
   assert.equal(result.value.action, "send_brand_email")
   assert.equal(result.value.workflowTaskDecision, "continue_current")

@@ -2,9 +2,9 @@
 
 ## Mapa do fluxo
 
-As rotas do AI Team ficam em `backend/src/routes/aiTeam.routes.ts`; `aiTeam.controller.ts` valida a requisição, carrega a conversa e as configurações, executa o Manager e persiste a resposta e a transição da tarefa. `aiTeamManager.ts` reúne o planner e os handlers de domínio existentes. Serviços especializados continuam responsáveis por inbox, outreach, templates, perfil, automações e demais operações.
+As rotas do AI Team ficam em `backend/src/routes/aiTeam.routes.ts`; `aiTeam.controller.ts` valida a requisição, carrega a conversa e as configurações, executa o Responses Hub e persiste a resposta e a transição da tarefa. `aiTeamManager.ts` monta o contexto do Hub e adapta suas function calls aos handlers de domínio existentes. Serviços especializados continuam responsáveis por inbox, outreach, templates, perfil, automações e demais operações.
 
-O planner retorna uma ação estruturada e uma decisão de ciclo de tarefa (`continue_current`, `start_new`, `resume_paused` ou `none`). No fluxo de outreach com uma pergunta ou escolha pendente, o Manager consulta o planner antes de consumir texto livre. Isso permite distinguir uma resposta da tarefa de uma pergunta paralela ou intenção nova. Cancelamento explícito é resolvido antes de interpretar o texto como resposta. Escolhas estruturadas da interface seguem pelos handlers da seleção pendente.
+O Responses Hub é o único orquestrador conversacional e retorna function calls com uma ação e decisão de tarefa (`continue_current`, `start_new`, `resume_paused` ou `none`). No fluxo de outreach com pergunta ou escolha pendente, o Hub decide se a mensagem continua aquela interação ou inicia outro turno; o handler valida a interação server-owned antes de continuar. Cancelamento explícito e escolhas estruturadas da interface continuam resolvidos por handlers determinísticos.
 
 ## Arquitetura compartilhada em cinco camadas
 
@@ -16,19 +16,19 @@ O planner retorna uma ação estruturada e uma decisão de ciclo de tarefa (`con
 
 O catálogo atual cobre bio draft/aplicação aprovada, recomendações/busca de marcas, draft de pitch, envio inicial e retomada de outreach, conta Creator, templates/assinaturas, configurações de workflow e operações/search da inbox. A migração é progressiva: contratos de domínio ainda chamam handlers existentes como uma etapa registrada. O envio individual/em lote continua dentro do serviço de outreach existente e o registry não copia sua lógica.
 
-O planner pode classificar e fornecer entradas, mas só o Registry decide quais etapas e dependências existem. O Engine percorre apenas as transições `next` declaradas e cada ferramenta retorna uma disposição estruturada. Perguntas paralelas não consomem interação pendente incompatível; uma tarefa pausada mantém estado por `taskId`, sem compartilhar seleções com uma tarefa nova.
+O Hub pode escolher uma intenção e fornecer entradas, mas só o Registry decide quais etapas e dependências existem. O Engine percorre apenas as transições `next` declaradas e cada ferramenta retorna uma disposição estruturada. Perguntas paralelas não consomem interação pendente incompatível; uma tarefa pausada mantém estado por `taskId`, sem compartilhar seleções com uma tarefa nova.
 
 ### Memória e autoridade
 
 - **Memória conversacional:** mensagens da conversa, resumo/checkpoint e memória do creator. Serve para contexto e continuidade; uma lembrança ou resposta do modelo não concede permissão.
-- **Estado operacional:** `activeWorkflow.operationalState`, isolado por `taskId`, guarda etapa, marcas, template, objetivo, modo de escrita e contagem/dados de destinatários. Uma tarefa nova não adota dados de outra; estado legado sem `taskId` é descartado ao entrar no limite de uma tarefa identificada. E-mails de destinatários permanecem dados server-side, não são enviados no contexto do planner.
+- **Estado operacional:** `activeWorkflow.operationalState`, isolado por `taskId`, guarda etapa, marcas, template, objetivo, modo de escrita e contagem/dados de destinatários. Uma tarefa nova não adota dados de outra; estado legado sem `taskId` é descartado ao entrar no limite de uma tarefa identificada. E-mails de destinatários permanecem dados server-side, não são enviados no contexto do Hub.
 - **Autorização:** `pendingActions` e configurações/permissões server-side. A ação pendente aponta para a tarefa (`workflowTaskId`), expira e é verificada pelo handler antes da operação. `aiTeamTaskScope.ts` projeta no handler apenas ações da tarefa escolhida; alterações são mescladas de volta preservando ações de tarefas pausadas. Uma tarefa nova recebe uma lista vazia, mesmo que a conversa ainda tenha ações antigas. Checkpoint operacional pode ajudar a reconstruir uma proposta, mas nunca substitui uma confirmação nova nem autorização expirada.
 
 Os dados persistidos da conversa e os schemas correspondentes estão em `backend/src/models/aiTeamConversation.ts`. A transição e a mesclagem do checkpoint ficam em `backend/src/services/aiTeamWorkflowState.ts`. Uma tarefa interrompida pode permanecer em `workflowTasks` como pausada; `resume_paused` restaura somente o checkpoint e as decisões salvas naquela tarefa, ignorando seleções anexadas à requisição que retomou. Uma interação pendente é localizada pelo `taskId` e `pendingActionId` da última pergunta válida, mesmo que o usuário faça uma pergunta paralela no intervalo. Retomar conserva as decisões operacionais, mas não restaura autoridade de execução que expirou.
 
 ## Execução de tarefas
 
-`aiTeamAgentLoop.ts` é o driver server-owned de ferramentas tipadas; `aiTeamWorkflowEngine.ts` é sua fronteira de execução contra o catálogo. O engine rejeita ferramenta não catalogada, incompatibilidade de permissão e continuação não declarada. Não é um planner autônomo global: o modelo não pode inventar ferramentas ou procedimentos. Cada handler continua mantendo suas validações.
+`aiTeamAgentLoop.ts` é o driver server-owned de ferramentas tipadas; `aiTeamWorkflowEngine.ts` é sua fronteira de execução contra o catálogo. O engine rejeita ferramenta não catalogada, incompatibilidade de permissão e continuação não declarada. O Hub não pode inventar ferramentas ou procedimentos. Cada handler continua mantendo suas validações.
 
 O loop do outreach tem limite local de quatro etapas (o driver limita a seis no máximo). Ele não inventa destinatários nem confirma envio. Os serviços existentes revalidam marca, template, elegibilidade, permissões, limites e confirmação. O envio da proposta continua condicionado à confirmação explícita apropriada.
 
@@ -42,13 +42,13 @@ Não trate a primeira proteção como uma idempotência universal para cada ferr
 
 ## Intenção conversacional por turno
 
-O envelope compacto do General Manager (`manager_request_plan_compact`) classifica a mensagem atual em `conversation`, `query`, `execute` ou `pending_reply`. Essa classificação é independente do estado operacional persistido: `activeWorkflow`, histórico, perfil e memória contextualizam a interpretação, mas não transformam uma pergunta nova em continuação nem concedem autorização.
+O Responses Hub classifica a mensagem atual em `conversation`, `query`, `execute` ou `pending_reply` nos argumentos da function call selecionada. Essa classificação é independente do estado operacional persistido: `activeWorkflow`, histórico, perfil e memória contextualizam a interpretação, mas não transformam uma pergunta nova em continuação nem concedem autorização.
 
-`aiTeamConversationPolicy.ts` aplica a fronteira antes do dispatch. Conversa livre só pode resultar em resposta; consulta permite respostas e rotas de leitura/busca/recomendação; mutações e envios precisam de intenção de execução; resposta pendente só continua quando há interação server-owned válida e o planner associou o turno a ela. Um tópico paralelo começa como turno/tarefa independente e preserva a tarefa anterior pausada. Os handlers continuam verificando permissão, confirmação, elegibilidade e idempotência.
+`aiTeamConversationPolicy.ts` aplica a fronteira antes do dispatch. Conversa livre só pode resultar em resposta; consulta permite respostas e rotas de leitura/busca/recomendação; mutações e envios precisam de intenção de execução; resposta pendente só continua quando há interação server-owned válida e o Hub associou o turno a ela. Um tópico paralelo começa como turno/tarefa independente e preserva a tarefa anterior pausada. Os handlers continuam verificando permissão, confirmação, elegibilidade e idempotência.
 
 O controller apresenta a resposta final usando o resultado estruturado da operação. Respostas tranquilizadoras do modelo ou de um adapter não são recibo de sucesso. Fallbacks de input, falha e bloqueio são localizados e não revelam nomes de componentes internos. A resposta final mantém metadata de interface dos handlers (por exemplo, seletores e cards), enquanto texto conversacional não pode iniciar uma ação por si só.
 
-Essa política é intencionalmente baseada em intenção e contrato de ação, não em frases específicas. A classificação é fornecida pelo planner estruturado e validada no servidor; rotas de consulta não podem executar mutações, e a intenção conversacional não despacha ferramentas.
+Essa política é intencionalmente baseada em intenção e contrato de ação, não em frases específicas. A classificação é fornecida pela function call do Hub e validada no servidor; rotas de consulta não podem executar mutações, e a intenção conversacional não despacha ferramentas.
 
 ### Lifecycle operacional por resultado estruturado
 
@@ -62,9 +62,9 @@ Os adaptadores de domínio usam uma etapa registrada por invocação do handler;
 
 ## Normalização e status
 
-O planner é normalizado na fronteira de roteamento em `aiTeamManager.ts`: aliases singulares/plurais (`brand`/`brands`) e opções (`choice`/`choices`/`choiceOptions`) são convertidos para os campos canônicos antes de chegar aos handlers. Interações `text_choice` de política de destinatários são retomadas pelo handler de seleção de envio em lote, usando o propósito persistido e a ação da mesma tarefa. Os handlers ainda validam seus próprios dados.
+As function calls do Hub são normalizadas na fronteira de roteamento em `aiTeamManager.ts`: aliases singulares/plurais (`brand`/`brands`) e opções (`choice`/`choices`/`choiceOptions`) são convertidos para os campos canônicos antes de chegar aos handlers. Interações `text_choice` de política de destinatários são retomadas pelo handler de seleção de envio em lote, usando o propósito persistido e a ação da mesma tarefa. Os handlers ainda validam seus próprios dados.
 
-Workflow status é mantido no servidor. Um resultado `partial` não conclui uma tarefa. Interações pendentes mantêm a etapa aberta; falha/bloqueio não significam conclusão. Nova intenção cria outro `taskId`, e um pivô pausa a anterior em vez de misturar suas seleções. O modelo pode recomendar decisão de ciclo; o controller e os handlers aplicam a transição e as autorizações.
+Workflow status é mantido no servidor. Um resultado `partial` não conclui uma tarefa. Interações pendentes mantêm a etapa aberta; falha/bloqueio não significam conclusão. Nova intenção cria outro `taskId`, e um pivô pausa a anterior em vez de misturar suas seleções. O Hub pode propor a decisão de ciclo; o controller e os handlers aplicam a transição e as autorizações.
 
 ## Validação
 
@@ -122,7 +122,7 @@ Os logs de execução acrescentados anteriormente continuam guardando resumo de 
 
 ## Registry, seleção e conclusão de workflow (2026-12-27)
 
-- As ações semânticas do Manager resolvem via `managerActions` do Registry. Pergunta, recomendação e busca de diretório não são reescritas como ações de envio por overrides; somente o planner pode selecionar outreach com base na intenção atual e o handler existente continua exigindo revisão/confirmação.
+- As ações semânticas do Manager resolvem via `managerActions` do Registry. Pergunta, recomendação e busca de diretório não são reescritas como ações de envio por overrides; o Hub só seleciona outreach com base na intenção atual e o handler existente continua exigindo revisão/confirmação.
 - Busca comum e recomendação personalizada estão separadas. Brand Discovery agendado e recomendação do Hub compartilham o matching de perfil/categorias e os sinais de Brand Intelligence; a consulta comum continua usando termos explícitos ou tags salvas. Nenhuma recomendação envia e-mail.
 - O Engine aplica as condições `completion`, exige resultado estruturado para `tool_result` e rejeita `completed` de uma etapa que tenha continuação declarada.
 - Perguntas genéricas emitidas por handlers levam `workflowDomain` do Registry até a transição persistida. Assim, uma clarificação de outreach permanece no domínio de outreach; quando a decisão é iniciar uma tarefa nova, a anterior não fornece esse domínio.
@@ -130,7 +130,7 @@ Os logs de execução acrescentados anteriormente continuam guardando resumo de 
 
 ## Matriz de capacidades Creator (2026-12-27)
 
-`aiTeamWorkflowRegistry.ts` agora mantém dois conjuntos distintos: workflows executáveis e um inventário de cobertura das capacidades Creator. Cada capability informa intenção/domínio, entradas, classe do efeito, permissão, confirmação, conclusão, estado de integração e nota verificável. `workflowId` só existe quando a capacidade aponta para um workflow do catálogo. Os registros `manual` e `pending` não podem apontar para workflow executável; capacidades `partial` indicam que há apenas uma parte do contrato ou uma rota especializada ainda fora do Engine. O endpoint administrativo `/api/ai-team/admin/catalog` inclui `workflowRegistry` com `scope: creator`; o planner não recebe essa lista como conjunto de ferramentas.
+`aiTeamWorkflowRegistry.ts` agora mantém dois conjuntos distintos: workflows executáveis e um inventário de cobertura das capacidades Creator. Cada capability informa intenção/domínio, entradas, classe do efeito, permissão, confirmação, conclusão, estado de integração e nota verificável. `workflowId` só existe quando a capacidade aponta para um workflow do catálogo. Os registros `manual` e `pending` não podem apontar para workflow executável; capacidades `partial` indicam que há apenas uma parte do contrato ou uma rota especializada ainda fora do Engine. O endpoint administrativo `/api/ai-team/admin/catalog` inclui `workflowRegistry` com `scope: creator`; esse inventário não é exposto ao Hub como conjunto de ferramentas.
 
 | Domínio do inventário | Cobertura | Estado atual |
 | --- | ---: | --- |
@@ -174,13 +174,13 @@ Validação desta revisão: build do backend passou; regressões focadas de Engi
 - `inbox_request.filter` é uma operação de leitura permitida pela Conversation Policy; autorização e escopo continuam validados pelo handler.
 - Quando o planner marca o turno como consulta, mas escolhe uma rota mutável, o turno vira resposta independente e passa por recuperação conversacional usando a pergunta atual, histórico recente, memória do creator e conhecimento disponível. A recuperação não executa nem promete operações e usa fallback natural caso não consiga produzir resposta segura.
 - Mensagens de falha e ausência de evidência no Workflow Engine usam o apresentador compartilhado. Clarificações estruturadas são exibidas a partir do campo faltante (operação, valores do perfil, marca/categoria, termos de busca, template, destinatários ou objetivo), em vez do texto genérico do Engine.
-- Testes passam pelo `createManagerPlan` com utterances e histórico realistas de vários turnos, incluindo uma pergunta durante uma confirmação de envio que recebe rota de envio incorreta, filtro de inbox e resposta à interação pendente. O provedor do modelo é uma fixture determinística para validar o contrato em segurança; não é chamada ao LLM vivo.
+- Testes passam pelo `createResponsesHubTurn` com utterances e histórico realistas de vários turnos, incluindo uma pergunta durante uma confirmação de envio que recebe rota de envio incorreta, filtro de inbox e resposta à interação pendente. O provedor do modelo é uma fixture determinística para validar o contrato em segurança; não é chamada ao LLM vivo.
 - Validação: build backend passou; suíte completa **114/114**; `git diff --check` passou. O aviso preexistente de índice Mongoose duplicado em `relationshipId` continua presente.
 - Sem produção, Mongo real, e-mail ou deploy nesta validação. O código está preparado para canário controlado; observar classificação do modelo vivo e nenhuma rota de envio indevida antes de ampliar tráfego.
 
-## Responses Hub — integração opt-in (2026-12-28)
+## Responses Hub — arquitetura V1 padrão (2026-12-28)
 
-- `WECOLLABLY_RESPONSES_HUB_ENABLED=true` seleciona o planejamento por Responses API em `createManagerPlan`; desligada, a implementação usa o caminho legado. Modelo e esforço de raciocínio vêm de `getAiAgentModelConfig("general-manager")`.
+- O fluxo de conversa sempre chama `createResponsesHubTurn` e usa a Responses API. Modelo e esforço de raciocínio vêm de `getAiAgentModelConfig("general-manager")`; não há feature flag nem planner conversacional alternativo.
 - O Hub usa `tool_choice: auto` e o `tool_search` hospedado nativo da Responses API. Funções de rota ficam deferred; cada uma corresponde a uma ação de workflow do Registry e inclui somente capacidades `implemented` do catálogo, filtradas ainda por escopo do chat e flags da conta. Conversa/clarificação ficam acessíveis de imediato.
 - A chamada nativa agora executa o adapter registrado por `executeCreatorManagerRequest` dentro do loop. O recibo real e metadata segura voltam como `function_call_output`; o Hub pode interpretar busca/recomendação e pedir uma próxima etapa. O Hub deixa de encerrar o turno após apenas selecionar uma rota.
 - A Conversation Policy e os handlers continuam validando intenção, escopo, permissões, confirmação e idempotência antes do dispatch interno. O loop para quando aguarda entrada/confirmação ou após um dispatch irreversível de envio/resposta/exclusão. Workflow Registry, Workflow Engine, handlers e Collabs existentes continuam donos das operações.
@@ -189,4 +189,4 @@ Validação desta revisão: build do backend passou; regressões focadas de Engi
 - O resultado sanitizado para o modelo e a metadata original para o creator/persistência são mantidos separadamente. Endereços não aparecem no contexto do modelo; as escolhas completas permanecem no seletor exibido ao creator.
 - Se uma chamada do modelo falhar depois de um handler, o Hub retorna o último recibo real e todos os tokens observados. A mesma chave de request do controller reproduz a resposta persistida sem executar novamente o handler. Turnos sem ferramentas finalizam e contabilizam tokens normalmente.
 - Mensagens completas permanecem em `messages`; `conversationSummary` guarda resumo progressivo até um índice de mensagem, com as seis mensagens mais recentes preservadas no contexto. Memória duradoura de creator e checkpoints operacionais continuam separados.
-- Testes usam provider simulado para tool search nativo, recibos reais no turno seguinte, bloqueio após disposição pendente, fluxo controller → Hub → handler → persistência, replay idempotente, avaliação de conteúdo, resumo, limites e continuidade. Não houve chamada real ao modelo: este ambiente não tem `OPENAI_API_KEY`. Os casos de conversa da Jessica não estão no repositório; `backend/evals/hub-conversation-cases.json` cobre cenários genéricos de outreach, inbox, retomada e confirmação.
+- Testes usam provider simulado para tool search nativo, recibos reais no turno seguinte, bloqueio após disposição pendente, fluxo controller → Hub → handler → persistência, replay idempotente, avaliação de conteúdo, resumo, limites e continuidade. A validação live e a limitação de casos Jessica estão registradas no checkpoint mais recente de `docs/PROGRESS.md`.

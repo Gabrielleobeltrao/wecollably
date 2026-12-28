@@ -28,10 +28,8 @@ test("controller → Responses Hub → account handler persists one real handler
     messageAggregate: Message.aggregate,
     messageCount: Message.countDocuments,
     fetch: globalThis.fetch,
-    flag: process.env.WECOLLABLY_RESPONSES_HUB_ENABLED,
     key: process.env.OPENAI_API_KEY,
   }
-  process.env.WECOLLABLY_RESPONSES_HUB_ENABLED = "true"
   process.env.OPENAI_API_KEY = "test-key"
   const user: any = { _id: new mongoose.Types.ObjectId(userId), role: "Creator", plan: "max", aiCreditsUsage: {} }
   let conversationSaves = 0
@@ -161,8 +159,6 @@ test("controller → Responses Hub → account handler persists one real handler
     ;(Message as any).aggregate = originals.messageAggregate
     ;(Message as any).countDocuments = originals.messageCount
     globalThis.fetch = originals.fetch
-    if (originals.flag === undefined) delete process.env.WECOLLABLY_RESPONSES_HUB_ENABLED
-    else process.env.WECOLLABLY_RESPONSES_HUB_ENABLED = originals.flag
     if (originals.key === undefined) delete process.env.OPENAI_API_KEY
     else process.env.OPENAI_API_KEY = originals.key
   }

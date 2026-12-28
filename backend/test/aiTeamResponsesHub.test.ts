@@ -1,12 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { evaluateResponsesHubAnswer, isResponsesHubEnabled, runResponsesHub, summarizeResponsesHubConversation } from "../src/services/aiTeamResponsesHub.js"
-
-test("Responses Hub is explicitly opt-in", () => {
-  assert.equal(isResponsesHubEnabled({}), false)
-  assert.equal(isResponsesHubEnabled({ WECOLLABLY_RESPONSES_HUB_ENABLED: "true" }), true)
-  assert.equal(isResponsesHubEnabled({ WECOLLABLY_RESPONSES_HUB_ENABLED: "1" }), false)
-})
+import { evaluateResponsesHubAnswer, runResponsesHub, summarizeResponsesHubConversation } from "../src/services/aiTeamResponsesHub.js"
 
 test("native tool search loads a deferred tool before its function call", async () => {
   const requests: any[] = []

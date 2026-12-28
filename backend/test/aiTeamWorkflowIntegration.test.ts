@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { getPendingManagerInteraction, normalizeManagerRouterOutput, sanitizePendingInteractionForPlanner } from "../src/services/aiTeamManager.js"
+import { getPendingManagerInteraction, normalizeResponsesHubRouteOutput, sanitizePendingInteractionForPlanner } from "../src/services/aiTeamManager.js"
 import { mergeAiTeamTaskOperationalState } from "../src/services/aiTeamWorkflowState.js"
 import { scopeAiTeamConversationToTask } from "../src/services/aiTeamTaskScope.js"
 
@@ -46,7 +46,7 @@ test("real manager interaction handler resumes a task after a side question with
 })
 
 test("real routing normalizer replaces old brand and choice aliases with canonical action inputs", () => {
-  const routed = normalizeManagerRouterOutput({
+  const routed = normalizeResponsesHubRouteOutput({
     action: "send_brand_email",
     actionArgsJson: JSON.stringify({ brand: "Northstar", brands: ["Northstar"], choices: [{ label: "Custom pitch", value: "ai_personalized" }] }),
     response: "Choose the message.",
@@ -56,7 +56,7 @@ test("real routing normalizer replaces old brand and choice aliases with canonic
   assert.deepEqual(routed.brandNames, ["Northstar"])
   assert.deepEqual(routed.choiceOptions, [{ label: "Custom pitch", value: "ai_personalized", description: "" }])
 
-  const singular = normalizeManagerRouterOutput({
+  const singular = normalizeResponsesHubRouteOutput({
     action: "send_brand_email",
     actionArgsJson: JSON.stringify({ brand: { name: "Northstar" }, choice: ["All eligible contacts", "Choose contacts"] }),
     response: "Choose recipients.",
@@ -159,7 +159,7 @@ test("real pending interaction handler retains a contact picker across a paralle
   assert.equal(getPendingManagerInteraction(conversation), null)
 })
 
-test("planner receives recipient choices without contact addresses", () => {
+test("Hub receives recipient choices without contact addresses", () => {
   const rawAddress = "private.contact@example.com"
   const safe = sanitizePendingInteractionForPlanner({
     kind: "brand_send_contact_picker",
