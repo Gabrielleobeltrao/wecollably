@@ -124,6 +124,30 @@ test("a workflow waiting for creator input stops additional tool execution", asy
   assert.equal(executions, 1)
 })
 
+test("Hub model output is sanitized while the controller receipt keeps original creator metadata", async () => {
+  let modelOutput = ""
+  const actualMetadata = { kind: "brand_send_contact_picker", brandGroups: [{ choices: [{ label: "creator@brand.test", value: "creator@brand.test" }] }] }
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body || "{}"))
+    if (body.input.length > 1) modelOutput = String(body.input.at(-1)?.output || "")
+    return new Response(JSON.stringify(body.input.length === 1 ? { output: [
+      { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: "picker" }] },
+      { type: "function_call", name: "picker", call_id: "picker-1", arguments: "{}" },
+    ] } : { output: [{ type: "message", content: [{ type: "output_text", text: "Choose a recipient." }] }] }), { status: 200 })
+  }
+  const result = await runResponsesHub({ prompt: "Send this pitch", apiKey: "test-key", fetchImpl, tools: [{
+    name: "picker", domain: "outreach", description: "Prepare a picker", permission: "brand.send", deferred: true,
+    parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
+    execute: async () => ({
+      __hubModelOutput: { metadata: { kind: "brand_send_contact_picker", brandGroups: [{ choices: [{ label: "[email redacted]", value: "[email redacted]" }] }] } },
+      __hubCreatorResult: { metadata: actualMetadata, disposition: "awaiting_input", stopLoop: true },
+    }),
+  }] })
+  assert.doesNotMatch(modelOutput, /creator@brand\.test/)
+  assert.match(modelOutput, /brand_send_contact_picker/)
+  assert.equal((result.toolResults[0].result as any).metadata.brandGroups[0].choices[0].value, "creator@brand.test")
+})
+
 test("evaluator can optimize wording from structured evidence without a tool call", async () => {
   let body: any
   const fetchImpl: typeof fetch = async (_url, init) => {

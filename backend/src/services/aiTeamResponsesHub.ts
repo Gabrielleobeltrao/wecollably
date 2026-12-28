@@ -95,11 +95,17 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
   let toolCalls = 0
   const toolResults: Array<{ name: string; args: Record<string, unknown>; result: unknown }> = []
   let stopAfterToolResult = false
+  const failWithState = (error: unknown): never => {
+    const failure = error instanceof Error ? error : new Error(String(error || "ai_provider_error"))
+    Object.assign(failure, { hubState: { inputTokens: totalInput, outputTokens: totalOutput, toolCalls, toolResults: [...toolResults] } })
+    throw failure
+  }
 
   for (let step = 1; step <= maxSteps; step += 1) {
     const remainingMs = deadline - Date.now()
     if (remainingMs <= 0) throw new Error("ai_provider_timeout")
-    const response = await fetchImpl("https://api.openai.com/v1/responses", {
+    let response: Response | null = null
+    try { response = await fetchImpl("https://api.openai.com/v1/responses", {
       method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
       signal: AbortSignal.timeout(remainingMs),
       body: JSON.stringify({
@@ -110,12 +116,14 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
         tools: toolPayload(input.tools),
         tool_choice: stopAfterToolResult ? "none" : "auto", parallel_tool_calls: false, max_output_tokens: maxOutputTokens, store: false,
       }),
-    })
-    if (!response.ok) throw new Error(response.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error")
-    const data: any = await response.json()
+    }) } catch (error) { return failWithState(error) }
+    if (!response) return failWithState(new Error("ai_provider_error"))
+    if (!response.ok) return failWithState(new Error(response.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error"))
+    let data: any
+    try { data = await response.json() } catch (error) { return failWithState(error) }
     totalInput += Math.max(0, Number(data?.usage?.input_tokens) || 0)
     totalOutput += Math.max(0, Number(data?.usage?.output_tokens) || 0)
-    if (totalInput + totalOutput > 12_000) throw new Error("ai_turn_token_budget_exceeded")
+    if (totalInput + totalOutput > 12_000) return failWithState(new Error("ai_turn_token_budget_exceeded"))
     const output = Array.isArray(data?.output) ? data.output : []
     for (const item of output) {
       if (item?.type === "tool_search_output" && item?.execution === "server" && item?.status === "completed") {
@@ -125,7 +133,7 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
     const calls = output.filter((item: any) => item?.type === "function_call")
     if (!calls.length) {
       const text = responseText(data)
-      if (!text) throw new Error("ai_empty_response")
+      if (!text) return failWithState(new Error("ai_empty_response"))
       return { text, steps: step, toolCalls, inputTokens: totalInput, outputTokens: totalOutput, toolResults }
     }
     conversationInput = [...conversationInput, ...output]
@@ -136,7 +144,7 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
         continue
       }
       let args: any = {}
-      try { args = JSON.parse(String(call.arguments || "{}")) } catch { throw new Error("ai_tool_arguments_invalid") }
+      try { args = JSON.parse(String(call.arguments || "{}")) } catch { return failWithState(new Error("ai_tool_arguments_invalid")) }
       const tool = available.get(name)
       if (!tool || !discovered.has(name)) {
         conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify({ ok: false, error: "tool_not_discovered" }) })
@@ -149,15 +157,20 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
       }
       seenCalls.add(signature)
       toolCalls += 1
-      let result: unknown
-      try { result = await tool.execute(args) }
-      catch { result = { ok: false, error: "tool_execution_failed" } }
+      let executionResult: unknown
+      try { executionResult = await tool.execute(args) }
+      catch { executionResult = { ok: false, error: "tool_execution_failed" } }
+      const envelope = executionResult && typeof executionResult === "object" ? executionResult as any : null
+      const wrapped = envelope && Object.prototype.hasOwnProperty.call(envelope, "__hubModelOutput")
+        && Object.prototype.hasOwnProperty.call(envelope, "__hubCreatorResult")
+      const result = wrapped ? envelope.__hubCreatorResult : executionResult
+      const modelOutput = wrapped ? envelope.__hubModelOutput : executionResult
       toolResults.push({ name, args, result })
       if (result && typeof result === "object" && (result as any).stopLoop === true) stopAfterToolResult = true
-      conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(result ?? null) })
+      conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(modelOutput ?? null) })
     }
   }
-  throw new Error("ai_agent_step_limit_reached")
+  return failWithState(new Error("ai_agent_step_limit_reached"))
 }
 
 export async function evaluateResponsesHubAnswer(input: {

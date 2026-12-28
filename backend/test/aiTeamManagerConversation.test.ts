@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { createManagerPlan } from "../src/services/aiTeamManager.js"
+import { createManagerPlan, normalizeManagerRouterOutput } from "../src/services/aiTeamManager.js"
 
 type ModelCall = {
   value: Record<string, unknown>
@@ -67,6 +67,20 @@ const settings = {
   brandPitchDraftEnabled: true,
 }
 
+test("action-argument deliverable language survives router normalization", () => {
+  const plan = normalizeManagerRouterOutput({
+    action: "draft_brand_pitch",
+    actionArgsJson: JSON.stringify({ requestedContentLanguage: "French", pitchBody: "Bonjour." }),
+    requestedContentLanguage: "",
+    responseLanguage: "en",
+    hubTaskMemoryJson: "{}",
+    creatorMemoryUpdatesJson: "[]",
+  })
+  assert.equal(plan.responseLanguage, "en")
+  assert.equal(plan.requestedContentLanguage, "French")
+  assert.equal(plan.pitchBody, "Bonjour.")
+})
+
 test("Responses Hub flag routes through the native Registry function-call path", async () => {
   const priorFlag = process.env.WECOLLABLY_RESPONSES_HUB_ENABLED
   const priorApiKey = process.env.OPENAI_API_KEY
@@ -119,6 +133,86 @@ test("Responses Hub flag routes through the native Registry function-call path",
     assert.ok(inboxTool)
     assert.equal(inboxTool.parameters.properties.inboxOperation.enum.includes("delete_permanently"), false)
     assert.equal(requests[0].reasoning.effort, "low")
+  } finally {
+    if (priorFlag === undefined) delete process.env.WECOLLABLY_RESPONSES_HUB_ENABLED
+    else process.env.WECOLLABLY_RESPONSES_HUB_ENABLED = priorFlag
+    if (priorApiKey === undefined) delete process.env.OPENAI_API_KEY
+    else process.env.OPENAI_API_KEY = priorApiKey
+  }
+})
+
+test("a post-handler model failure returns the persisted handler receipt and all observed tokens", async () => {
+  const priorFlag = process.env.WECOLLABLY_RESPONSES_HUB_ENABLED
+  const priorApiKey = process.env.OPENAI_API_KEY
+  process.env.WECOLLABLY_RESPONSES_HUB_ENABLED = "true"
+  process.env.OPENAI_API_KEY = "test-key"
+  let requests = 0
+  let routed = 0
+  const fetchImpl: typeof fetch = async () => {
+    requests += 1
+    if (requests === 1) return new Response(JSON.stringify({ output: [
+      { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: "hub_route_recommend_brands" }] },
+      { type: "function_call", name: "hub_route_recommend_brands", call_id: "recommend-1", arguments: JSON.stringify({
+        turnIntent: "query", workflowTaskDecision: "start_new", workflowResumeTaskId: "", scopeDecision: "not_applicable",
+        scopeHelpTargetType: "none", scopeHelpTargetCollabId: "", scopeHelpTargetPath: "", hubTaskMemoryJson: "{}",
+        creatorMemoryUpdatesJson: "[]", brandCategories: [], excludePreviouslyContacted: true, brandResultLimit: 5,
+      }) },
+    ], usage: { input_tokens: 31, output_tokens: 8 } }), { status: 200 })
+    throw new Error("simulated model outage after handler execution")
+  }
+  try {
+    const result = await createManagerPlan(
+      { _id: "creator-1", plan: "max", aiCreditsUsage: {} },
+      "Recommend brands for me",
+      { collabId: null, messages: [], workflowTasks: [], pendingActions: [] },
+      settings, false, false, false, [], "",
+      { responsesFetch: fetchImpl, skipResponsesUsageCharge: true, executeRoute: async (action) => {
+        routed += 1
+        return { action, disposition: "awaiting_input", text: "Your recommendations are ready for review.", metadata: { kind: "brand_recommendations" }, stopLoop: true }
+      } },
+    )
+    assert.equal(result.value.action, "recommend_brands")
+    assert.equal(result.value.response, "Your recommendations are ready for review.")
+    assert.equal(result.inputTokens, 31)
+    assert.equal(result.outputTokens, 8)
+    assert.equal(result.responsesHubResults.length, 1)
+    assert.equal(routed, 1, "the handler must not be invoked again after model finalization fails")
+    assert.equal(requests, 2)
+  } finally {
+    if (priorFlag === undefined) delete process.env.WECOLLABLY_RESPONSES_HUB_ENABLED
+    else process.env.WECOLLABLY_RESPONSES_HUB_ENABLED = priorFlag
+    if (priorApiKey === undefined) delete process.env.OPENAI_API_KEY
+    else process.env.OPENAI_API_KEY = priorApiKey
+  }
+})
+
+test("no-tool conversation turn finalizes with its full model usage", async () => {
+  const priorFlag = process.env.WECOLLABLY_RESPONSES_HUB_ENABLED
+  const priorApiKey = process.env.OPENAI_API_KEY
+  process.env.WECOLLABLY_RESPONSES_HUB_ENABLED = "true"
+  process.env.OPENAI_API_KEY = "test-key"
+  let requests = 0
+  const fetchImpl: typeof fetch = async () => {
+    requests += 1
+    return new Response(JSON.stringify({
+      output: [{ type: "message", content: [{ type: "output_text", text: "You can edit that in your profile settings." }] }],
+      usage: { input_tokens: 44, output_tokens: 17 },
+    }), { status: 200 })
+  }
+  try {
+    const result = await createManagerPlan(
+      { _id: "creator-1", plan: "max", aiCreditsUsage: {} },
+      "Where can I edit my profile?",
+      { collabId: null, messages: [], workflowTasks: [], pendingActions: [] },
+      settings, false, false, false, [], "",
+      { responsesFetch: fetchImpl, skipResponsesUsageCharge: true },
+    )
+    assert.equal(result.value.action, "answer")
+    assert.equal(result.value.response, "You can edit that in your profile settings.")
+    assert.equal(result.inputTokens, 44)
+    assert.equal(result.outputTokens, 17)
+    assert.deepEqual(result.responsesHubResults, [])
+    assert.equal(requests, 1)
   } finally {
     if (priorFlag === undefined) delete process.env.WECOLLABLY_RESPONSES_HUB_ENABLED
     else process.env.WECOLLABLY_RESPONSES_HUB_ENABLED = priorFlag

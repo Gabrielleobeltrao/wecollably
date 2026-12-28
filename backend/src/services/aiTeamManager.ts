@@ -1,6 +1,6 @@
 import mongoose from "mongoose"
 import { type AiTeamToolResult, type AiTeamTypedTool } from "./aiTeamAgentLoop.js"
-import { runAiTeamRegisteredDomainHandler, runAiTeamRegisteredWorkflow } from "./aiTeamWorkflowEngine.js"
+import { resolveAiTeamRegisteredOutcome, runAiTeamRegisteredDomainHandler, runAiTeamRegisteredWorkflow } from "./aiTeamWorkflowEngine.js"
 import { getAiTeamWorkflowDefinition, getAiTeamWorkflowForManagerAction, listAiTeamCapabilityDefinitions, listAiTeamWorkflowDefinitions } from "./aiTeamWorkflowRegistry.js"
 import { createHash } from "node:crypto"
 import { User, hasFollowups, hasOpenedNoReply, hasPlanFeature, hasProContacts, normalizePlan } from "../models/user.js"
@@ -53,6 +53,7 @@ import { aiTeamWorkflowMemory, isAiTeamWorkflowCancellation, restorePausedAiTeam
 import { scopeAiTeamConversationToTask } from "./aiTeamTaskScope.js"
 import { getBrandIntelligenceRows } from "./brandIntelligence.js"
 import { applyHubConversationalPolicy, buildHubQueryRecoveryPrompt, presentHubQueryRecoveryUnavailable, type HubTurnIntent } from "./aiTeamConversationPolicy.js"
+import { classifyAiTeamDomainOutcome } from "./aiTeamAgentLoop.js"
 import { evaluateResponsesHubAnswer, isResponsesHubEnabled, runResponsesHub, summarizeResponsesHubConversation, type HubDiscoveredTool } from "./aiTeamResponsesHub.js"
 
 export { isActiveMaxCreatorPlan, isActiveMaxInboxPlan, isCreatorWorkspaceAccount } from "./creatorPlanEntitlement.js"
@@ -1591,7 +1592,7 @@ export function normalizeManagerRouterOutput(raw: any, fallbackTaskMemory: HubTa
   base.action = action
   base.response = String(raw.response || "").slice(0, 1200)
   base.responseLanguage = raw.responseLanguage === "pt" ? "pt" : "en"
-  base.requestedContentLanguage = String(raw.requestedContentLanguage || "").trim().slice(0, 60)
+  base.requestedContentLanguage = String(raw.requestedContentLanguage || base.requestedContentLanguage || "").trim().slice(0, 60)
   if (!base.brandName && base.brandNames.length === 1) base.brandName = base.brandNames[0]
   base.routeConfidence = raw.routeConfidence === "high" || raw.routeConfidence === "medium" ? raw.routeConfidence : "low"
   return base
@@ -4329,7 +4330,7 @@ async function createResponsesManagerRoute(input: {
   if (precheck.planRequired) throw new AiTeamError("ai_plan_required", 403, precheck.status)
   if (!precheck.allowed) throw new AiTeamError("ai_credits_exhausted", 402, precheck.status)
   const modelConfig = getAiAgentModelConfig("general-manager")
-  const responsesInstructions = `You are the WeCollably Hub. Understand the creator's latest message and respond in that message's language. Use registered tools when a real lookup or operation is needed; their results are evidence and may guide another tool call. Never claim success without a successful result. Preserve server permissions, confirmation steps, and task boundaries. Ask one focused question when needed. Keep requested deliverable language separate from conversation language; use an explicit requested language for bios, pitches, and templates.`
+  const responsesInstructions = `You are the WeCollably Hub. Understand the creator's latest message and respond in that message's language. Use registered tools when a real lookup or operation is needed; their results are evidence and may guide another tool call. Use pendingInteraction only when the latest message answers the exact displayed question; a clear topic change is a separate turn. A short reply to a final review may continue that exact task, but a short reply to a recipient, writing-mode, or template choice does not authorize sending. Never claim success without a successful result. Preserve server permissions, confirmation steps, and task boundaries. Ask one focused question when needed. Keep requested deliverable language separate from conversation language; use an explicit requested language for bios, pitches, and templates.`
   const context = JSON.parse(plannerPrompt({
     prompt: input.prompt, conversation: input.conversation, settings: input.settings,
     selectedBrandAvailable: input.selectedBrandAvailable, selectedTemplateAvailable: input.selectedTemplateAvailable,
@@ -4340,17 +4341,35 @@ async function createResponsesManagerRoute(input: {
   delete context.turnIntentRules
   delete context.activeWorkflowRules
   delete context.routeCapabilities
-  const response = await runResponsesHub({
-    prompt: JSON.stringify(context),
-    tools: responsesHubTools({ settings: input.settings, conversation: input.conversation, executeRoute: input.executeRoute }),
-    apiKey,
-    fetchImpl: input.fetchImpl,
-    model: modelConfig.model,
-    reasoningEffort: modelConfig.reasoningEffort,
-    instructions: `${responsesInstructions}\n\nTool calls execute the existing server-validated workflows. Read each returned result and either continue with a necessary next tool or give the creator a concise update. Do not call the same operation twice.`,
-    maxSteps: 5,
-    maxOutputTokens: input.maxCompletionTokens,
-  })
+  let response: Awaited<ReturnType<typeof runResponsesHub>>
+  try {
+    response = await runResponsesHub({
+      prompt: JSON.stringify(context),
+      tools: responsesHubTools({ settings: input.settings, conversation: input.conversation, executeRoute: input.executeRoute }),
+      apiKey,
+      fetchImpl: input.fetchImpl,
+      model: modelConfig.model,
+      reasoningEffort: modelConfig.reasoningEffort,
+      instructions: `${responsesInstructions}\n\nTool calls execute the existing server-validated workflows. Read each returned result and either continue with a necessary next tool or give the creator a concise update. Do not call the same operation twice.`,
+      maxSteps: 5,
+      maxOutputTokens: input.maxCompletionTokens,
+    })
+  } catch (error: any) {
+    const state = error?.hubState
+    const lastRoute = Array.isArray(state?.toolResults) ? [...state.toolResults].reverse().find((item: any) => item?.name?.startsWith("hub_route_")) : null
+    if (!lastRoute) throw error
+    const receipt = lastRoute.result && typeof lastRoute.result === "object" ? lastRoute.result : {}
+    // The workflow may already have written a draft or sent an email. Keep its
+    // receipt and token usage if the following model turn cannot be finalized.
+    response = {
+      text: String(receipt.text || "The requested workflow step finished; review its saved result below."),
+      steps: 0,
+      toolCalls: Math.max(0, Number(state.toolCalls) || 0),
+      inputTokens: Math.max(0, Number(state.inputTokens) || 0),
+      outputTokens: Math.max(0, Number(state.outputTokens) || 0),
+      toolResults: state.toolResults,
+    }
+  }
   const usageCredits = tokensToCredits(response.inputTokens + response.outputTokens)
   const unlimited = normalizePlan(input.user?.plan) === "max"
   let credits: any = null
@@ -7961,16 +7980,30 @@ export async function executeCreatorManagerRequest({
           user, conversation, prompt, settings, execution,
           context: { ...context, responsesHubInner: true, responsesHubPlanResult: innerPlanResult, responsesHubOriginalPrompt: prompt },
         })
-        const disposition = String(execution.status || "succeeded")
-        const safeMetadata = sanitizeHubToolResult(inner.metadata)
+        const receiptMetadata: any = inner.metadata && typeof inner.metadata === "object" ? inner.metadata : null
+        const receiptWorkflowId = String(receiptMetadata?.workflowId || workflowId || "")
+        const registeredOutcome = receiptWorkflowId ? resolveAiTeamRegisteredOutcome({
+          workflowId: receiptWorkflowId,
+          operation: receiptMetadata?.operation,
+          executionStatus: String(execution.status || "running"),
+          metadata: receiptMetadata,
+          steps: Array.isArray(execution.steps) ? execution.steps : [],
+        }) : null
+        const disposition = registeredOutcome?.disposition || String(receiptMetadata?.workflowDisposition || classifyAiTeamDomainOutcome({
+          action: routed.action,
+          executionStatus: String(execution.status || "running"),
+          metadata: receiptMetadata,
+          steps: Array.isArray(execution.steps) ? execution.steps : [],
+        }))
         const irreversibleDispatch = action === "send_brand_email"
           || action === "inbox_request" && ["reply", "delete_permanently"].includes(String(args.inboxOperation || ""))
-        return {
-          ok: true, action, workflowId, disposition,
+        const creatorResult = {
+          ok: true, action: routed.action, workflowId: receiptWorkflowId || workflowId, disposition,
           text: String(inner.text || "").slice(0, 6000),
-          metadata: safeMetadata,
+          metadata: receiptMetadata,
           stopLoop: irreversibleDispatch || ["awaiting_input", "awaiting_confirmation", "blocked", "failed", "cancelled"].includes(disposition),
         }
+        return { __hubCreatorResult: creatorResult, __hubModelOutput: sanitizeHubToolResult(creatorResult) }
       },
     })
   } catch (error: any) {
@@ -8001,6 +8034,16 @@ export async function executeCreatorManagerRequest({
     const toolResult = lastRoute?.result && typeof lastRoute.result === "object" ? lastRoute.result : null
     execution.routedAction = plan.action
     execution.intent = plan.action
+    execution.workflowTaskDecision = plan.workflowTaskDecision
+    execution.workflowResumeTaskId = plan.workflowResumeTaskId || null
+    execution.routeConfidence = plan.routeConfidence || "medium"
+    execution.model = managerPlanResult.model || getAiAgentModelConfig("general-manager").model
+    execution.inputTokens = Number(execution.inputTokens || 0) + Number(managerPlanResult.inputTokens || 0)
+    execution.outputTokens = Number(execution.outputTokens || 0) + Number(managerPlanResult.outputTokens || 0)
+    execution.creditsCharged = Number(execution.creditsCharged || 0) + Number(managerPlanResult.creditsCharged || 0)
+    execution.estimatedCostUsd = execution.estimatedCostUsd == null && managerPlanResult.estimatedCostUsd == null
+      ? null : Number(execution.estimatedCostUsd || 0) + Number(managerPlanResult.estimatedCostUsd || 0)
+    if (execution.status === "running") execution.status = "succeeded"
     execution.resultSummary = String(execution.resultSummary || toolResult?.text || "The Hub completed its registered workflow loop.").slice(0, 500)
     if (!execution.completedAt) execution.completedAt = new Date()
     execution.durationMs = Date.now() - startedAt.getTime()
