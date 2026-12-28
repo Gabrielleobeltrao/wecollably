@@ -67,6 +67,58 @@ const settings = {
   brandPitchDraftEnabled: true,
 }
 
+test("Responses Hub flag routes through the native Registry function-call path", async () => {
+  const priorFlag = process.env.WECOLLABLY_RESPONSES_HUB_ENABLED
+  const priorApiKey = process.env.OPENAI_API_KEY
+  process.env.WECOLLABLY_RESPONSES_HUB_ENABLED = "true"
+  process.env.OPENAI_API_KEY = "test-key"
+  const requests: any[] = []
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body || "{}"))
+    requests.push(body)
+    if (requests.length === 1) return new Response(JSON.stringify({ output: [
+      { type: "tool_search_call", execution: "server", call_id: null, status: "completed", arguments: { paths: ["brands"] } },
+      { type: "tool_search_output", execution: "server", call_id: null, status: "completed", tools: [{ type: "function", name: "hub_route_find_brands" }] },
+      { type: "function_call", name: "hub_route_find_brands", call_id: "route-1", arguments: JSON.stringify({
+        turnIntent: "query", workflowTaskDecision: "start_new", workflowResumeTaskId: "", scopeDecision: "not_applicable",
+        scopeHelpTargetType: "none", scopeHelpTargetCollabId: "", scopeHelpTargetPath: "", hubTaskMemoryJson: "{}",
+        creatorMemoryUpdatesJson: "[]", searchTerms: ["skincare"], brandCategories: ["skincare"], brandResultLimit: 0,
+      }) },
+    ], usage: { input_tokens: 80, output_tokens: 25 } }), { status: 200 })
+    return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "I’ll look for visible skincare brands." }] }], usage: { input_tokens: 40, output_tokens: 12 } }), { status: 200 })
+  }
+  try {
+    const result = await createManagerPlan(
+      { _id: "creator-1", plan: "max", aiCreditsUsage: {} },
+      "Find skincare brands",
+      { collabId: null, messages: [], workflowTasks: [], pendingActions: [] },
+      settings,
+      false,
+      false,
+      false,
+      [],
+      "",
+      { responsesFetch: fetchImpl, skipResponsesUsageCharge: true },
+    )
+    assert.equal(result.value.action, "find_brands")
+    assert.deepEqual(result.value.searchTerms, ["skincare"])
+    assert.equal(result.model, "gpt-6-luna")
+    assert.equal(requests[0].tool_choice, "auto")
+    assert.equal(requests[0].tools[0].type, "tool_search")
+    const deferredRouteTools = requests[0].tools.flatMap((tool: any) => tool.type === "namespace" ? tool.tools : [tool])
+    assert.ok(deferredRouteTools.some((tool: any) => tool.name === "hub_route_find_brands" && tool.defer_loading === true))
+    const inboxTool = deferredRouteTools.find((tool: any) => tool.name === "hub_route_inbox_request")
+    assert.ok(inboxTool)
+    assert.equal(inboxTool.parameters.properties.inboxOperation.enum.includes("delete_permanently"), false)
+    assert.equal(requests[0].reasoning.effort, "low")
+  } finally {
+    if (priorFlag === undefined) delete process.env.WECOLLABLY_RESPONSES_HUB_ENABLED
+    else process.env.WECOLLABLY_RESPONSES_HUB_ENABLED = priorFlag
+    if (priorApiKey === undefined) delete process.env.OPENAI_API_KEY
+    else process.env.OPENAI_API_KEY = priorApiKey
+  }
+})
+
 test("Hub planner classifies natural multi-turn utterances and recovers a query misrouted as sending", async () => {
   const modelPrompts: Array<{ schemaName: string; value: any }> = []
   const conversation: any = {

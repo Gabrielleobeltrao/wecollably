@@ -107,10 +107,11 @@ Release note: no deployment or commit has been made. The backend suite passed; p
 - Validação final: build backend passou; suíte completa **114/114 passou**; `git diff --check` passou. Permanece o aviso Mongoose já existente de índice duplicado `relationshipId`.
 - Nenhum envio, banco ou serviço de produção foi acionado. Pronto para canário controlado, com atenção à classificação do modelo vivo antes de ampliar tráfego.
 
-## Checkpoint Responses Hub (2026-12-28)
+## Responses Hub integrado sob feature flag (2026-12-28)
 
-- Criado `aiTeamResponsesHub.ts`: runner isolado da Responses API com function calling, `tool_choice: auto`, tool search dinâmico sobre os descriptors fornecidos pelo backend, janela recente limitada e limites de passos, tokens, tempo e chamadas repetidas.
-- Criada a flag opt-in `WECOLLABLY_RESPONSES_HUB_ENABLED`; ela ainda não está conectada ao controller, por isso não altera o comportamento da conversa nem serve para rollout. O caminho legado permanece ativo.
-- Lacunas para concluir a solicitação: projetar/adaptar capacidades implementadas do Workflow Registry com schema e filtro de permissão; conectar o runner aos handlers existentes com estado estruturado e recibos; definir contratos executáveis para Collabs; completar resumos/memória; implementar avaliador e recuperação; comparar casos Jessica e métricas; ativar seleção real atrás da flag.
-- Build do backend passou. Suíte completa `npm --prefix backend test`: **117/117 passou**, incluindo **3/3** testes novos do runner com fetch simulado; `git diff --check` passou. Não foram feitas chamadas reais ao modelo, acesso a produção, envios, commit, push ou deploy.
-- Próximo passo: integrar um domínio read-only completo ao Registry e ao controller sob flag, validar escopo/permissão/recibos e rodar suíte de regressão antes de conectar domínios com mutação.
+- `WECOLLABLY_RESPONSES_HUB_ENABLED=true` agora desvia `createManagerPlan` ao loop Responses. Modelo e reasoning effort são lidos do catálogo central General Manager. A flag desligada mantém o comportamento anterior para rollback.
+- Tool search nativo hospedado carrega funções deferred derivadas do Workflow Registry e capabilities implementadas; escopo do Collab e permissões/flags da conta filtram o catálogo entregue ao modelo. A function call seleciona uma rota tipada; execução segue pelo `executeCreatorManagerRequest`, Engine e serviço/handler atuais.
+- O controller avalia a resposta depois de resolver recibos do workflow; correção é de comunicação e não repete mutações. Foram adicionados resumo progressivo e campos de resumo no documento de conversa, preservando histórico completo e estado operacional separado.
+- Validação final local: `npm --prefix backend run build` passou; `npm --prefix backend test` passou **120/120**; `git diff --check` passou. Testes novos cobrem flag no limite real `createManagerPlan`, tool search nativo, execução sem repetição, evaluator, resumo e filtro de permissão por operação.
+- Chamada real ao modelo não foi possível: `OPENAI_API_KEY` está ausente no ambiente. Os cenários específicos de Jessica também não existem no repositório; usei o conjunto local de continuidade do Hub e não inventei transcrições. Não houve produção, email real, commit, push ou deploy.
+- Para fechar validação externa faltam credencial de desenvolvimento injetada com segurança e transcrições/casos aprovados da Jessica. Nenhuma operação foi executada contra serviço externo durante os testes.

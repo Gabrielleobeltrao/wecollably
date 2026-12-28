@@ -169,6 +169,10 @@ const AiTeamConversationSchema = new Schema({
   collabId: { type: String, default: null, maxlength: 80 },
   title: { type: String, required: true, trim: true, maxlength: 80, default: "New conversation" },
   messages: { type: [AiTeamMessageSchema], default: [] },
+  // Progressive semantic summary for model context. Full messages remain the
+  // durable conversation record and are never replaced by this summary.
+  conversationSummary: { type: String, default: "", maxlength: 5000 },
+  conversationSummaryThroughMessageCount: { type: Number, min: 0, default: 0 },
   // A compact, per-conversation working memory for the active Hub task.
   // Durable creator preferences live separately in the account memory store.
   hubTaskMemory: { type: AiTeamHubTaskMemorySchema, default: null },

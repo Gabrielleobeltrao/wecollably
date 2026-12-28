@@ -15,7 +15,7 @@ import { InboxCategory } from "../models/inboxCategory.js"
 import { Message } from "../models/message.js"
 import { Brand } from "../models/brand.js"
 import { AI_AGENT_MODEL_CONFIG, AI_MANAGER_HANDOFF_AGENT_IDS, AI_TEAM_AGENT_TAGS, AI_TEAM_AGENTS, AI_TEAM_AUTOMATION_TAGS, AI_TEAM_AUTOMATIONS, AI_TEAM_COLLAB_IDENTITIES, AI_TEAM_DEPARTMENTS, AI_TEAM_TOOL_TAGS, AI_TEAM_TOOLS, canonicalAiAgentId, getAiAgentInputContract, getAiAgentModelConfig, getAiTeamCollabIdentity } from "../services/aiTeamCatalog.js"
-import { AiTeamError, decideCreatorUsernameChange, decideCreatorWorkflowSettingsAction, ensureMaxInboxAutoIndexSettings, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, isCreatorWorkspaceAccount, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox, sanitizeManagerEmailHtml, isNewBrandCategoryLookup, managerRequestLanguage } from "../services/aiTeamManager.js"
+import { AiTeamError, decideCreatorUsernameChange, decideCreatorWorkflowSettingsAction, ensureMaxInboxAutoIndexSettings, evaluateManagerResponsesAnswer, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, isCreatorWorkspaceAccount, isResponsesHubEnabled, summarizeManagerConversation, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox, sanitizeManagerEmailHtml, isNewBrandCategoryLookup, managerRequestLanguage } from "../services/aiTeamManager.js"
 import { aiTeamWorkflowMemory, buildAiTeamTaskCheckpoint, isAiTeamWorkflowCancellation, mergeAiTeamTaskOperationalState, transitionAiTeamWorkflow } from "../services/aiTeamWorkflowState.js"
 import { classifyAiTeamDomainOutcome } from "../services/aiTeamAgentLoop.js"
 import { buildAiTeamRegisteredChecklist, resolveAiTeamRegisteredOutcome } from "../services/aiTeamWorkflowEngine.js"
@@ -1588,6 +1588,34 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
       errorCode: execution.errorCode || result.errorCode || null,
     })
   }
+  // Evaluate communication after the real workflow receipt exists. Recovery
+  // can edit text only; it never invokes an operation or replays a tool.
+  if (isResponsesHubEnabled() && executionSteps.some((step: any) => step.status === "succeeded" && ["tool", "workflow", "specialist"].includes(String(step.kind || "")))) {
+    try {
+      const evaluation = await evaluateManagerResponsesAnswer({
+        user,
+        prompt: executionPrompt,
+        candidate: String(result.text || ""),
+        disposition: structuredDisposition,
+        evidence: executionSteps.map((step: any) => ({
+          tool: String(step.toolName || step.agentName || step.agentId || "operation").slice(0, 80),
+          status: String(step.status || "unknown").slice(0, 30),
+          summary: String(step.outputSummary || step.promptSummary || "").slice(0, 400),
+        })),
+      })
+      result.text = evaluation.text
+      execution.inputTokens = Number(execution.inputTokens || 0) + evaluation.inputTokens
+      execution.outputTokens = Number(execution.outputTokens || 0) + evaluation.outputTokens
+      execution.creditsCharged = Number(execution.creditsCharged || 0) + evaluation.creditsCharged
+      execution.estimatedCostUsd = Number(execution.estimatedCostUsd || 0) + Number(evaluation.estimatedCostUsd || 0)
+      execution.model = evaluation.model || execution.model
+      result.credits = evaluation.credits || result.credits
+    } catch (error: any) {
+      // Keep the already validated operation response. A failed reviewer may
+      // not change workflow status or trigger another operation.
+      console.warn("[ai-team] Hub response evaluation unavailable", String(error?.code || error?.message || "evaluator_failed").slice(0, 100))
+    }
+  }
   // A plain-text cancellation must also revoke the matching live action; a
   // cancelled workflow must never leave an old send/confirmation button valid.
   if (isAiTeamWorkflowCancellation(executionPrompt) && previousWorkflow?.pendingActionId) {
@@ -1696,6 +1724,31 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     creditsCharged: execution.creditsCharged || 0, estimatedCostUsd: execution.estimatedCostUsd ?? null, createdAt: new Date(),
   })
   conversation.unreadCount = 0
+  const summarizedThrough = Math.max(0, Number(conversation.conversationSummaryThroughMessageCount || 0))
+  const summaryTarget = Math.max(0, conversation.messages.length - 6)
+  if (isResponsesHubEnabled() && summaryTarget - summarizedThrough >= 8) {
+    try {
+      const summaryResult = await summarizeManagerConversation({
+        user,
+        previousSummary: String(conversation.conversationSummary || ""),
+        messages: conversation.messages.slice(summarizedThrough, summaryTarget)
+          .filter((item: any) => ["user", "assistant"].includes(String(item.role || "")))
+          .map((item: any) => ({
+            role: item.role,
+            content: String(item.content || "").replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email redacted]").slice(0, 1800),
+          })),
+      })
+      conversation.conversationSummary = summaryResult.summary
+      conversation.conversationSummaryThroughMessageCount = summaryTarget
+      execution.inputTokens = Number(execution.inputTokens || 0) + summaryResult.inputTokens
+      execution.outputTokens = Number(execution.outputTokens || 0) + summaryResult.outputTokens
+      execution.creditsCharged = Number(execution.creditsCharged || 0) + summaryResult.creditsCharged
+      execution.estimatedCostUsd = Number(execution.estimatedCostUsd || 0) + Number(summaryResult.estimatedCostUsd || 0)
+      await execution.save()
+    } catch (error: any) {
+      console.warn("[ai-team] Hub conversation summary unavailable", String(error?.code || error?.message || "summary_failed").slice(0, 100))
+    }
+  }
   await conversation.save()
   const assistantMessage = conversation.messages[conversation.messages.length - 1]
   const chatIdentity = getAiTeamChatCollabIdentity(conversation.collabId)

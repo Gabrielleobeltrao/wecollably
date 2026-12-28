@@ -1,7 +1,7 @@
 import mongoose from "mongoose"
 import { type AiTeamToolResult, type AiTeamTypedTool } from "./aiTeamAgentLoop.js"
 import { runAiTeamRegisteredDomainHandler, runAiTeamRegisteredWorkflow } from "./aiTeamWorkflowEngine.js"
-import { getAiTeamWorkflowDefinition, getAiTeamWorkflowForManagerAction } from "./aiTeamWorkflowRegistry.js"
+import { getAiTeamWorkflowDefinition, getAiTeamWorkflowForManagerAction, listAiTeamCapabilityDefinitions, listAiTeamWorkflowDefinitions } from "./aiTeamWorkflowRegistry.js"
 import { createHash } from "node:crypto"
 import { User, hasFollowups, hasOpenedNoReply, hasPlanFeature, hasProContacts, normalizePlan } from "../models/user.js"
 import { Conversation } from "../models/conversation.js"
@@ -53,8 +53,10 @@ import { aiTeamWorkflowMemory, isAiTeamWorkflowCancellation, restorePausedAiTeam
 import { scopeAiTeamConversationToTask } from "./aiTeamTaskScope.js"
 import { getBrandIntelligenceRows } from "./brandIntelligence.js"
 import { applyHubConversationalPolicy, buildHubQueryRecoveryPrompt, presentHubQueryRecoveryUnavailable, type HubTurnIntent } from "./aiTeamConversationPolicy.js"
+import { evaluateResponsesHubAnswer, isResponsesHubEnabled, runResponsesHub, summarizeResponsesHubConversation, type HubDiscoveredTool } from "./aiTeamResponsesHub.js"
 
 export { isActiveMaxCreatorPlan, isActiveMaxInboxPlan, isCreatorWorkspaceAccount } from "./creatorPlanEntitlement.js"
+export { isResponsesHubEnabled } from "./aiTeamResponsesHub.js"
 
 const MAX_THREADS_PER_RUN = 8
 const MAX_AUTO_INDEX_SCAN_SIZE = 200
@@ -4042,6 +4044,7 @@ function plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable,
     turnIntentRules: "conversation = open-ended discussion, advice, clarification about meaning, or platform guidance; query = retrieve/inspect/search/recommend without a change; execute = a clear request to create, update, send, organize, or perform an operation; pending_reply = a direct answer to the specific live interaction shown in pendingInteraction or activeWorkflow. Questions, opinions, and hypothetical phrasing stay conversation/query unless the user clearly asks to execute. Do not let an unfinished task change the intent of this message.",
     currentRequest: redactEmailAddresses(prompt),
     currentRequestLanguage: managerRequestLanguage(prompt),
+    progressiveConversationSummary: redactEmailAddresses(String(conversation?.conversationSummary || "")).slice(0, 5000),
     recentConversation: compact ? history.slice(-2).map((item: any) => ({ ...item, content: String(item.content || "").slice(-300) })) : history,
     activeWorkflow: conversation?.activeWorkflow && ["active", "awaiting_input", "awaiting_confirmation", "failed", "blocked"].includes(String(conversation.activeWorkflow.status))
       && conversation.activeWorkflow.operationalState?.stage !== "completed" ? {
@@ -4197,6 +4200,221 @@ function plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable,
 type ManagerPlannerDependencies = {
   creatorMemory?: Array<{ key: string; category: string; value: string; confidence: number }>
   callModel?: (...args: any[]) => Promise<any>
+  responsesFetch?: typeof fetch
+  skipResponsesUsageCharge?: boolean
+}
+
+function responsesRouteSchema(action: ManagerAction, settings: any) {
+  const properties: Record<string, unknown> = {
+    turnIntent: { type: "string", enum: ["conversation", "query", "execute", "pending_reply"] },
+    workflowTaskDecision: { type: "string", enum: ["continue_current", "start_new", "resume_paused", "none"] },
+    workflowResumeTaskId: { type: "string", maxLength: 48 },
+    scopeDecision: { type: "string", enum: ["in_scope", "out_of_scope", "not_applicable"] },
+    scopeHelpTargetType: { type: "string", enum: ["none", "collab", "manager", "guide"] },
+    scopeHelpTargetCollabId: { type: "string", enum: ["", ...Object.keys(AI_TEAM_CHAT_SCOPES)] },
+    scopeHelpTargetPath: { type: "string", maxLength: 200 },
+    hubTaskMemoryJson: { type: "string", maxLength: 1800 },
+    creatorMemoryUpdatesJson: { type: "string", maxLength: 1800 },
+  }
+  for (const key of MANAGER_ACTION_ARGUMENTS[action]) {
+    const schema = (MANAGER_PLAN_SCHEMA.properties as any)[key]
+    if (action === "inbox_request" && key === "inboxOperation") {
+      const settingByOperation: Record<string, string> = {
+        search: "inboxReadEnabled", filter: "inboxReadEnabled", read: "inboxReadEnabled",
+        reply: "inboxReplyEnabled", compose: "inboxComposeEnabled",
+        categorize: "inboxCategoryWriteEnabled", create_category: "inboxCategoryWriteEnabled",
+        archive: "inboxArchiveEnabled", unarchive: "inboxArchiveEnabled",
+        trash: "inboxTrashEnabled", restore: "inboxTrashEnabled",
+        delete_permanently: "inboxPermanentDeleteEnabled",
+      }
+      const allowed = (schema.enum as string[]).filter((operation) => !operation || settings?.[settingByOperation[operation]] === true)
+      properties[key] = { ...schema, enum: allowed }
+    } else properties[key] = schema
+  }
+  return {
+    type: "object", additionalProperties: false,
+    properties,
+    required: Object.keys(properties),
+  }
+}
+
+function responsesHubTools(input: { settings: any; conversation: any }): HubDiscoveredTool[] {
+  const scope = getAiTeamChatScope(String(input.conversation?.collabId || ""))
+  const availableActions = new Set<ManagerAction>(["answer", "clarify", "unsupported"])
+  const implementedCapabilities = listAiTeamCapabilityDefinitions().filter((item) => item.status === "implemented" && item.workflowId)
+  for (const workflow of listAiTeamWorkflowDefinitions()) {
+    if (!implementedCapabilities.some((item) => item.workflowId === workflow.id)) continue
+    for (const rawAction of workflow.managerActions || []) {
+      const action = rawAction as ManagerAction
+      if (!Object.prototype.hasOwnProperty.call(MANAGER_ACTION_ARGUMENTS, action)) continue
+      if (scope && !(scope.actions as readonly string[]).includes(action)) continue
+      if (["find_brands", "recommend_brands"].includes(action) && input.settings?.brandSearchEnabled === false) continue
+      if (action === "draft_brand_pitch" && input.settings?.brandPitchDraftEnabled === false) continue
+      if (action === "send_brand_email" && input.settings?.brandChatSendEnabled !== true) continue
+      if (["search_inbox", "inbox_request"].includes(action) && input.settings?.inboxReadEnabled !== true
+        && input.settings?.inboxReplyEnabled !== true && input.settings?.inboxComposeEnabled !== true
+        && input.settings?.inboxCategoryWriteEnabled !== true && input.settings?.inboxArchiveEnabled !== true
+        && input.settings?.inboxTrashEnabled !== true) continue
+      availableActions.add(action)
+    }
+  }
+  const handoffCapability = listAiTeamCapabilityDefinitions().find((item) => item.id === "creator.workflow.handoff" && item.status === "partial")
+  if (!scope && handoffCapability) {
+    availableActions.add("workflow_handoff")
+  }
+  const workflows = listAiTeamWorkflowDefinitions()
+  return [...availableActions].map((action) => {
+    const workflow = workflows.find((item) => item.managerActions?.includes(action))
+    const capability = implementedCapabilities.find((item) => item.workflowId === workflow?.id)
+    const description = action === "answer" ? "Respond directly to a creator conversation without an operation."
+      : action === "clarify" ? "Ask one focused question when indispensable information is missing."
+        : action === "unsupported" ? "Explain that this request is outside the supported WeCollably capabilities."
+          : action === "workflow_handoff" ? "Open an allowlisted creator Collab or enabled workflow chat using the existing server-validated handoff path."
+          : workflow?.description || `Route a ${action} request through its registered WeCollably workflow.`
+    return {
+      name: `hub_route_${action}`,
+      domain: (workflow?.domain.includes("brand") ? "brands" : workflow?.domain === "inbox" ? "inbox"
+        : workflow?.domain === "account" || workflow?.domain === "creator_profile" ? "creator_profile"
+          : workflow?.domain === "templates" ? "templates" : workflow?.domain === "workflows" ? "tasks" : "account") as HubDiscoveredTool["domain"],
+      description: capability ? `${description} ${capability.note}` : description,
+      permission: workflow?.steps[0]?.permission || handoffCapability?.permission || "conversation",
+      deferred: !["answer", "clarify", "unsupported"].includes(action),
+      parameters: responsesRouteSchema(action, input.settings),
+      execute: async (args) => ({ accepted: true, action, workflowId: workflow?.id || null, args }),
+    }
+  })
+}
+
+async function createResponsesManagerRoute(input: {
+  user: any; prompt: string; conversation: any; settings: any; selectedBrandAvailable: boolean
+  selectedTemplateAvailable: boolean; selectedInboxConversationAvailable: boolean; platformKnowledge: AiKnowledgeHit[]
+  creatorMemory: Array<{ key: string; category: string; value: string; confidence: number }>; scopeGuardReason: string
+  compact: boolean; maxCompletionTokens: number
+  fetchImpl?: typeof fetch; skipUsageCharge?: boolean
+}) {
+  const apiKey = process.env.OPENAI_API_KEY
+  if (!apiKey) throw new AiTeamError("ai_not_configured", 503)
+  const precheck = precheckAiCredits(input.user)
+  if (precheck.planRequired) throw new AiTeamError("ai_plan_required", 403, precheck.status)
+  if (!precheck.allowed) throw new AiTeamError("ai_credits_exhausted", 402, precheck.status)
+  const modelConfig = getAiAgentModelConfig("general-manager")
+  const responsesInstructions = MANAGER_PLANNER_SYSTEM.replace(
+    "Turn the creator's current request into exactly one supported, typed action in the required JSON schema. Route work to a registered service or specialist; do not load account data yourself.",
+    "Interpret the creator's current request and use native function tools to request a registered service or specialist when an operation is needed. Do not load account data yourself.",
+  ).replace("Return only the required JSON.", "Use registered route functions when an operation is needed; otherwise answer naturally in the current request's language.")
+  const context = JSON.parse(plannerPrompt({
+    prompt: input.prompt, conversation: input.conversation, settings: input.settings,
+    selectedBrandAvailable: input.selectedBrandAvailable, selectedTemplateAvailable: input.selectedTemplateAvailable,
+    selectedInboxConversationAvailable: input.selectedInboxConversationAvailable, platformKnowledge: input.platformKnowledge,
+    creatorMemory: input.creatorMemory, scopeGuardReason: input.scopeGuardReason, compact: input.compact,
+  }))
+  delete context.plannerOutputContract
+  const response = await runResponsesHub({
+    prompt: JSON.stringify(context),
+    tools: responsesHubTools({ settings: input.settings, conversation: input.conversation }),
+    apiKey,
+    fetchImpl: input.fetchImpl,
+    model: modelConfig.model,
+    reasoningEffort: modelConfig.reasoningEffort,
+    instructions: `${responsesInstructions}\n\nEach route function is a request to the existing deterministic backend workflow, not evidence that the operation already happened. Call no route for ordinary conversation or advice. Set typed arguments from verified context and the current request. The final text is the creator-facing reply and must not claim operation success before backend evidence exists.`,
+    maxSteps: 5,
+    maxOutputTokens: input.maxCompletionTokens,
+  })
+  const usageCredits = tokensToCredits(response.inputTokens + response.outputTokens)
+  const unlimited = normalizePlan(input.user?.plan) === "max"
+  let credits: any = null
+  if (!input.skipUsageCharge) {
+    try { credits = await chargeAiCredits(userIdOf(input.user), usageCredits) }
+    catch (error: any) {
+      if (error?.message === "ai_plan_required") throw new AiTeamError("ai_plan_required", 403)
+      throw new AiTeamError("ai_credits_exhausted", 402)
+    }
+  }
+  if (input.user && typeof input.user === "object" && credits) {
+    const previousUsage = input.user.aiCreditsUsage || {}
+    const samePeriod = previousUsage.monthKey === credits.monthKey
+    input.user.aiCreditsUsage = {
+      monthKey: credits.monthKey, used: credits.used,
+      charged: unlimited ? (samePeriod ? Number(previousUsage.charged ?? previousUsage.used ?? 0) : 0) : credits.used,
+    }
+  }
+  const selected = response.toolResults.find((item) => item.name.startsWith("hub_route_"))
+  const selectedAction = selected ? String(selected.result && typeof selected.result === "object" ? (selected.result as any).action : selected.name.slice("hub_route_".length)) as ManagerAction : "answer"
+  const selectedArgs = selected && selected.result && typeof selected.result === "object" && (selected.result as any).args
+    ? (selected.result as any).args : {}
+  const value = {
+    turnIntent: selectedArgs.turnIntent || (selectedAction === "answer" ? "conversation" : "query"),
+    workflowTaskDecision: selectedArgs.workflowTaskDecision || "none",
+    workflowResumeTaskId: selectedArgs.workflowResumeTaskId || "",
+    scopeDecision: selectedArgs.scopeDecision || (input.conversation?.collabId ? "in_scope" : "not_applicable"),
+    scopeHelpTargetType: selectedArgs.scopeHelpTargetType || "none",
+    scopeHelpTargetCollabId: selectedArgs.scopeHelpTargetCollabId || "",
+    scopeHelpTargetPath: selectedArgs.scopeHelpTargetPath || "",
+    action: selectedAction,
+    actionArgsJson: JSON.stringify(selectedArgs),
+    hubTaskMemoryJson: selectedArgs.hubTaskMemoryJson || "{}",
+    creatorMemoryUpdatesJson: selectedArgs.creatorMemoryUpdatesJson || "[]",
+    response: response.text,
+    responseLanguage: managerRequestLanguage(input.prompt) === "Portuguese" ? "pt" : "en",
+    routeConfidence: selected ? "high" : "medium",
+  }
+  return {
+    value,
+    model: modelConfig.model,
+    inputTokens: response.inputTokens,
+    outputTokens: response.outputTokens,
+    totalTokens: response.inputTokens + response.outputTokens,
+    creditsCharged: unlimited ? 0 : usageCredits,
+    estimatedCostUsd: estimateAiModelCostUsd(modelConfig.model, response.inputTokens, response.outputTokens),
+    providerRetryAttempts: 0,
+    credits,
+  }
+}
+
+export async function evaluateManagerResponsesAnswer(input: {
+  user: any; prompt: string; candidate: string; disposition: string
+  evidence: Array<{ tool: string; status: string; summary: string }>
+}) {
+  const modelConfig = getAiAgentModelConfig("general-manager")
+  const response = await evaluateResponsesHubAnswer({
+    prompt: input.prompt,
+    candidate: input.candidate,
+    disposition: input.disposition,
+    language: managerRequestLanguage(input.prompt) === "Portuguese" ? "pt" : "en",
+    evidence: input.evidence,
+    model: modelConfig.model,
+    reasoningEffort: modelConfig.reasoningEffort,
+  })
+  const usageCredits = tokensToCredits(response.inputTokens + response.outputTokens)
+  const unlimited = normalizePlan(input.user?.plan) === "max"
+  const credits = await chargeAiCredits(userIdOf(input.user), usageCredits)
+  return {
+    ...response,
+    model: modelConfig.model,
+    creditsCharged: unlimited ? 0 : usageCredits,
+    estimatedCostUsd: estimateAiModelCostUsd(modelConfig.model, response.inputTokens, response.outputTokens),
+    credits,
+  }
+}
+
+export async function summarizeManagerConversation(input: {
+  user: any; previousSummary: string; messages: Array<{ role: "user" | "assistant"; content: string }>
+}) {
+  const modelConfig = getAiAgentModelConfig("general-manager")
+  const response = await summarizeResponsesHubConversation({
+    previousSummary: input.previousSummary,
+    messages: input.messages,
+    model: modelConfig.model,
+    reasoningEffort: modelConfig.reasoningEffort,
+  })
+  const usageCredits = tokensToCredits(response.inputTokens + response.outputTokens)
+  const credits = await chargeAiCredits(userIdOf(input.user), usageCredits)
+  return {
+    ...response,
+    credits,
+    creditsCharged: normalizePlan(input.user?.plan) === "max" ? 0 : usageCredits,
+    estimatedCostUsd: estimateAiModelCostUsd(modelConfig.model, response.inputTokens, response.outputTokens),
+  }
 }
 
 export async function createManagerPlan(user: any, prompt: string, conversation: any, settings: any, selectedBrandAvailable: boolean, selectedTemplateAvailable = false, selectedInboxConversationAvailable = false, platformKnowledge: AiKnowledgeHit[] = [], scopeGuardReason = "", dependencies: ManagerPlannerDependencies = {}) {
@@ -4207,11 +4425,13 @@ export async function createManagerPlan(user: any, prompt: string, conversation:
   const creatorMemory = dependencies.creatorMemory || await getCreatorMemoryContext(userIdOf(user), 12, taskContext)
   const callModel = dependencies.callModel || callJsonModel
   const runPlanner = async (compact: boolean, maxCompletionTokens: number) => {
-    const response = await callModel(user,
-      plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable, selectedTemplateAvailable, selectedInboxConversationAvailable, platformKnowledge, creatorMemory, scopeGuardReason, compact }),
-      "manager_request_plan_compact", MANAGER_ROUTER_SCHEMA as unknown as Record<string, unknown>,
-      `${MANAGER_PLANNER_SYSTEM}\n\nReturn the compact envelope exactly. actionArgsJson must be a JSON object string containing only fields relevant to the chosen action. The server will reject unknown or incorrectly typed arguments. routeConfidence describes routing certainty, not permission. Do not infer account data or claim completion.`,
-      { agentId: "general-manager", maxCompletionTokens })
+    const response = isResponsesHubEnabled() && !dependencies.callModel
+      ? await createResponsesManagerRoute({ user, prompt, conversation, settings, selectedBrandAvailable, selectedTemplateAvailable, selectedInboxConversationAvailable, platformKnowledge, creatorMemory, scopeGuardReason, compact, maxCompletionTokens, fetchImpl: dependencies.responsesFetch, skipUsageCharge: dependencies.skipResponsesUsageCharge })
+      : await callModel(user,
+        plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable, selectedTemplateAvailable, selectedInboxConversationAvailable, platformKnowledge, creatorMemory, scopeGuardReason, compact }),
+        "manager_request_plan_compact", MANAGER_ROUTER_SCHEMA as unknown as Record<string, unknown>,
+        `${MANAGER_PLANNER_SYSTEM}\n\nReturn the compact envelope exactly. actionArgsJson must be a JSON object string containing only fields relevant to the chosen action. The server will reject unknown or incorrectly typed arguments. routeConfidence describes routing certainty, not permission. Do not infer account data or claim completion.`,
+        { agentId: "general-manager", maxCompletionTokens })
     try {
       const authoritativeTaskMemory = liveWorkflow ? aiTeamWorkflowMemory(liveWorkflow, conversation?.hubTaskMemory) : null
       const normalized = normalizeManagerRouterOutput(response.value, authoritativeTaskMemory as HubTaskMemory | null)
@@ -4226,9 +4446,7 @@ export async function createManagerPlan(user: any, prompt: string, conversation:
       let usage = response
       if (plan.conversationRecoveryRequired) {
         try {
-          const recovery = await callModel(
-            user,
-            buildHubQueryRecoveryPrompt({
+          const recoveryPrompt = buildHubQueryRecoveryPrompt({
               currentMessage: prompt,
               recentMessages: conversation?.messages,
               creatorContext: creatorMemory,
@@ -4237,14 +4455,43 @@ export async function createManagerPlan(user: any, prompt: string, conversation:
                 content: `${hit.summary}\n${hit.body}`,
               })),
               responseLanguage: plan.responseLanguage,
-            }),
-            "hub_conversational_query_recovery",
-            HUB_CONVERSATIONAL_RECOVERY_SCHEMA as unknown as Record<string, unknown>,
-            plan.responseLanguage === "pt"
-              ? "Você é o assistente pessoal do creator para creator management e influencer marketing. Responda à pergunta atual de forma direta, útil e natural, usando somente o histórico e o conhecimento fornecidos. Não execute, prometa encaminhar ou diga que está fazendo uma operação. Não invente dados privados da conta, resultados atuais do diretório, marcas ou valores; se depender desses dados ausentes, diga exatamente o que falta para responder. Nunca revele termos internos do sistema."
-              : "You are the creator’s personal assistant for creator management and influencer marketing. Answer the current question directly, helpfully, and naturally using only the supplied conversation and knowledge. Do not execute, promise to forward, or claim an operation. Do not invent private account data, current directory results, brands, or rates; if unavailable data is required, state exactly what is missing. Never reveal internal system terms.",
-            { agentId: "general-manager", maxCompletionTokens: 500 },
-          )
+            })
+          const recoveryInstructions = plan.responseLanguage === "pt"
+            ? "Você é o Hub WeCollably. Responda à pergunta atual de forma direta, útil e natural, usando somente o histórico e o conhecimento fornecidos. Não execute, prometa encaminhar ou diga que está fazendo uma operação. Não invente dados privados da conta, resultados atuais do diretório, marcas ou valores; se depender desses dados ausentes, diga exatamente o que falta para responder. Nunca revele termos internos."
+            : "You are the WeCollably Hub. Answer the current question directly, helpfully, and naturally using only the supplied conversation and knowledge. Do not execute, promise to forward, or claim an operation. Do not invent private account data, current directory results, brands, or rates; if unavailable data is required, state exactly what is missing. Never reveal internal system terms."
+          let recovery: any
+          if (isResponsesHubEnabled() && !dependencies.callModel) {
+            const modelConfig = getAiAgentModelConfig("general-manager")
+            const recovered = await runResponsesHub({
+              prompt: recoveryPrompt,
+              tools: [],
+              apiKey: process.env.OPENAI_API_KEY,
+              fetchImpl: dependencies.responsesFetch,
+              model: modelConfig.model,
+              reasoningEffort: modelConfig.reasoningEffort,
+              instructions: recoveryInstructions,
+              maxSteps: 2,
+              maxOutputTokens: 500,
+            })
+            const recoveryCreditsUsed = tokensToCredits(recovered.inputTokens + recovered.outputTokens)
+            const recoveryCredits = dependencies.skipResponsesUsageCharge ? null : await chargeAiCredits(userIdOf(user), recoveryCreditsUsed)
+            recovery = {
+              value: { response: recovered.text },
+              inputTokens: recovered.inputTokens,
+              outputTokens: recovered.outputTokens,
+              totalTokens: recovered.inputTokens + recovered.outputTokens,
+              creditsCharged: normalizePlan(user?.plan) === "max" ? 0 : recoveryCreditsUsed,
+              estimatedCostUsd: estimateAiModelCostUsd(modelConfig.model, recovered.inputTokens, recovered.outputTokens),
+              providerRetryAttempts: 0,
+              credits: recoveryCredits,
+            }
+          } else {
+            recovery = await callModel(
+              user, recoveryPrompt, "hub_conversational_query_recovery",
+              HUB_CONVERSATIONAL_RECOVERY_SCHEMA as unknown as Record<string, unknown>, recoveryInstructions,
+              { agentId: "general-manager", maxCompletionTokens: 500 },
+            )
+          }
           plan.response = String(recovery.value?.response || "").trim() || presentHubQueryRecoveryUnavailable(plan.responseLanguage)
           plan.conversationRecoveryRequired = false
           usage = {
