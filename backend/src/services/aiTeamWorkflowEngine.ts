@@ -34,6 +34,41 @@ export async function runAiTeamRegisteredWorkflow<TState>(input: AiTeamRegistere
       ...tool,
       execute: async (state, previousResults) => {
         const result = await tool.execute(state, previousResults)
+        // A catalog step with outgoing edges is intermediate. It may advance
+        // only through `continue`; returning completed cannot close the whole
+        // task just because this one operation succeeded.
+        if (result.disposition === "completed" && declared.next.length > 0) {
+          return { disposition: "failed", value: {
+            reason: "intermediate_workflow_step_cannot_complete",
+            workflowId: workflow.id,
+            step: name,
+          } }
+        }
+        const allowedCompletion = new Set(workflow.completion)
+        const dispositionRequirement: Partial<Record<AiTeamToolResult["disposition"], string[]>> = {
+          needs_input: ["user_input"],
+          awaiting_confirmation: ["user_confirmation"],
+          completed: ["tool_result", "explicit_terminal"],
+        }
+        const required = dispositionRequirement[result.disposition]
+        if (required && !required.some((condition) => allowedCompletion.has(condition as any))) {
+          return { disposition: "failed", value: {
+            reason: "workflow_completion_condition_not_registered",
+            workflowId: workflow.id,
+            step: name,
+            disposition: result.disposition,
+          } }
+        }
+        if (result.disposition === "completed"
+          && !allowedCompletion.has("explicit_terminal")
+          && allowedCompletion.has("tool_result")
+          && result.value === undefined) {
+          return { disposition: "failed", value: {
+            reason: "workflow_tool_result_missing",
+            workflowId: workflow.id,
+            step: name,
+          } }
+        }
         if (result.disposition === "continue") {
           const next = String(result.nextTool || "")
           if (!declared.next.includes(next)) {
@@ -93,8 +128,9 @@ export async function runAiTeamRegisteredDomainHandler<T extends AiTeamDomainHan
       const publicDisposition = disposition === "failed" || disposition === "blocked" ? undefined : disposition
       if (publicDisposition && value.metadata && typeof value.metadata === "object") {
         value.metadata.workflowDisposition = publicDisposition
+        value.metadata.workflowDomain = workflow.domain
       } else if (publicDisposition && disposition === "awaiting_input" && value.metadata == null) {
-        value.metadata = { kind: "manager_action_clarification", workflowDisposition: publicDisposition }
+        value.metadata = { kind: "manager_action_clarification", workflowDisposition: publicDisposition, workflowDomain: workflow.domain }
         value.text = "I need one more detail before I can run that workflow. No changes or messages were sent."
       }
       const loopDisposition: AiTeamToolResult["disposition"] = disposition === "active" || disposition === "awaiting_input"

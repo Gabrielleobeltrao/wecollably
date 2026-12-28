@@ -423,3 +423,25 @@ test("resuming a paused task carries its checkpoint but not its authorization", 
   assert.equal(resumed.checkpoint?.decisions[0]?.value, "selected search results")
   assert.equal(resumed.pendingActionId, "pending-draft")
 })
+
+test("generic follow-up keeps the pending workflow domain instead of becoming an account task", () => {
+  const current = transitionAiTeamWorkflow({
+    prompt: "Find brands for my skincare profile",
+    action: "recommend_brands",
+    executionStatus: "succeeded",
+    metadata: { kind: "brand_search_results", workflowDomain: "brand_directory", workflowDisposition: "awaiting_input" },
+    now: fixedNow,
+  }).workflow
+  const clarification = transitionAiTeamWorkflow({
+    current,
+    prompt: "Which category do you mean?",
+    action: "account_request",
+    executionStatus: "succeeded",
+    metadata: { kind: "manager_action_clarification", workflowDomain: "brand_directory", workflowDisposition: "awaiting_input" },
+    now: new Date(fixedNow.getTime() + 1000),
+  })
+  assert.equal(clarification.transition, "awaiting_input->awaiting_input")
+  assert.equal(clarification.workflow.taskId, current.taskId)
+  assert.equal(clarification.workflow.domain, "brand_directory")
+  assert.equal(clarification.workflow.status, "awaiting_input")
+})

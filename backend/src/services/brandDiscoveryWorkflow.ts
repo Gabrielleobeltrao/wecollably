@@ -5,8 +5,7 @@ import { AiTeamConversation } from "../models/aiTeamConversation.js"
 import { AiTeamExecution } from "../models/aiTeamExecution.js"
 import { AiTeamSettings } from "../models/aiTeamSettings.js"
 import { ensureAiTeamCaseConversation } from "./aiTeamCaseConversations.js"
-import { findBrandsForCreator, isActiveMaxCreatorPlan, isCreatorWorkspaceAccount } from "./aiTeamManager.js"
-import { getBrandIntelligenceRows } from "./brandIntelligence.js"
+import { isActiveMaxCreatorPlan, isCreatorWorkspaceAccount, recommendBrandsForCreator } from "./aiTeamManager.js"
 
 const LEASE_MS = 10 * 60_000
 const BATCH_LIMIT = 10
@@ -47,47 +46,11 @@ export async function processDueBrandDiscoveryWorkflows(now = new Date()) {
         status: "running", intent: "brand_discovery", requestSummary: "Scheduled brand directory matching",
         planSnapshot: String(user.plan || "free"), startedAt,
       })
-      const profile = user.creatorProfile || {}
-      const searchTerms = settings.brandDiscoveryUseProfile === false ? [] : [profile.niche, profile.bio].filter(Boolean).map((value) => String(value).slice(0, 600))
+      const profile = settings.brandDiscoveryUseProfile === false ? {} : user.creatorProfile || {}
       const categories: string[] = Array.isArray(settings.brandDiscoveryCategories) ? settings.brandDiscoveryCategories.map(String).slice(0, 6) : []
       const limit = [3, 5, 10].includes(Number(settings.brandDiscoveryMaxResults)) ? Number(settings.brandDiscoveryMaxResults) : 5
       const excludePreviouslyContacted = settings.brandDiscoveryExcludeContacted !== false
-      const byId = new Map<string, any>()
-      if (categories.length) {
-        const categoryMatches = await findBrandsForCreator({ user, searchTerms: [], brandCategories: categories, excludePreviouslyContacted, limit: 0, execution })
-        for (const brand of categoryMatches) byId.set(brand.id, brand)
-      }
-      // Run profile matching separately so category matches and profile matches
-      // can both contribute evidence, without pretending category tags are text.
-      if (searchTerms.length) {
-        const profileMatches = await findBrandsForCreator({ user, searchTerms, excludePreviouslyContacted, limit: 0, execution })
-        for (const brand of profileMatches) {
-          const existing = byId.get(brand.id)
-          byId.set(brand.id, existing ? { ...existing, matchedTerms: [...new Set([...(existing.matchedTerms || []), ...(brand.matchedTerms || [])])] } : brand)
-        }
-      }
-      const candidates = [...byId.values()]
-      const intelligenceRows = await getBrandIntelligenceRows()
-      const intelligenceById = new Map(intelligenceRows.map((row) => [row.id, row]))
-      const ranked = candidates.map((brand) => {
-        const insight = intelligenceById.get(brand.id)
-        const matchedTerms: string[] = Array.isArray(brand.matchedTerms) ? brand.matchedTerms : []
-        const categoryHits = (brand.tags || []).filter((tag: string) => categories.some((category) => category.toLocaleLowerCase() === String(tag).toLocaleLowerCase())).length
-        const fitScore = categories.length && categoryHits ? Math.min(100, 78 + categoryHits * 8 + Math.min(14, matchedTerms.length * 2))
-          : matchedTerms.length ? Math.min(78, 42 + matchedTerms.length * 8) : 45
-        const platformScore = Number(insight?.relevanceScore || 0)
-        const platformSignals = [
-          insight?.humanResponseRate != null && insight.outreachCount ? `${insight.humanResponseRate}% estimated human response rate (${insight.estimatedHumanReplyCount} of ${insight.outreachCount}; raw replies ${insight.responseRate ?? 0}%)` : "",
-          insight?.estimatedAutomatedReplyCount ? `${insight.estimatedAutomatedReplyCount} likely automated replies discounted` : "",
-          insight?.acceptedApplicationCount ? `${insight.acceptedApplicationCount} accepted marketplace collaboration${insight.acceptedApplicationCount === 1 ? "" : "s"}` : "",
-          insight?.openPaidCampaignCount ? `${insight.openPaidCampaignCount} paid campaign${insight.openPaidCampaignCount === 1 ? "" : "s"} open now` : "",
-          insight?.openGiftCampaignCount ? `${insight.openGiftCampaignCount} PR/gift campaign${insight.openGiftCampaignCount === 1 ? "" : "s"} open now` : "",
-          insight?.paidActivityEstimate && insight.paidActivityEstimate !== "no_signal" ? `Estimated paid activity: ${insight.paidActivityEstimate}` : "",
-          insight?.prActivityEstimate && insight.prActivityEstimate !== "no_signal" ? `Estimated PR/gift activity: ${insight.prActivityEstimate}` : "",
-        ].filter(Boolean).slice(0, 4)
-        return { ...brand, replyRate: insight?.humanResponseRate ?? brand.replyRate, estimatedHumanReplyRate: insight?.humanResponseRate ?? null, relevanceScore: Math.round((fitScore * 0.6 + platformScore * 0.4) * 10) / 10, platformSignals, platformEvidenceConfidence: insight?.evidenceConfidence || "limited" }
-      }).sort((a, b) => b.relevanceScore - a.relevanceScore || b.eligibleContactCount - a.eligibleContactCount || a.name.localeCompare(b.name))
-      const brands = ranked.slice(0, limit)
+      const brands = await recommendBrandsForCreator({ user, profile, brandCategories: categories, excludePreviouslyContacted, limit, execution })
       const summary = brands.length
         ? `Found ${brands.length} directory brand${brands.length === 1 ? "" : "s"} matching your selected categories or saved profile. Choose any brand below to review a pitch and contact options.`
         : "This search did not find any visible brands with an eligible contact that matched your selected categories or saved profile. You can change the categories or profile matching in this workflow’s settings."

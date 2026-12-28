@@ -300,7 +300,15 @@ export function transitionAiTeamWorkflow(input: {
     // A paused workflow only becomes the current task when the router chose
     // resume_paused. In that explicit path, retain its task ID and checkpoint.
     || Boolean(input.resumeTask && current?.status === "paused")
-  const domain = inferredDomain === "other" && currentIsWaiting ? String(current?.domain || "other") : inferredDomain
+  // Domain handlers may ask a generic follow-up (for example, “which one?”).
+  // Keep that clarification attached to the workflow that asked it instead
+  // of reclassifying the wording as a new account task.
+  const declaredDomain = typeof metadata.workflowDomain === "string"
+    ? metadata.workflowDomain.trim().slice(0, 60)
+    : ""
+  const domain = declaredDomain || (inferredDomain === "other" && currentIsWaiting
+    ? String(current?.domain || "other")
+    : inferredDomain)
   const sameTask = Boolean(currentIsWaiting && !input.isNewTaskPivot && (!current?.domain || current.domain === domain))
   const taskId = sameTask && current?.taskId ? String(current.taskId) : `task_${randomUUID().replace(/-/g, "").slice(0, 24)}`
   const declaredInteractionKind = typeof metadata.kind === "string" ? metadata.kind.slice(0, 60) : null
