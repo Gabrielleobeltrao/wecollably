@@ -5330,7 +5330,12 @@ async function executeCreatorAccountRequest({ user, prompt, conversation, execut
     if (!Object.keys(patch).length) {
       execution.status = "succeeded"; execution.resultSummary = "Asked for exact profile values before writing."
       execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
-      return { text: language === "pt" ? "Envie o valor exato que quer salvar — nome, aniversário, bio, nicho, estilo ou idiomas. Não alterei nada." : "Send the exact value you want saved—name, birthday, bio, niche, style, or languages. I haven’t changed anything.", execution, credits: activeCredits, metadata: null }
+      return {
+        text: language === "pt" ? "Envie o valor exato que quer salvar — nome, aniversário, bio, nicho, estilo ou idiomas. Não alterei nada." : "Send the exact value you want saved—name, birthday, bio, niche, style, or languages. I haven’t changed anything.",
+        execution,
+        credits: activeCredits,
+        metadata: { kind: "account_request_clarification", workflowDisposition: "awaiting_input", field: "profile_values" },
+      }
     }
     const updateStartedAt = Date.now()
     await User.updateOne({ _id: new mongoose.Types.ObjectId(userId) }, { $set: patch })

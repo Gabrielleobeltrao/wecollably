@@ -151,3 +151,10 @@ O teste `aiTeamWorkflowEngine.test.ts` valida IDs únicos, contratos de permiss�
 - Regressões cobrem conversa/clarificação, recomendação e busca, bio com falta de informação e prova exata de escrita, pergunta paralela/mudança de assunto, e outreach individual/em lote com recibos específicos.
 
 Validação desta revisão: build do backend passou; regressões focadas de Engine/integração/controller **21/21 passaram**; suíte completa do backend **101/101 passou**; `git diff --check` passou. Os testes usam persistência e serviços externos simulados. A suíte emite o aviso Mongoose preexistente de índice duplicado em `relationshipId`; não falhou validação e não foi alterado aqui. Não houve build frontend (nenhum arquivo frontend mudou), nem acesso ao Mongo de produção ou envio real.
+
+### Auditoria de recibos reais do Registry (2026-12-27)
+
+- O caminho real de aplicação de bio, quando o planner não fornece um valor exato, registra o dispatch geral mas não executa `update_creator_profile`. O handler agora retorna `account_request_clarification`/`awaiting_input` com o campo pendente. O dispatch sozinho continua sem valor como evidência de escrita.
+- O caminho real de `inbox_request` com busca/filtro recebe `kind: inbox_search` e registra `filter_creator_inbox`; o contrato de `creator.inbox` agora reconhece esse par como resultado concluído de busca. Isso não altera a confirmação exigida para ações mutáveis da inbox.
+- Regressões usam os formatos dos handlers: dispatch registrado + clarificação sem escrita, dispatch isolado sem evidência e filtro com `filter_creator_inbox` + `inbox_search`/resultados. Mantêm cobertura para evidência de escrita da bio, interações, busca/recomendação de marcas e envios individual/em lote.
+- Validação: build backend passou; testes focados Engine/integração/controller **22/22 passaram**; suíte backend **102/102 passou**. Não houve chamada a serviços externos/Mongo de produção ou envio real.

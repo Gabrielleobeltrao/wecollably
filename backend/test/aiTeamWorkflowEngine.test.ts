@@ -110,12 +110,22 @@ test("bio apply pauses for missing information and does not accept a profile rea
   const clarification = await runAiTeamRegisteredDomainHandler({
     workflowId: "creator.bio.apply", name: "creator_account_workflow", permission: "creator.account_request",
     action: "account_request", operation: "update_profile",
-    execute: async () => ({ text: "Which bio should I apply?", execution: { status: "succeeded", steps: [] }, metadata: { kind: "account_request_clarification", workflowDisposition: "awaiting_input" } }),
+    // Match the production account handler shape: route dispatch is recorded
+    // before the account handler asks for an exact value, but no write tool ran.
+    execute: async () => ({ text: "Send the exact value; nothing was changed.", execution: { status: "succeeded", steps: [{ kind: "tool", toolName: "dispatch_registered_route", status: "succeeded" }] }, metadata: { kind: "account_request_clarification", workflowDisposition: "awaiting_input", field: "profile_values" } }),
   })
   assert.equal(clarification.metadata?.workflowId, "creator.bio.apply")
   assert.equal(clarification.metadata?.workflowDomain, "account")
   assert.equal(clarification.metadata?.workflowDisposition, "awaiting_input")
   assert.deepEqual(clarification.metadata?.workflowChecklist, [{ key: "creator_account_workflow", label: "Creator Account Workflow", state: "current" }])
+
+  const routeOnly = await runAiTeamRegisteredDomainHandler({
+    workflowId: "creator.bio.apply", name: "creator_account_workflow", permission: "creator.account_request",
+    action: "account_request", operation: "update_profile",
+    execute: async () => ({ text: "The request was routed.", execution: { status: "succeeded", steps: [{ kind: "tool", toolName: "dispatch_registered_route", status: "succeeded" }] }, metadata: null }),
+  })
+  assert.equal(routeOnly.metadata?.workflowDisposition, "failed")
+  assert.equal(routeOnly.errorCode, "workflow_completion_evidence_missing")
 
   const readOnly = await runAiTeamRegisteredDomainHandler({
     workflowId: "creator.bio.apply", name: "creator_account_workflow", permission: "creator.account_request",
@@ -126,6 +136,25 @@ test("bio apply pauses for missing information and does not accept a profile rea
   assert.equal(readOnly.metadata?.workflowDisposition, "failed")
   assert.equal(readOnly.errorCode, "workflow_completion_evidence_missing")
   assert.equal(readOnly.execution?.status, "failed")
+})
+
+test("inbox request filter result uses the real filter_creator_inbox receipt and completes the search", async () => {
+  const result = await runAiTeamRegisteredDomainHandler({
+    workflowId: "creator.inbox", name: "creator_inbox_workflow", permission: "creator.inbox_request",
+    action: "inbox_request", operation: "search",
+    // Match executeInboxManagerRequest: complete() sets status succeeded,
+    // metadata.kind inbox_search, and findInboxConversationMatches records this tool.
+    execute: async () => ({
+      text: "I found 2 conversations.",
+      execution: { status: "succeeded", steps: [{ kind: "tool", toolName: "filter_creator_inbox", status: "succeeded" }] },
+      metadata: { kind: "inbox_search", semantic: false, results: [{ conversationId: "c1" }, { conversationId: "c2" }], operation: "search" },
+    }),
+  })
+  assert.equal(result.metadata?.workflowId, "creator.inbox")
+  assert.equal(result.metadata?.workflowDisposition, "completed")
+  assert.equal(result.execution?.status, "succeeded")
+  assert.equal(result.metadata?.kind, "inbox_search")
+  assert.equal((result.metadata?.results as unknown[])?.length, 2)
 })
 
 test("registered operation evidence requires the exact bio field and successful mutation tool", () => {

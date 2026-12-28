@@ -79,3 +79,12 @@ Release note: no deployment or commit has been made. The backend suite passed; p
 - Validação: build backend passou; testes focados (`aiTeamWorkflowEngine`, `aiTeamWorkflowIntegration`, `aiTeamWorkflowControllerIntegration`) **21/21 passaram**; suíte completa backend **101/101 passou**; `git diff --check` passou.
 - A suíte continua mostrando aviso Mongoose preexistente para índice duplicado em `relationshipId`. Não falha build/teste e ficou fora do escopo.
 - Testes usam stubs para persistência/serviços externos. Não foram feitos envios reais nem acesso ao Mongo de produção. O backend está preparado para **validação controlada**, usando o kill switch existente; monitorar bio, busca/recomendação e envios individuais/em lote no canário antes de ampliar tráfego. Não houve deploy.
+
+## Auditoria Registry ↔ recibos dos handlers (2026-12-27)
+
+- Comparados `completionEvidence` e `interactionKinds` com os formatos retornados pelos handlers existentes, sem ampliar as capacidades nem permissões.
+- `creator.bio.apply`: quando falta valor exato, o handler agora emite `account_request_clarification` com `workflowDisposition: awaiting_input`; o `dispatch_registered_route` que já foi registrado não é evidência de escrita. `update_creator_profile` continua sendo obrigatório para concluir, com o campo `bio` confirmado.
+- `creator.inbox`: o resultado real do fluxo `inbox_request` de busca/filtro usa `kind: inbox_search` e passo `filter_creator_inbox`; esse par agora está listado como recibo de conclusão de busca. Ações que alteram a inbox continuam sujeitas às permissões/confirmations existentes.
+- Testes usam os formatos reais relevantes (incluindo dispatch anterior, metadata de interação, nomes de ferramenta e resultado de busca), com caso negativo para dispatch sem operação e cobertura da matriz existente de 97 capacidades.
+- Validação: build backend passou; testes focados **22/22**; suíte completa backend **102/102**; `git diff --check` passou. Aviso Mongoose de índice duplicado `relationshipId` permanece e não falha a suíte.
+- Preparado para validação controlada em produção; testes não acessaram Mongo/provider de produção nem enviaram mensagens reais. Usar o kill switch existente e observar clarificação de bio e buscas no canário antes de ampliar tráfego. Sem deploy nesta etapa.

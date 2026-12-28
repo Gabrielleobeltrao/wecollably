@@ -140,6 +140,7 @@ const catalog: AiTeamWorkflowDefinition[] = [
     { toolName: "confirm_pending_manager_action", metadataKind: "manager_confirmation_decision", metadataFields: { confirmedType: "workflow_settings", status: "confirmed" } },
   ], interactionKinds: { awaiting_input: ["manager_action_clarification", "text_choice"], awaiting_confirmation: ["workflow_settings_review", "workflow_settings_change"] } }),
   definition({ id: "creator.inbox", domain: "inbox", intent: "inbox_request", managerActions: ["inbox_request"], description: "Use existing inbox operations and their permission checks.", inputs: ["objective", "operation", "conversationId"], steps: [{ id: "creator_inbox_workflow", permission: "creator.inbox_request", kind: "handler", next: [] }], completion: ["user_input", "user_confirmation", "tool_result"], completionEvidence: [
+    { toolName: "filter_creator_inbox", metadataKind: "inbox_search" },
     { toolName: "create_or_assign_category", metadataKind: "inbox_category_created" },
     { toolName: "read_creator_conversation", metadataKind: "inbox_thread_preview" },
     { toolName: "archive_creator_conversation", metadataKind: "inbox_action_completed" }, { toolName: "trash_creator_conversation", metadataKind: "inbox_action_completed" },
