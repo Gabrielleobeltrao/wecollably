@@ -40,6 +40,16 @@ Idempotência tem duas proteções distintas:
 
 Não trate a primeira proteção como uma idempotência universal para cada ferramenta/plataforma. Ao conectar outros domínios ao loop, cada operação com efeito externo precisa definir chave estável, autorização, confirmação e política de replay próprias, reaproveitando seu serviço atual.
 
+## Intenção conversacional por turno
+
+O envelope compacto do General Manager (`manager_request_plan_compact`) classifica a mensagem atual em `conversation`, `query`, `execute` ou `pending_reply`. Essa classificação é independente do estado operacional persistido: `activeWorkflow`, histórico, perfil e memória contextualizam a interpretação, mas não transformam uma pergunta nova em continuação nem concedem autorização.
+
+`aiTeamConversationPolicy.ts` aplica a fronteira antes do dispatch. Conversa livre só pode resultar em resposta; consulta permite respostas e rotas de leitura/busca/recomendação; mutações e envios precisam de intenção de execução; resposta pendente só continua quando há interação server-owned válida e o planner associou o turno a ela. Um tópico paralelo começa como turno/tarefa independente e preserva a tarefa anterior pausada. Os handlers continuam verificando permissão, confirmação, elegibilidade e idempotência.
+
+O controller apresenta a resposta final usando o resultado estruturado da operação. Respostas tranquilizadoras do modelo ou de um adapter não são recibo de sucesso. Fallbacks de input, falha e bloqueio são localizados e não revelam nomes de componentes internos. A resposta final mantém metadata de interface dos handlers (por exemplo, seletores e cards), enquanto texto conversacional não pode iniciar uma ação por si só.
+
+Essa política é intencionalmente baseada em intenção e contrato de ação, não em frases específicas. A classificação é fornecida pelo planner estruturado e validada no servidor; rotas de consulta não podem executar mutações, e a intenção conversacional não despacha ferramentas.
+
 ### Lifecycle operacional por resultado estruturado
 
 `runAiTeamRegisteredDomainHandler` adapta handlers existentes de conta/perfil, templates/assinaturas, workflows e inbox ao catálogo e ao driver. Bio, busca/recomendações de marca e retomada de outreach usam o runner registrado de múltiplas etapas. Isso não substitui os serviços: os handlers continuam donos da validação e das operações. O controller define o lifecycle a partir de `workflowDisposition`, metadata de interação e etapas operacionais registradas; texto como “vou encaminhar” não é recibo de execução. `dispatch_registered_route` e busca de conhecimento não contam como operação de domínio.

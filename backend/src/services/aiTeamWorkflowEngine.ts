@@ -6,6 +6,7 @@ import {
   type AiTeamToolResult,
   type AiTeamTypedTool,
 } from "./aiTeamAgentLoop.js"
+import { presentHubOperationalFallback } from "./aiTeamConversationPolicy.js"
 import { getAiTeamWorkflowDefinition, type AiTeamWorkflowCompletionEvidence, type AiTeamWorkflowDefinition } from "./aiTeamWorkflowRegistry.js"
 
 export type AiTeamRegisteredOutcome = "active" | "awaiting_input" | "awaiting_confirmation" | "completed" | "failed" | "blocked"
@@ -234,7 +235,7 @@ export async function runAiTeamRegisteredDomainHandler<T extends AiTeamDomainHan
       }
       if (publicDisposition === "awaiting_input" && !value.metadata.kind) {
         value.metadata.kind = "manager_action_clarification"
-        value.text = "I need one more detail before I can run that workflow. No changes or messages were sent."
+        value.text = presentHubOperationalFallback({ responseLanguage: "en", disposition: "awaiting_input" })
       }
       const loopDisposition: AiTeamToolResult["disposition"] = publicDisposition === "active" || publicDisposition === "awaiting_input"
         ? "needs_input" : publicDisposition === "blocked" ? "failed" : publicDisposition

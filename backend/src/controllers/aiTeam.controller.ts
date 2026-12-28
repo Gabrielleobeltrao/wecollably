@@ -15,7 +15,7 @@ import { InboxCategory } from "../models/inboxCategory.js"
 import { Message } from "../models/message.js"
 import { Brand } from "../models/brand.js"
 import { AI_AGENT_MODEL_CONFIG, AI_MANAGER_HANDOFF_AGENT_IDS, AI_TEAM_AGENT_TAGS, AI_TEAM_AGENTS, AI_TEAM_AUTOMATION_TAGS, AI_TEAM_AUTOMATIONS, AI_TEAM_COLLAB_IDENTITIES, AI_TEAM_DEPARTMENTS, AI_TEAM_TOOL_TAGS, AI_TEAM_TOOLS, canonicalAiAgentId, getAiAgentInputContract, getAiAgentModelConfig, getAiTeamCollabIdentity } from "../services/aiTeamCatalog.js"
-import { AiTeamError, decideCreatorUsernameChange, decideCreatorWorkflowSettingsAction, ensureMaxInboxAutoIndexSettings, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, isCreatorWorkspaceAccount, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox, sanitizeManagerEmailHtml, isNewBrandCategoryLookup } from "../services/aiTeamManager.js"
+import { AiTeamError, decideCreatorUsernameChange, decideCreatorWorkflowSettingsAction, ensureMaxInboxAutoIndexSettings, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, isCreatorWorkspaceAccount, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox, sanitizeManagerEmailHtml, isNewBrandCategoryLookup, managerRequestLanguage } from "../services/aiTeamManager.js"
 import { aiTeamWorkflowMemory, buildAiTeamTaskCheckpoint, isAiTeamWorkflowCancellation, mergeAiTeamTaskOperationalState, transitionAiTeamWorkflow } from "../services/aiTeamWorkflowState.js"
 import { classifyAiTeamDomainOutcome } from "../services/aiTeamAgentLoop.js"
 import { buildAiTeamRegisteredChecklist, resolveAiTeamRegisteredOutcome } from "../services/aiTeamWorkflowEngine.js"
@@ -41,6 +41,7 @@ import { processDueBrandDiscoveryWorkflows } from "../services/brandDiscoveryWor
 import { listBrandIntelligence } from "../services/brandIntelligence.js"
 import { sendPushOnce } from "../services/webPush.js"
 import { listAiTeamCapabilityDefinitions, listAiTeamWorkflowDefinitions } from "../services/aiTeamWorkflowRegistry.js"
+import { presentHubOperationalFallback } from "../services/aiTeamConversationPolicy.js"
 
 const MINUTE = 60_000
 const CATEGORIES_LIMIT = 40
@@ -1547,7 +1548,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
       execution.status = registeredOutcome.disposition
       execution.errorCode = registeredOutcome.errorCode || "workflow_completion_evidence_missing"
       result.errorCode = execution.errorCode
-      result.text = "I couldn’t verify that this workflow completed. No completion was recorded; please review the task or try again."
+      result.text = presentHubOperationalFallback({ responseLanguage: managerRequestLanguage(executionPrompt) === "Portuguese" ? "pt" : "en", disposition: "failed", errorCode: execution.errorCode })
       await execution.save()
     }
   }
@@ -1564,9 +1565,28 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
           : previousWorkflow?.domain || "account",
       ).slice(0, 60) || "account",
     }
-    result.text = "I need one more detail before I can run that workflow. No changes or messages were sent."
+    result.text = presentHubOperationalFallback({ responseLanguage: managerRequestLanguage(executionPrompt) === "Portuguese" ? "pt" : "en", disposition: "awaiting_input" })
   } else if (structuredDisposition === "active") {
     result.metadata = { kind: "manager_workflow_active", workflowDisposition: "active", workflowStage: "execution" }
+  }
+  if (structuredDisposition === "awaiting_input" && result.metadata?.kind === "manager_action_clarification") {
+    // The adapter may have received a reassuring or technical sentence even
+    // though its structured receipt says no operation finished. The controller
+    // owns the final user message and replaces that text from the real outcome.
+    result.text = presentHubOperationalFallback({
+      responseLanguage: managerRequestLanguage(executionPrompt) === "Portuguese" ? "pt" : "en",
+      disposition: "awaiting_input",
+    })
+  }
+  if (!String(result.text || "").trim()) {
+    const fallbackDisposition = structuredDisposition === "awaiting_input" || structuredDisposition === "active"
+      || structuredDisposition === "failed" || structuredDisposition === "blocked"
+      ? structuredDisposition : "completed"
+    result.text = presentHubOperationalFallback({
+      responseLanguage: managerRequestLanguage(executionPrompt) === "Portuguese" ? "pt" : "en",
+      disposition: fallbackDisposition,
+      errorCode: execution.errorCode || result.errorCode || null,
+    })
   }
   // A plain-text cancellation must also revoke the matching live action; a
   // cancelled workflow must never leave an old send/confirmation button valid.
