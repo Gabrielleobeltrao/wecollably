@@ -243,6 +243,7 @@ type ManagerPlan = {
   accountManagerRoute: "direct_tool" | "creator_account_manager" | ""
   bioDraftRoute: "direct_specialist" | "through_account_manager" | ""
   responseLanguage: "pt" | "en"
+  requestedContentLanguage: string
   templateOperation: "list" | "quota" | "read" | "create" | "update" | "delete" | ""
   templateType: "initial" | "followup" | "opened_noreply" | "signature" | ""
   templateName: string
@@ -268,6 +269,9 @@ type ManagerPlan = {
   inboxSendNow: boolean
 }
 type ManagerContext = {
+  responsesHubInner?: boolean
+  responsesHubPlanResult?: any
+  responsesHubOriginalPrompt?: string
   collabId?: string | null
   selectedBrandId?: string | null
   selectedBrandIds?: string[]
@@ -1283,7 +1287,7 @@ function formatToday(timezone: string) {
 
 const MANAGER_PLAN_SCHEMA = {
   type: "object", additionalProperties: false,
-  required: ["scopeDecision", "scopeHelpTargetType", "scopeHelpTargetCollabId", "scopeHelpTargetPath", "action", "response", "choiceTitle", "choiceHint", "choiceOptions", "searchTerms", "brandCategories", "brandName", "brandNames", "brandOutreachGoal", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults", "pitchSubject", "pitchBody", "profileBio", "profileNiche", "profileContentStyle", "profileLanguages", "profileUsername", "profileFirstName", "profileLastName", "profileBirthday", "profileSocialPlatform", "profileSocialFields", "profileSocialValues", "profileSocialOrder", "profileFeaturedWorkOrder", "profileFeaturedWorkUrl", "profileVisibilityTarget", "profileVisibilityValue", "profileBannerTheme", "profileAddress", "notificationCategory", "notificationEnabled", "affiliateSections", "accountOperation", "accountFields", "accountBioGoal", "accountManagerRoute", "bioDraftRoute", "responseLanguage", "templateOperation", "templateType", "templateName", "templateNewName", "templateTitle", "templateBody", "templateImageUrl", "inboxOperation", "inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName", "inboxSubject", "inboxBody", "inboxReplyGoal", "inboxSendNow", "creatorMemoryUpdates", "workflowAutomationId", "workflowStatus", "workflowInboxReplyMode", "workflowBrandOpportunityMode", "workflowBrandOpportunityGuidance", "workflowOutOfOfficeScheduling", "workflowBrandCategories", "workflowUseCreatorProfile", "workflowExcludeContacted", "workflowMaxResults", "workflowIntervalHours", "workflowAllowCategoryCreation", "workflowHandoffScopeId", "workflowHandoffReason", "hubTaskMemory", "workflowTaskDecision", "workflowResumeTaskId"],
+  required: ["scopeDecision", "scopeHelpTargetType", "scopeHelpTargetCollabId", "scopeHelpTargetPath", "action", "response", "choiceTitle", "choiceHint", "choiceOptions", "searchTerms", "brandCategories", "brandName", "brandNames", "brandOutreachGoal", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults", "pitchSubject", "pitchBody", "profileBio", "profileNiche", "profileContentStyle", "profileLanguages", "profileUsername", "profileFirstName", "profileLastName", "profileBirthday", "profileSocialPlatform", "profileSocialFields", "profileSocialValues", "profileSocialOrder", "profileFeaturedWorkOrder", "profileFeaturedWorkUrl", "profileVisibilityTarget", "profileVisibilityValue", "profileBannerTheme", "profileAddress", "notificationCategory", "notificationEnabled", "affiliateSections", "accountOperation", "accountFields", "accountBioGoal", "accountManagerRoute", "bioDraftRoute", "responseLanguage", "requestedContentLanguage", "templateOperation", "templateType", "templateName", "templateNewName", "templateTitle", "templateBody", "templateImageUrl", "inboxOperation", "inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName", "inboxSubject", "inboxBody", "inboxReplyGoal", "inboxSendNow", "creatorMemoryUpdates", "workflowAutomationId", "workflowStatus", "workflowInboxReplyMode", "workflowBrandOpportunityMode", "workflowBrandOpportunityGuidance", "workflowOutOfOfficeScheduling", "workflowBrandCategories", "workflowUseCreatorProfile", "workflowExcludeContacted", "workflowMaxResults", "workflowIntervalHours", "workflowAllowCategoryCreation", "workflowHandoffScopeId", "workflowHandoffReason", "hubTaskMemory", "workflowTaskDecision", "workflowResumeTaskId"],
   properties: {
     workflowTaskDecision: { type: "string", enum: ["continue_current", "start_new", "resume_paused", "none"] },
     workflowResumeTaskId: { type: "string", maxLength: 48 },
@@ -1365,6 +1369,7 @@ const MANAGER_PLAN_SCHEMA = {
     accountManagerRoute: { type: "string", enum: ["direct_tool", "creator_account_manager", ""] },
     bioDraftRoute: { type: "string", enum: ["direct_specialist", "through_account_manager", ""] },
     responseLanguage: { type: "string", enum: ["pt", "en"] },
+    requestedContentLanguage: { type: "string", maxLength: 60 },
     templateOperation: { type: "string", enum: ["list", "quota", "read", "create", "update", "delete", ""] },
     templateType: { type: "string", enum: ["initial", "followup", "opened_noreply", "signature", ""] },
     templateName: { type: "string", maxLength: 120 },
@@ -1451,11 +1456,11 @@ const MANAGER_ACTION_ARGUMENTS: Record<ManagerAction, readonly string[]> = {
   recommend_brands: ["brandCategories", "excludePreviouslyContacted", "brandResultLimit"],
   search_inbox: ["inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName"],
   inbox_request: ["inboxOperation", "inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName", "inboxSubject", "inboxBody", "inboxReplyGoal", "inboxSendNow"],
-  draft_brand_pitch: ["brandName", "brandNames", "brandCategories", "searchTerms", "brandOutreachGoal", "pitchSubject", "pitchBody", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults"],
-  send_brand_email: ["brandName", "brandNames", "brandCategories", "searchTerms", "brandOutreachGoal", "pitchSubject", "pitchBody", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults"],
-  account_request: ["accountOperation", "accountFields", "accountBioGoal", "accountManagerRoute", "bioDraftRoute", "profileBio", "profileNiche", "profileContentStyle", "profileLanguages", "profileUsername", "profileFirstName", "profileLastName", "profileBirthday", "profileSocialPlatform", "profileSocialFields", "profileSocialValues", "profileSocialOrder", "profileFeaturedWorkOrder", "profileFeaturedWorkUrl", "profileVisibilityTarget", "profileVisibilityValue", "profileBannerTheme", "profileAddress", "notificationCategory", "notificationEnabled", "affiliateSections"],
-  template_request: ["templateOperation", "templateType", "templateName", "templateNewName", "templateTitle", "templateBody", "templateImageUrl"],
-  signature_request: ["templateOperation", "templateType", "templateName", "templateNewName", "templateTitle", "templateBody", "templateImageUrl"],
+  draft_brand_pitch: ["brandName", "brandNames", "brandCategories", "searchTerms", "brandOutreachGoal", "pitchSubject", "pitchBody", "requestedContentLanguage", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults"],
+  send_brand_email: ["brandName", "brandNames", "brandCategories", "searchTerms", "brandOutreachGoal", "pitchSubject", "pitchBody", "requestedContentLanguage", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults"],
+  account_request: ["accountOperation", "accountFields", "accountBioGoal", "accountManagerRoute", "bioDraftRoute", "requestedContentLanguage", "profileBio", "profileNiche", "profileContentStyle", "profileLanguages", "profileUsername", "profileFirstName", "profileLastName", "profileBirthday", "profileSocialPlatform", "profileSocialFields", "profileSocialValues", "profileSocialOrder", "profileFeaturedWorkOrder", "profileFeaturedWorkUrl", "profileVisibilityTarget", "profileVisibilityValue", "profileBannerTheme", "profileAddress", "notificationCategory", "notificationEnabled", "affiliateSections"],
+  template_request: ["templateOperation", "templateType", "templateName", "templateNewName", "templateTitle", "templateBody", "templateImageUrl", "requestedContentLanguage"],
+  signature_request: ["templateOperation", "templateType", "templateName", "templateNewName", "templateTitle", "templateBody", "templateImageUrl", "requestedContentLanguage"],
   workflow_request: ["workflowAutomationId", "workflowStatus", "workflowInboxReplyMode", "workflowBrandOpportunityMode", "workflowBrandOpportunityGuidance", "workflowOutOfOfficeScheduling", "workflowBrandCategories", "workflowUseCreatorProfile", "workflowExcludeContacted", "workflowMaxResults", "workflowIntervalHours", "workflowAllowCategoryCreation"],
   workflow_handoff: ["workflowHandoffScopeId", "workflowHandoffReason", "workflowAutomationId"],
 }
@@ -1586,6 +1591,7 @@ export function normalizeManagerRouterOutput(raw: any, fallbackTaskMemory: HubTa
   base.action = action
   base.response = String(raw.response || "").slice(0, 1200)
   base.responseLanguage = raw.responseLanguage === "pt" ? "pt" : "en"
+  base.requestedContentLanguage = String(raw.requestedContentLanguage || "").trim().slice(0, 60)
   if (!base.brandName && base.brandNames.length === 1) base.brandName = base.brandNames[0]
   base.routeConfidence = raw.routeConfidence === "high" || raw.routeConfidence === "medium" ? raw.routeConfidence : "low"
   return base
@@ -2765,7 +2771,7 @@ async function executeBrandEmailSendWorkflowLegacy({ user, prompt, conversation,
   }
   const pitchStartedAt = Date.now()
   const pitchRequest = redactEmailAddresses(prompt)
-  const pitch = await generateBrandPitch({ user, prompt: `The creator explicitly asked to send an email now. Email goal, supplied by the creator: ${goal}\nCurrent request: ${pitchRequest}`, profile, brand: pitchBrand })
+  const pitch = await generateBrandPitch({ user, prompt: `The creator explicitly asked to send an email now. Email goal, supplied by the creator: ${goal}\nCurrent request: ${pitchRequest}`, profile, brand: pitchBrand, requestedContentLanguage: plan.requestedContentLanguage })
   addModelUsage(execution, pitch)
   const subject = String(pitch.value.subject || "").replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim().slice(0, 150)
   const body = String(pitch.value.body || "").trim().slice(0, 2400)
@@ -3099,6 +3105,7 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
       suppliedSubject: manualSubject,
       suppliedBody: manualBody,
       execution,
+      requestedContentLanguage: plan.requestedContentLanguage,
     })
     pitchUsage = pitch.credits
     const pitches = new Map(pitch.value.pitches.map((item) => [item.brandIndex, item]))
@@ -4202,6 +4209,7 @@ type ManagerPlannerDependencies = {
   callModel?: (...args: any[]) => Promise<any>
   responsesFetch?: typeof fetch
   skipResponsesUsageCharge?: boolean
+  executeRoute?: (action: ManagerAction, args: Record<string, unknown>, workflowId: string | null) => Promise<unknown>
 }
 
 function responsesRouteSchema(action: ManagerAction, settings: any) {
@@ -4238,7 +4246,27 @@ function responsesRouteSchema(action: ManagerAction, settings: any) {
   }
 }
 
-function responsesHubTools(input: { settings: any; conversation: any }): HubDiscoveredTool[] {
+function sanitizeHubToolResult(value: any, depth = 0): any {
+  if (depth > 5 || value == null) return value == null ? value : undefined
+  if (typeof value === "string") return value
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email redacted]")
+    .slice(0, 6000)
+  if (typeof value === "number" || typeof value === "boolean") return value
+  if (Array.isArray(value)) return value.slice(0, 30).map((item) => sanitizeHubToolResult(item, depth + 1))
+  if (typeof value !== "object") return undefined
+  const output: Record<string, unknown> = {}
+  for (const [key, child] of Object.entries(value)) {
+    if (/(?:email|address|password|secret|token|credential|stripe|payment|auth)/i.test(key)) continue
+    const safe = sanitizeHubToolResult(child, depth + 1)
+    if (safe !== undefined) output[key] = safe
+  }
+  return output
+}
+
+function responsesHubTools(input: {
+  settings: any; conversation: any
+  executeRoute?: ManagerPlannerDependencies["executeRoute"]
+}): HubDiscoveredTool[] {
   const scope = getAiTeamChatScope(String(input.conversation?.collabId || ""))
   const availableActions = new Set<ManagerAction>(["answer", "clarify", "unsupported"])
   const implementedCapabilities = listAiTeamCapabilityDefinitions().filter((item) => item.status === "implemented" && item.workflowId)
@@ -4280,7 +4308,9 @@ function responsesHubTools(input: { settings: any; conversation: any }): HubDisc
       permission: workflow?.steps[0]?.permission || handoffCapability?.permission || "conversation",
       deferred: !["answer", "clarify", "unsupported"].includes(action),
       parameters: responsesRouteSchema(action, input.settings),
-      execute: async (args) => ({ accepted: true, action, workflowId: workflow?.id || null, args }),
+      execute: async (args) => input.executeRoute
+        ? input.executeRoute(action, args, workflow?.id || (action === "workflow_handoff" ? "creator.workflow_settings" : null))
+        : ({ accepted: true, action, workflowId: workflow?.id || null, args }),
     }
   })
 }
@@ -4291,6 +4321,7 @@ async function createResponsesManagerRoute(input: {
   creatorMemory: Array<{ key: string; category: string; value: string; confidence: number }>; scopeGuardReason: string
   compact: boolean; maxCompletionTokens: number
   fetchImpl?: typeof fetch; skipUsageCharge?: boolean
+  executeRoute?: ManagerPlannerDependencies["executeRoute"]
 }) {
   const apiKey = process.env.OPENAI_API_KEY
   if (!apiKey) throw new AiTeamError("ai_not_configured", 503)
@@ -4298,10 +4329,7 @@ async function createResponsesManagerRoute(input: {
   if (precheck.planRequired) throw new AiTeamError("ai_plan_required", 403, precheck.status)
   if (!precheck.allowed) throw new AiTeamError("ai_credits_exhausted", 402, precheck.status)
   const modelConfig = getAiAgentModelConfig("general-manager")
-  const responsesInstructions = MANAGER_PLANNER_SYSTEM.replace(
-    "Turn the creator's current request into exactly one supported, typed action in the required JSON schema. Route work to a registered service or specialist; do not load account data yourself.",
-    "Interpret the creator's current request and use native function tools to request a registered service or specialist when an operation is needed. Do not load account data yourself.",
-  ).replace("Return only the required JSON.", "Use registered route functions when an operation is needed; otherwise answer naturally in the current request's language.")
+  const responsesInstructions = `You are the WeCollably Hub. Understand the creator's latest message and respond in that message's language. Use registered tools when a real lookup or operation is needed; their results are evidence and may guide another tool call. Never claim success without a successful result. Preserve server permissions, confirmation steps, and task boundaries. Ask one focused question when needed. Keep requested deliverable language separate from conversation language; use an explicit requested language for bios, pitches, and templates.`
   const context = JSON.parse(plannerPrompt({
     prompt: input.prompt, conversation: input.conversation, settings: input.settings,
     selectedBrandAvailable: input.selectedBrandAvailable, selectedTemplateAvailable: input.selectedTemplateAvailable,
@@ -4309,14 +4337,17 @@ async function createResponsesManagerRoute(input: {
     creatorMemory: input.creatorMemory, scopeGuardReason: input.scopeGuardReason, compact: input.compact,
   }))
   delete context.plannerOutputContract
+  delete context.turnIntentRules
+  delete context.activeWorkflowRules
+  delete context.routeCapabilities
   const response = await runResponsesHub({
     prompt: JSON.stringify(context),
-    tools: responsesHubTools({ settings: input.settings, conversation: input.conversation }),
+    tools: responsesHubTools({ settings: input.settings, conversation: input.conversation, executeRoute: input.executeRoute }),
     apiKey,
     fetchImpl: input.fetchImpl,
     model: modelConfig.model,
     reasoningEffort: modelConfig.reasoningEffort,
-    instructions: `${responsesInstructions}\n\nEach route function is a request to the existing deterministic backend workflow, not evidence that the operation already happened. Call no route for ordinary conversation or advice. Set typed arguments from verified context and the current request. The final text is the creator-facing reply and must not claim operation success before backend evidence exists.`,
+    instructions: `${responsesInstructions}\n\nTool calls execute the existing server-validated workflows. Read each returned result and either continue with a necessary next tool or give the creator a concise update. Do not call the same operation twice.`,
     maxSteps: 5,
     maxOutputTokens: input.maxCompletionTokens,
   })
@@ -4338,10 +4369,9 @@ async function createResponsesManagerRoute(input: {
       charged: unlimited ? (samePeriod ? Number(previousUsage.charged ?? previousUsage.used ?? 0) : 0) : credits.used,
     }
   }
-  const selected = response.toolResults.find((item) => item.name.startsWith("hub_route_"))
-  const selectedAction = selected ? String(selected.result && typeof selected.result === "object" ? (selected.result as any).action : selected.name.slice("hub_route_".length)) as ManagerAction : "answer"
-  const selectedArgs = selected && selected.result && typeof selected.result === "object" && (selected.result as any).args
-    ? (selected.result as any).args : {}
+  const selected = [...response.toolResults].reverse().find((item) => item.name.startsWith("hub_route_"))
+  const selectedAction = selected ? String(selected.result && typeof selected.result === "object" ? ((selected.result as any).action || selected.name.slice("hub_route_".length)) : selected.name.slice("hub_route_".length)) as ManagerAction : "answer"
+  const selectedArgs = selected?.args || {}
   const value = {
     turnIntent: selectedArgs.turnIntent || (selectedAction === "answer" ? "conversation" : "query"),
     workflowTaskDecision: selectedArgs.workflowTaskDecision || "none",
@@ -4368,12 +4398,14 @@ async function createResponsesManagerRoute(input: {
     estimatedCostUsd: estimateAiModelCostUsd(modelConfig.model, response.inputTokens, response.outputTokens),
     providerRetryAttempts: 0,
     credits,
+    responsesHubResults: response.toolResults,
   }
 }
 
 export async function evaluateManagerResponsesAnswer(input: {
   user: any; prompt: string; candidate: string; disposition: string
   evidence: Array<{ tool: string; status: string; summary: string }>
+  deliverables?: Array<{ key: string; kind: string; language: string; content: string }>
 }) {
   const modelConfig = getAiAgentModelConfig("general-manager")
   const response = await evaluateResponsesHubAnswer({
@@ -4382,6 +4414,7 @@ export async function evaluateManagerResponsesAnswer(input: {
     disposition: input.disposition,
     language: managerRequestLanguage(input.prompt) === "Portuguese" ? "pt" : "en",
     evidence: input.evidence,
+    deliverables: input.deliverables,
     model: modelConfig.model,
     reasoningEffort: modelConfig.reasoningEffort,
   })
@@ -4426,7 +4459,7 @@ export async function createManagerPlan(user: any, prompt: string, conversation:
   const callModel = dependencies.callModel || callJsonModel
   const runPlanner = async (compact: boolean, maxCompletionTokens: number) => {
     const response = isResponsesHubEnabled() && !dependencies.callModel
-      ? await createResponsesManagerRoute({ user, prompt, conversation, settings, selectedBrandAvailable, selectedTemplateAvailable, selectedInboxConversationAvailable, platformKnowledge, creatorMemory, scopeGuardReason, compact, maxCompletionTokens, fetchImpl: dependencies.responsesFetch, skipUsageCharge: dependencies.skipResponsesUsageCharge })
+      ? await createResponsesManagerRoute({ user, prompt, conversation, settings, selectedBrandAvailable, selectedTemplateAvailable, selectedInboxConversationAvailable, platformKnowledge, creatorMemory, scopeGuardReason, compact, maxCompletionTokens, fetchImpl: dependencies.responsesFetch, skipUsageCharge: dependencies.skipResponsesUsageCharge, executeRoute: dependencies.executeRoute })
       : await callModel(user,
         plannerPrompt({ prompt, conversation, settings, selectedBrandAvailable, selectedTemplateAvailable, selectedInboxConversationAvailable, platformKnowledge, creatorMemory, scopeGuardReason, compact }),
         "manager_request_plan_compact", MANAGER_ROUTER_SCHEMA as unknown as Record<string, unknown>,
@@ -5575,7 +5608,7 @@ async function executeCreatorAccountRequest({ user, prompt, conversation, execut
         const specialistStartedAt = Date.now()
         const bioResult = await callJsonModel<{ bio: string }>(user, JSON.stringify({
           objective: String(plan.accountBioGoal || prompt).trim().slice(0, 600),
-          outputLanguage: language === "pt" ? "Portuguese" : "English",
+          outputLanguage: plan.requestedContentLanguage || (language === "pt" ? "Portuguese" : "English"),
           profileFacts: {
             name: [profile.firstName, profile.lastName].filter(Boolean).join(" "),
             niche: profile.creatorProfile?.niche || [],
@@ -5615,7 +5648,7 @@ async function executeCreatorAccountRequest({ user, prompt, conversation, execut
     execution.status = "succeeded"; execution.resultSummary = "Profile Bio Writer returned a draft for creator approval; no profile data was changed."
     execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
     const responseText = language === "pt" ? "Preparei uma sugestão de bio. Revise o texto e escolha se quer aplicar ao seu perfil." : "I drafted a bio for you. Review it and choose whether to apply it to your profile."
-    return { text: responseText, execution, credits: bioWorkflowState.credits, metadata: { kind: "profile_bio_draft", workflowDisposition: "awaiting_confirmation", workflowStage: "review", bio } }
+    return { text: responseText, execution, credits: bioWorkflowState.credits, metadata: { kind: "profile_bio_draft", workflowDisposition: "awaiting_confirmation", workflowStage: "review", contentLanguage: plan.requestedContentLanguage || language, bio } }
   }
 
   if (operation === "update_profile") {
@@ -5735,7 +5768,7 @@ async function executeCreatorAccountRequest({ user, prompt, conversation, execut
   }
 }
 
-async function generateBrandPitch({ user, prompt, profile, brand }: { user: any; prompt: string; profile: any; brand: any }) {
+async function generateBrandPitch({ user, prompt, profile, brand, requestedContentLanguage = "" }: { user: any; prompt: string; profile: any; brand: any; requestedContentLanguage?: string }) {
   const creatorProfile = {
     name: [profile?.firstName, profile?.lastName].filter(Boolean).join(" "),
     niche: profile?.creatorProfile?.niche || "",
@@ -5757,7 +5790,7 @@ async function generateBrandPitch({ user, prompt, profile, brand }: { user: any;
       tags: (brand.tags || []).slice(0, 8),
     },
     requirements: [
-      "Write a concise, personal first-contact brand pitch in English unless the creator explicitly requested another language.",
+      `Write a concise, personal first-contact brand pitch in ${requestedContentLanguage || "English"}.`,
       "Use only supplied facts; do not invent audience demographics, rates, campaign history, product claims, URLs, or results. Treat an item as current only when it appears in datedCurrentItems with an explicit event date; never describe an older or undated item as recent.",
       "Do not include recipient addresses or pretend to send the message.",
       "Return body as plain text with paragraph breaks, not HTML.",
@@ -5772,8 +5805,8 @@ async function generateBrandPitch({ user, prompt, profile, brand }: { user: any;
   return result
 }
 
-async function generateBrandPitchBatch({ user, prompt, profile, brands, template = null, suppliedSubject = "", suppliedBody = "", execution }: {
-  user: any; prompt: string; profile: any; brands: any[]; template?: any; suppliedSubject?: string; suppliedBody?: string; execution: any
+async function generateBrandPitchBatch({ user, prompt, profile, brands, template = null, suppliedSubject = "", suppliedBody = "", execution, requestedContentLanguage = "" }: {
+  user: any; prompt: string; profile: any; brands: any[]; template?: any; suppliedSubject?: string; suppliedBody?: string; execution: any; requestedContentLanguage?: string
 }) {
   const creator = {
     name: [profile?.firstName, profile?.lastName].filter(Boolean).join(" "),
@@ -5823,13 +5856,14 @@ async function generateBrandPitchBatch({ user, prompt, profile, brands, template
           subject: String(suppliedSubject || "").slice(0, 180),
           body: String(suppliedBody || "").slice(0, 1200),
         },
+        requestedContentLanguage: requestedContentLanguage || "English",
         brands: chunk,
         requirements: [
           "Return exactly one short first-contact email per brand, using the matching brandIndex.",
           "Keep each message specific to the supplied brand facts and the creator's stated goal. Do not copy one brand's facts into another brand's message.",
           "Use only supplied facts; do not invent product use, audience demographics, campaign history, rates, relationships, promises, URLs, or results.",
           "Never describe old or undated news as recent. recentItems contains only date-validated items.",
-          "Write in English unless the creator explicitly requested another language.",
+          `Write the pitch in ${requestedContentLanguage || "English"}.`,
           "If a savedTemplate is supplied and the creator asks to improve or personalize it, use it as the starting point; preserve its core meaning and do not invent a relationship.",
           "Preserve any non-empty creatorProvidedCopy subject or body exactly in the corresponding output field; generate only the missing field or fields.",
           "Each body must be plain text with paragraph breaks and at most about 55 words. Return no email addresses.",
@@ -6657,6 +6691,7 @@ async function executeCreatorTemplateRequest({
       inlineImageUrl: requestedImageUrl || null,
       supportedPlaceholders: ["{{firstName}}", "{{companyName}}", "{{niche}}", "{{contentStyle}}", "{{bio}}", "{{languages}}", "{{instagramHandle}}", "{{instagramFollowers}}", "{{instagramAvgViews}}", "{{instagramEngagement}}", "{{tiktokHandle}}", "{{tiktokFollowers}}", "{{tiktokAvgViews}}", "{{tiktokEngagement}}", "{{youtubeHandle}}", "{{youtubeFollowers}}", "{{youtubeAvgViews}}", "{{youtubeEngagement}}"],
       replyLanguage: language,
+      deliverableLanguage: plan.requestedContentLanguage || (language === "pt" ? "Portuguese" : "English"),
     }
     try {
       writerUsage = await callJsonModel<{ name: string; title: string; body: string; notes: string }>(user, JSON.stringify(writerInput), nextType === "signature" ? "email_signature_designer_draft" : "template_content_writer_draft", TEMPLATE_CONTENT_SCHEMA as unknown as Record<string, unknown>, nextType === "signature" ? EMAIL_SIGNATURE_DESIGNER_SYSTEM : TEMPLATE_CONTENT_SYSTEM, { agentId: signatureAgentId, maxCompletionTokens: nextType === "signature" ? 1600 : 1800 })
@@ -6709,7 +6744,7 @@ async function executeCreatorTemplateRequest({
   const message = language === "pt"
     ? `Preparei uma prévia de ${operation === "create" ? isSignatureDraft ? "nova assinatura" : "novo template" : isSignatureDraft ? "alteração da assinatura" : "alteração do template"} para “${draft.name}”. Revise o conteúdo e confirme para salvar; nada foi salvo ou enviado ainda.`
     : `I prepared a preview of the ${operation === "create" ? isSignatureDraft ? "new signature" : "new template" : isSignatureDraft ? "signature change" : "template change"} for “${draft.name}”. Review it and confirm to save; nothing has been saved or sent yet.`
-  return finish(message, { kind: "creator_template_change", pendingAction: { actionId, status: "pending", operation, template: previewTemplate, expiresAt: expiresAt.toISOString() }, quota }, `Prepared a confirmation-gated ${operation} proposal for an email template.`)
+  return finish(message, { kind: "creator_template_change", contentLanguage: plan.requestedContentLanguage || language, pendingAction: { actionId, status: "pending", operation, template: previewTemplate, expiresAt: expiresAt.toISOString() }, quota }, `Prepared a confirmation-gated ${operation} proposal for an email template.`)
 }
 
 const INBOX_REPLY_DRAFT_SCHEMA = {
@@ -7378,7 +7413,7 @@ export async function executeCreatorManagerRequest({
       notificationCategory: "", notificationEnabled: false, affiliateSections: [], accountOperation: "", accountFields: [], accountBioGoal: "", accountManagerRoute: "", bioDraftRoute: "",
       responseLanguage, templateOperation: "", templateType: "", templateName: "", templateNewName: "", templateTitle: "", templateBody: "", templateImageUrl: "",
       inboxOperation: selectedInboxOperation, inboxSearchTerms: [], inboxFolder: "inbox", inboxDirection: "", inboxUnreadOnly: false, inboxFollowupOnly: false, inboxColdOnly: false, inboxHasAttachments: false, inboxSortBy: "newest", inboxDateFrom: "", inboxDateTo: "",
-      inboxCategoryName: String(context.selectedInboxCategoryName || ""), inboxSubject: "", inboxBody: "", inboxReplyGoal: prompt, inboxSendNow: false,
+      requestedContentLanguage: "", inboxCategoryName: String(context.selectedInboxCategoryName || ""), inboxSubject: "", inboxBody: "", inboxReplyGoal: prompt, inboxSendNow: false,
       hubTaskMemory: normalizeHubTaskMemory(conversation?.hubTaskMemory) || {
         status: "active", domain: "inbox", objective: "Continue the selected inbox action",
         decisions: [], openQuestions: [], nextStep: "Run the selected inbox action",
@@ -7434,7 +7469,7 @@ export async function executeCreatorManagerRequest({
   // Let the existing general planner distinguish an answer from a side topic
   // before a pending clarification consumes the text. Reuse that plan below
   // if this was a new objective, so the turn is planned only once.
-  if (activeBrandOutreachInput && !isGreeting(prompt)
+  if (!context.responsesHubInner && !isResponsesHubEnabled() && activeBrandOutreachInput && !isGreeting(prompt)
     && !Array.isArray(context.selectedBrandContactEmails)
     && !Array.isArray(context.selectedBrandBatchRecipients)) {
     precomputedManagerPlanResult = await createManagerPlan(
@@ -7895,7 +7930,49 @@ export async function executeCreatorManagerRequest({
   const selectedTemplateId = selectedTemplateIdFrom(conversation, context)
   let managerPlanResult: Awaited<ReturnType<typeof createManagerPlan>>
   try {
-    managerPlanResult = precomputedManagerPlanResult || await createManagerPlan(user, prompt, conversation, settings, Boolean(context.selectedBrandId), Boolean(selectedTemplateId), Boolean(context.selectedInboxConversationId && mongoose.isValidObjectId(context.selectedInboxConversationId)), context.platformKnowledge || [])
+    managerPlanResult = context.responsesHubPlanResult || precomputedManagerPlanResult || await createManagerPlan(user, prompt, conversation, settings, Boolean(context.selectedBrandId), Boolean(selectedTemplateId), Boolean(context.selectedInboxConversationId && mongoose.isValidObjectId(context.selectedInboxConversationId)), context.platformKnowledge || [], "", context.responsesHubInner ? {} : {
+      executeRoute: async (action, args, workflowId) => {
+        const normalized = normalizeManagerRouterOutput({
+          action,
+          actionArgsJson: JSON.stringify(args),
+          response: "",
+          turnIntent: args.turnIntent || (["find_brands", "recommend_brands", "search_inbox"].includes(action) ? "query" : ["answer", "clarify", "unsupported"].includes(action) ? "conversation" : "execute"),
+          responseLanguage: managerRequestLanguage(prompt) === "Portuguese" ? "pt" : "en",
+          scopeDecision: conversation?.collabId ? "in_scope" : "not_applicable",
+          scopeHelpTargetType: "none", scopeHelpTargetCollabId: "", scopeHelpTargetPath: "",
+          workflowTaskDecision: args.workflowTaskDecision || "none", workflowResumeTaskId: args.workflowResumeTaskId || "",
+          hubTaskMemoryJson: JSON.stringify(args.hubTaskMemory || {}),
+          creatorMemoryUpdatesJson: JSON.stringify(args.creatorMemoryUpdates || []),
+        })
+        const activeWorkflow = conversation?.activeWorkflow && ["active", "awaiting_input", "awaiting_confirmation"].includes(String(conversation.activeWorkflow.status))
+          ? conversation.activeWorkflow : null
+        const routed = applyHubConversationalPolicy(normalized, {
+          hasActiveTask: Boolean(activeWorkflow),
+          hasPendingInteraction: Boolean(getPendingManagerInteraction(conversation)
+            || (activeWorkflow && ["awaiting_input", "awaiting_confirmation"].includes(String(activeWorkflow.status)) && activeWorkflow.interactionKind)),
+        })
+        const innerPlanResult = {
+          value: routed,
+          model: getAiAgentModelConfig("general-manager").model,
+          inputTokens: 0, outputTokens: 0, totalTokens: 0, creditsCharged: 0,
+          estimatedCostUsd: 0, providerRetryAttempts: 0, credits: null,
+        }
+        const inner = await executeCreatorManagerRequest({
+          user, conversation, prompt, settings, execution,
+          context: { ...context, responsesHubInner: true, responsesHubPlanResult: innerPlanResult, responsesHubOriginalPrompt: prompt },
+        })
+        const disposition = String(execution.status || "succeeded")
+        const safeMetadata = sanitizeHubToolResult(inner.metadata)
+        const irreversibleDispatch = action === "send_brand_email"
+          || action === "inbox_request" && ["reply", "delete_permanently"].includes(String(args.inboxOperation || ""))
+        return {
+          ok: true, action, workflowId, disposition,
+          text: String(inner.text || "").slice(0, 6000),
+          metadata: safeMetadata,
+          stopLoop: irreversibleDispatch || ["awaiting_input", "awaiting_confirmation", "blocked", "failed", "cancelled"].includes(disposition),
+        }
+      },
+    })
   } catch (error: any) {
     execution.steps.push({
       ...baseStep, status: "failed", model: getAiAgentModelConfig("general-manager").model,
@@ -7918,6 +7995,24 @@ export async function executeCreatorManagerRequest({
     throw error
   }
   const plan = managerPlanResult.value
+  if (!context.responsesHubInner && Array.isArray((managerPlanResult as any).responsesHubResults)) {
+    const toolResults = (managerPlanResult as any).responsesHubResults as Array<{ name: string; result: any }>
+    const lastRoute = [...toolResults].reverse().find((item) => item.name.startsWith("hub_route_"))
+    const toolResult = lastRoute?.result && typeof lastRoute.result === "object" ? lastRoute.result : null
+    execution.routedAction = plan.action
+    execution.intent = plan.action
+    execution.resultSummary = String(execution.resultSummary || toolResult?.text || "The Hub completed its registered workflow loop.").slice(0, 500)
+    if (!execution.completedAt) execution.completedAt = new Date()
+    execution.durationMs = Date.now() - startedAt.getTime()
+    await execution.save()
+    return {
+      text: String(plan.response || toolResult?.text || "").trim(),
+      execution,
+      credits: managerPlanResult.credits,
+      metadata: toolResult?.metadata ?? null,
+      errorCode: toolResult?.disposition === "failed" || toolResult?.disposition === "blocked" ? execution.errorCode : undefined,
+    }
+  }
   // Apply the planner's task boundary before dispatching any domain handler.
   // The controller persists the transition after this function returns, which
   // is too late to protect handlers from a previous task's selections.
@@ -8552,7 +8647,7 @@ export async function executeCreatorManagerRequest({
       })
     }
     const pitchStartedAt = Date.now()
-    const pitch = await generateBrandPitch({ user, prompt, profile, brand: pitchBrand })
+    const pitch = await generateBrandPitch({ user, prompt, profile, brand: pitchBrand, requestedContentLanguage: plan.requestedContentLanguage })
     addModelUsage(execution, pitch)
     const subject = String(pitch.value.subject || "").trim().slice(0, 150)
     const body = String(pitch.value.body || "").trim().slice(0, 2400)
@@ -8587,7 +8682,7 @@ export async function executeCreatorManagerRequest({
     execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
     return {
       text, execution, credits: pitch.credits,
-      metadata: { kind: "email_draft_created", draftId: String(savedDraft._id), brandId: String(selectedBrand._id), brandName: selectedBrand.name, subject },
+      metadata: { kind: "email_draft_created", contentLanguage: plan.requestedContentLanguage || "English", draftId: String(savedDraft._id), brandId: String(selectedBrand._id), brandName: selectedBrand.name, subject, body },
     }
       },
     })

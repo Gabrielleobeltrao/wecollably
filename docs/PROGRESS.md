@@ -115,3 +115,11 @@ Release note: no deployment or commit has been made. The backend suite passed; p
 - Validação final local: `npm --prefix backend run build` passou; `npm --prefix backend test` passou **120/120**; `git diff --check` passou. Testes novos cobrem flag no limite real `createManagerPlan`, tool search nativo, execução sem repetição, evaluator, resumo e filtro de permissão por operação.
 - Chamada real ao modelo não foi possível: `OPENAI_API_KEY` está ausente no ambiente. Os cenários específicos de Jessica também não existem no repositório; usei o conjunto local de continuidade do Hub e não inventei transcrições. Não houve produção, email real, commit, push ou deploy.
 - Para fechar validação externa faltam credencial de desenvolvimento injetada com segurança e transcrições/casos aprovados da Jessica. Nenhuma operação foi executada contra serviço externo durante os testes.
+
+## Responses Hub como orquestrador principal (2026-12-28)
+
+- Tool calls do Hub agora executam o handler registrado durante o loop e retornam recibos/metadata seguros à Responses API. O modelo pode usar um resultado real de recomendação ou busca para escolher o passo seguinte. A Conversation Policy e os handlers ainda aplicam a validação antes do dispatch.
+- O loop bloqueia novas chamadas após confirmação/entrada pendente, bloqueio/falha e dispatch irreversível de envio ou resposta/exclusão de inbox. O prompt nativo foi reduzido e o idioma solicitado para o conteúdo está separado do idioma da conversa para bio, pitch e template.
+- O evaluator recebe tanto a resposta quanto os conteúdos produzidos. Pode rever o email draft ainda não enviado e a proposta de template pendente pelo action ID; nenhuma operação irreversível é repetida. Bio corrigida é devolvida como rascunho.
+- Nova cobertura verifica recibo real no turno seguinte, bloqueio de tool após confirmação e o adapter de `createManagerPlan`. `npm --prefix backend run build` passou; suíte completa backend **122/122 passou** (aviso existente de índice Mongoose `relationshipId`).
+- Validação conversacional com modelo real segue bloqueada porque `OPENAI_API_KEY` está ausente; transcrições/casos aprovados da Jessica também não existem neste workspace. Não alego resultado dos cenários ao vivo. Executei apenas fixtures locais e nenhuma operação externa.

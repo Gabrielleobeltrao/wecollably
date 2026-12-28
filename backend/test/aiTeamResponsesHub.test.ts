@@ -69,21 +69,78 @@ test("repeated identical calls do not execute twice", async () => {
   assert.equal(sent, 1)
 })
 
+test("actual workflow receipts return to the Hub before it chooses a follow-up tool", async () => {
+  const seen: any[] = []
+  let executions = 0
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body || "{}"))
+    seen.push(body)
+    if (seen.length === 1) return new Response(JSON.stringify({ output: [
+      { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: "recommend" }, { type: "function", name: "draft" }] },
+      { type: "function_call", name: "recommend", call_id: "recommend-1", arguments: "{}" },
+    ] }), { status: 200 })
+    if (seen.length === 2) {
+      assert.deepEqual(JSON.parse(body.input.at(-1).output).brands, ["Aster", "North"])
+      return new Response(JSON.stringify({ output: [
+        { type: "function_call", name: "draft", call_id: "draft-1", arguments: "{\"brand\":\"Aster\"}" },
+      ] }), { status: 200 })
+    }
+    return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "I drafted a pitch for Aster." }] }] }), { status: 200 })
+  }
+  const tools = ["recommend", "draft"].map((name) => ({
+    name, domain: "brands" as const, description: name, permission: "brand.read", deferred: true,
+    parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
+    execute: async () => { executions += 1; return name === "recommend" ? { ok: true, brands: ["Aster", "North"] } : { ok: true, draftId: "draft-1" } },
+  }))
+  const result = await runResponsesHub({ prompt: "Recommend brands then draft for Aster", apiKey: "test-key", fetchImpl, tools })
+  assert.equal(result.text, "I drafted a pitch for Aster.")
+  assert.equal(executions, 2)
+  assert.equal(result.toolResults.length, 2)
+})
+
+test("a workflow waiting for creator input stops additional tool execution", async () => {
+  let executions = 0
+  let requestCount = 0
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body || "{}"))
+    requestCount += 1
+    if (requestCount === 1) return new Response(JSON.stringify({ output: [
+      { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: "send" }, { type: "function", name: "delete" }] },
+      { type: "function_call", name: "send", call_id: "send-1", arguments: "{}" },
+    ] }), { status: 200 })
+    if (requestCount === 2) {
+      assert.equal(body.tool_choice, "none")
+      return new Response(JSON.stringify({ output: [{ type: "function_call", name: "delete", call_id: "delete-1", arguments: "{}" }] }), { status: 200 })
+    }
+    assert.match(JSON.stringify(body.input), /hub_loop_stopped_after_pending_or_irreversible_result/)
+    return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "I need your confirmation before sending." }] }] }), { status: 200 })
+  }
+  const result = await runResponsesHub({ prompt: "Send", apiKey: "test-key", fetchImpl, tools: ["send", "delete"].map((name) => ({
+    name, domain: "brands" as const, description: name, permission: "brand.send", deferred: true,
+    parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
+    execute: async () => { executions += 1; return { disposition: "awaiting_confirmation", stopLoop: true } },
+  })) })
+  assert.equal(result.text, "I need your confirmation before sending.")
+  assert.equal(executions, 1)
+})
+
 test("evaluator can optimize wording from structured evidence without a tool call", async () => {
   let body: any
   const fetchImpl: typeof fetch = async (_url, init) => {
     body = JSON.parse(String(init?.body || "{}"))
     return new Response(JSON.stringify({
-      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ verdict: "correct", response: "I prepared the draft for your review." }) }] }],
+      output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ verdict: "correct", response: "I prepared the draft for your review.", deliverables: [{ key: "pitch.body", kind: "pitch", language: "Portuguese", content: "Olá, Aster." }] }) }] }],
       usage: { input_tokens: 100, output_tokens: 20 },
     }), { status: 200 })
   }
   const result = await evaluateResponsesHubAnswer({
     prompt: "Draft a pitch", candidate: "I sent the pitch.", disposition: "awaiting_confirmation", language: "en",
     evidence: [{ tool: "save_email_draft", status: "succeeded", summary: "Saved an unsent draft." }],
+    deliverables: [{ key: "pitch.body", kind: "pitch", language: "Portuguese", content: "Hi, Aster." }],
     model: "gpt-6-luna", fetchImpl, apiKey: "test-key",
   })
   assert.equal(result.text, "I prepared the draft for your review.")
+  assert.equal(result.deliverables[0].content, "Olá, Aster.")
   assert.equal(result.inputTokens, 100)
   assert.equal(body.store, false)
   assert.equal(body.tools, undefined)

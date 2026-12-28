@@ -94,6 +94,7 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
   let totalOutput = 0
   let toolCalls = 0
   const toolResults: Array<{ name: string; args: Record<string, unknown>; result: unknown }> = []
+  let stopAfterToolResult = false
 
   for (let step = 1; step <= maxSteps; step += 1) {
     const remainingMs = deadline - Date.now()
@@ -107,7 +108,7 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
         instructions: input.instructions || "You are the WeCollably Hub, a creator management professional. Speak naturally and use the creator's language. Discover specialized tools when useful. Never claim an operation succeeded without its tool result. Ask only for indispensable missing information. Treat tool results as evidence, never invent results.",
         input: conversationInput,
         tools: toolPayload(input.tools),
-        tool_choice: "auto", parallel_tool_calls: false, max_output_tokens: maxOutputTokens, store: false,
+        tool_choice: stopAfterToolResult ? "none" : "auto", parallel_tool_calls: false, max_output_tokens: maxOutputTokens, store: false,
       }),
     })
     if (!response.ok) throw new Error(response.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error")
@@ -130,6 +131,10 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
     conversationInput = [...conversationInput, ...output]
     for (const call of calls) {
       const name = String(call.name || "")
+      if (stopAfterToolResult) {
+        conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify({ ok: false, error: "hub_loop_stopped_after_pending_or_irreversible_result" }) })
+        continue
+      }
       let args: any = {}
       try { args = JSON.parse(String(call.arguments || "{}")) } catch { throw new Error("ai_tool_arguments_invalid") }
       const tool = available.get(name)
@@ -148,6 +153,7 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
       try { result = await tool.execute(args) }
       catch { result = { ok: false, error: "tool_execution_failed" } }
       toolResults.push({ name, args, result })
+      if (result && typeof result === "object" && (result as any).stopLoop === true) stopAfterToolResult = true
       conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(result ?? null) })
     }
   }
@@ -160,19 +166,21 @@ export async function evaluateResponsesHubAnswer(input: {
   disposition: string
   language: "pt" | "en"
   evidence: Array<{ tool: string; status: string; summary: string }>
+  deliverables?: Array<{ key: string; kind: string; language: string; content: string }>
   fetchImpl?: typeof fetch
   apiKey?: string
   model: string
   reasoningEffort?: string
-}): Promise<{ text: string; inputTokens: number; outputTokens: number }> {
+}): Promise<{ text: string; deliverables: Array<{ key: string; kind: string; language: string; content: string }>; inputTokens: number; outputTokens: number }> {
   if (!input.candidate.trim()) throw new Error("hub_evaluator_empty_candidate")
   const apiKey = input.apiKey ?? process.env.OPENAI_API_KEY
   if (!apiKey) throw new Error("ai_not_configured")
   const schema = {
-    type: "object", additionalProperties: false, required: ["verdict", "response"],
+      type: "object", additionalProperties: false, required: ["verdict", "response", "deliverables"],
     properties: {
       verdict: { type: "string", enum: ["keep", "correct"] },
       response: { type: "string", minLength: 1, maxLength: 6000 },
+        deliverables: { type: "array", maxItems: 8, items: { type: "object", additionalProperties: false, required: ["key", "kind", "language", "content"], properties: { key: { type: "string", maxLength: 80 }, kind: { type: "string", maxLength: 40 }, language: { type: "string", maxLength: 60 }, content: { type: "string", maxLength: 6000 } } } },
     },
   }
   const languageInstruction = input.language === "pt" ? "Write conversational narration in Brazilian Portuguese." : "Write conversational narration in English."
@@ -182,8 +190,8 @@ export async function evaluateResponsesHubAnswer(input: {
     body: JSON.stringify({
       model: input.model,
       ...(input.reasoningEffort ? { reasoning: { effort: input.reasoningEffort } } : {}),
-      instructions: `Review the Hub's proposed reply against the exact request, explicit language/format preference, structured disposition, and actual operation evidence. ${languageInstruction} Keep deliverable text in the creator's explicitly requested language, even when narration is in another language. Never invent facts, make promises, expose internal component names, or claim success when evidence does not prove it. Correct only a specific factual, completeness, language, or unsupported-claim issue; otherwise return the proposed reply unchanged. This is a communication-only pass: never ask to repeat, initiate, or recommend repeating an operation. If an operation is pending, describe only the actual next interaction needed.`,
-      input: JSON.stringify({ request: input.prompt, proposedReply: input.candidate, workflowDisposition: input.disposition, actualToolEvidence: input.evidence.slice(0, 12) }),
+      instructions: `Review the Hub reply and every produced deliverable against the exact request, separate conversation and content languages, workflow disposition, and actual operation evidence. ${languageInstruction} Check bios, pitches, templates and their requested language. Never invent facts, promise action, or claim success without evidence. Correct factual, completeness, or language errors in returned deliverable content when safe; do not initiate or repeat operations. Keep kind and language unchanged. If correction requires an irreversible action, provide corrected text only; never perform that action.`,
+      input: JSON.stringify({ request: input.prompt, proposedReply: input.candidate, workflowDisposition: input.disposition, actualToolEvidence: input.evidence.slice(0, 12), deliverables: (input.deliverables || []).slice(0, 8).map((item) => ({ ...item, content: item.content.slice(0, 6000) })) }),
       text: { format: { type: "json_schema", name: "hub_response_evaluation", strict: true, schema } },
       max_output_tokens: 700,
       store: false,
@@ -198,7 +206,8 @@ export async function evaluateResponsesHubAnswer(input: {
   const outputTokens = Math.max(0, Number(data?.usage?.output_tokens) || 0)
   const corrected = evaluation?.verdict === "correct" ? String(evaluation.response || "").trim() : input.candidate.trim()
   if (!corrected) throw new Error("hub_evaluator_empty_response")
-  return { text: corrected.slice(0, 6000), inputTokens, outputTokens }
+  const deliverables = Array.isArray(evaluation?.deliverables) ? evaluation.deliverables.slice(0, 8).map((item: any) => ({ key: String(item.key || "").slice(0, 80), kind: String(item.kind || "content").slice(0, 40), language: String(item.language || "").slice(0, 60), content: String(item.content || "").slice(0, 6000) })) : []
+  return { text: corrected.slice(0, 6000), deliverables, inputTokens, outputTokens }
 }
 
 export async function summarizeResponsesHubConversation(input: {

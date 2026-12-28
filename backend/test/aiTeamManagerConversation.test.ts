@@ -73,6 +73,7 @@ test("Responses Hub flag routes through the native Registry function-call path",
   process.env.WECOLLABLY_RESPONSES_HUB_ENABLED = "true"
   process.env.OPENAI_API_KEY = "test-key"
   const requests: any[] = []
+  const routedCalls: any[] = []
   const fetchImpl: typeof fetch = async (_url, init) => {
     const body = JSON.parse(String(init?.body || "{}"))
     requests.push(body)
@@ -85,7 +86,8 @@ test("Responses Hub flag routes through the native Registry function-call path",
         creatorMemoryUpdatesJson: "[]", searchTerms: ["skincare"], brandCategories: ["skincare"], brandResultLimit: 0,
       }) },
     ], usage: { input_tokens: 80, output_tokens: 25 } }), { status: 200 })
-    return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "I’ll look for visible skincare brands." }] }], usage: { input_tokens: 40, output_tokens: 12 } }), { status: 200 })
+    assert.match(JSON.stringify(body.input), /actual visible brands: Aster and North/)
+    return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "I found Aster and North." }] }], usage: { input_tokens: 40, output_tokens: 12 } }), { status: 200 })
   }
   try {
     const result = await createManagerPlan(
@@ -98,10 +100,16 @@ test("Responses Hub flag routes through the native Registry function-call path",
       false,
       [],
       "",
-      { responsesFetch: fetchImpl, skipResponsesUsageCharge: true },
+      { responsesFetch: fetchImpl, skipResponsesUsageCharge: true, executeRoute: async (action, args, workflowId) => {
+        routedCalls.push({ action, args, workflowId })
+        return { ok: true, disposition: "completed", text: "actual visible brands: Aster and North", metadata: { kind: "brand_results" } }
+      } },
     )
     assert.equal(result.value.action, "find_brands")
     assert.deepEqual(result.value.searchTerms, ["skincare"])
+    assert.equal(routedCalls.length, 1)
+    assert.equal(routedCalls[0].action, "find_brands")
+    assert.equal(routedCalls[0].workflowId, "creator.brand.directory_search")
     assert.equal(result.model, "gpt-6-luna")
     assert.equal(requests[0].tool_choice, "auto")
     assert.equal(requests[0].tools[0].type, "tool_search")

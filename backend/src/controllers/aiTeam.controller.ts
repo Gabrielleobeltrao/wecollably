@@ -13,6 +13,7 @@ import { AiInboxWorkflowEvent } from "../models/aiInboxWorkflowEvent.js"
 import { Conversation } from "../models/conversation.js"
 import { InboxCategory } from "../models/inboxCategory.js"
 import { Message } from "../models/message.js"
+import { EmailDraft } from "../models/emailDraft.js"
 import { Brand } from "../models/brand.js"
 import { AI_AGENT_MODEL_CONFIG, AI_MANAGER_HANDOFF_AGENT_IDS, AI_TEAM_AGENT_TAGS, AI_TEAM_AGENTS, AI_TEAM_AUTOMATION_TAGS, AI_TEAM_AUTOMATIONS, AI_TEAM_COLLAB_IDENTITIES, AI_TEAM_DEPARTMENTS, AI_TEAM_TOOL_TAGS, AI_TEAM_TOOLS, canonicalAiAgentId, getAiAgentInputContract, getAiAgentModelConfig, getAiTeamCollabIdentity } from "../services/aiTeamCatalog.js"
 import { AiTeamError, decideCreatorUsernameChange, decideCreatorWorkflowSettingsAction, ensureMaxInboxAutoIndexSettings, evaluateManagerResponsesAnswer, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, isCreatorWorkspaceAccount, isResponsesHubEnabled, summarizeManagerConversation, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox, sanitizeManagerEmailHtml, isNewBrandCategoryLookup, managerRequestLanguage } from "../services/aiTeamManager.js"
@@ -1592,6 +1593,16 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   // can edit text only; it never invokes an operation or replays a tool.
   if (isResponsesHubEnabled() && executionSteps.some((step: any) => step.status === "succeeded" && ["tool", "workflow", "specialist"].includes(String(step.kind || "")))) {
     try {
+      const meta: any = result.metadata && typeof result.metadata === "object" ? result.metadata : {}
+      const deliverables: Array<{ key: string; kind: string; language: string; content: string }> = []
+      if (typeof meta.bio === "string" && meta.bio.trim()) deliverables.push({ key: "profile.bio", kind: "bio", language: String(meta.contentLanguage || ""), content: meta.bio })
+      if (typeof meta.body === "string" && meta.body.trim()) deliverables.push({ key: "pitch.body", kind: "pitch", language: String(meta.contentLanguage || ""), content: meta.body })
+      if (typeof meta.subject === "string" && meta.subject.trim()) deliverables.push({ key: "pitch.subject", kind: "pitch_subject", language: String(meta.contentLanguage || ""), content: meta.subject })
+      const template = meta.pendingAction?.template
+      if (template && typeof template === "object") {
+        if (typeof template.title === "string" && template.title.trim()) deliverables.push({ key: "template.title", kind: "template_title", language: String(meta.contentLanguage || ""), content: template.title })
+        if (typeof template.body === "string" && template.body.trim()) deliverables.push({ key: "template.body", kind: "template", language: String(meta.contentLanguage || ""), content: template.body })
+      }
       const evaluation = await evaluateManagerResponsesAnswer({
         user,
         prompt: executionPrompt,
@@ -1602,8 +1613,43 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
           status: String(step.status || "unknown").slice(0, 30),
           summary: String(step.outputSummary || step.promptSummary || "").slice(0, 400),
         })),
+        deliverables,
       })
       result.text = evaluation.text
+      if (evaluation.deliverables?.length) {
+        const reviewed = new Map(evaluation.deliverables.map((item) => [item.key, item]))
+        const bio = reviewed.get("profile.bio")
+        if (bio && meta.kind === "profile_bio_draft") meta.bio = bio.content
+        const pitchBody = reviewed.get("pitch.body")
+        const pitchSubject = reviewed.get("pitch.subject")
+        if (meta.kind === "email_draft_created" && (pitchBody || pitchSubject)) {
+          const update: Record<string, unknown> = {}
+          if (pitchBody) { meta.body = pitchBody.content; update.html = sanitizeManagerEmailHtml(pitchBody.content) }
+          if (pitchSubject) { meta.subject = pitchSubject.content; update.subject = pitchSubject.content.slice(0, 998) }
+          if (Object.keys(update).length && mongoose.isValidObjectId(String(meta.draftId || ""))) {
+            await EmailDraft.updateOne({ _id: meta.draftId, userId, kind: "brand" }, { $set: update })
+          }
+        }
+        const templateAction = meta.pendingAction
+        const template = templateAction?.template
+        if (template && templateAction?.actionId) {
+          const title = reviewed.get("template.title")
+          const body = reviewed.get("template.body")
+          const pending = (conversation.pendingActions || []).find((item: any) => String(item.actionId || "") === String(templateAction.actionId) && item.type === "template_change" && item.status === "pending")
+          if (pending) {
+            if (title) { template.title = title.content; pending.templateTitle = title.content }
+          if (body) {
+            const safeBody = sanitizeManagerEmailHtml(body.content)
+            template.body = safeBody
+            pending.templateBody = safeBody
+          }
+            template.bodyPreview = typeof template.body === "string" ? template.body.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 280) : ""
+            await conversation.save()
+          }
+        }
+        meta.evaluatedDeliverables = evaluation.deliverables
+        result.metadata = meta
+      }
       execution.inputTokens = Number(execution.inputTokens || 0) + evaluation.inputTokens
       execution.outputTokens = Number(execution.outputTokens || 0) + evaluation.outputTokens
       execution.creditsCharged = Number(execution.creditsCharged || 0) + evaluation.creditsCharged
