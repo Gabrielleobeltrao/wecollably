@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { getAiTeamWorkflowDefinition, getAiTeamWorkflowForManagerAction } from "./aiTeamWorkflowRegistry.js"
 
 export type AiTeamWorkflowStatus =
   | "active"
@@ -290,6 +291,15 @@ export function transitionAiTeamWorkflow(input: {
   const action = String(input.action || "").slice(0, 80)
   const inferredDomain = aiTeamWorkflowDomain(action)
   const current = input.resumeTask || input.current || null
+  const declaredWorkflow = (() => {
+    try {
+      return metadata.workflowId
+        ? getAiTeamWorkflowDefinition(String(metadata.workflowId))
+        : typeof metadata.workflowDomain === "string"
+          ? null
+          : getAiTeamWorkflowForManagerAction(action)
+    } catch { return null }
+  })()
   const currentIsWaiting = current?.status === "awaiting_input"
     || current?.status === "awaiting_confirmation"
     || current?.status === "active"
@@ -300,7 +310,15 @@ export function transitionAiTeamWorkflow(input: {
     // A paused workflow only becomes the current task when the router chose
     // resume_paused. In that explicit path, retain its task ID and checkpoint.
     || Boolean(input.resumeTask && current?.status === "paused")
-  const domain = inferredDomain === "other" && currentIsWaiting ? String(current?.domain || "other") : inferredDomain
+  // Domain handlers may ask a generic follow-up (for example, “which one?”).
+  // Keep that clarification attached to the workflow that asked it instead
+  // of reclassifying the wording as a new account task.
+  const declaredDomain = (typeof metadata.workflowDomain === "string"
+    ? metadata.workflowDomain.trim().slice(0, 60)
+    : "") || declaredWorkflow?.domain || ""
+  const domain = declaredDomain || (inferredDomain === "other" && currentIsWaiting
+    ? String(current?.domain || "other")
+    : inferredDomain)
   const sameTask = Boolean(currentIsWaiting && !input.isNewTaskPivot && (!current?.domain || current.domain === domain))
   const taskId = sameTask && current?.taskId ? String(current.taskId) : `task_${randomUUID().replace(/-/g, "").slice(0, 24)}`
   const declaredInteractionKind = typeof metadata.kind === "string" ? metadata.kind.slice(0, 60) : null
@@ -328,6 +346,8 @@ export function transitionAiTeamWorkflow(input: {
     "inbox_search_results",
     "inbox_conversation_picker",
     "inbox_thread_preview",
+    "account_request_clarification",
+    "manager_action_clarification",
   ])
   let status: AiTeamWorkflowStatus
   const disposition = String(metadata.workflowDisposition || "")
@@ -379,7 +399,16 @@ export function transitionAiTeamWorkflow(input: {
     updatedAt: now,
     completedAt: status === "completed" || status === "cancelled" || status === "failed" || status === "blocked" ? now : null,
     resumeRequested: false,
-    checklist: workflowChecklist(action, status, metadata),
+    checklist: declaredWorkflow && Array.isArray(metadata.workflowChecklist)
+      ? metadata.workflowChecklist.slice(0, 12).flatMap((item: any) => {
+        const key = String(item?.key || "").trim().slice(0, 80)
+        const label = cleanSummary(item?.label, 100)
+        const state = item?.state
+        return declaredWorkflow.steps.some((step) => step.id === key) && key && label && ["pending", "current", "complete"].includes(state)
+          ? [{ key, label, state }]
+          : []
+      })
+      : workflowChecklist(action, status, metadata),
   }
   const transition = sameTask
     ? `${String(current?.status || "active")}->${status}`

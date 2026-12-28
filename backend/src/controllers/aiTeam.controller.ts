@@ -17,6 +17,10 @@ import { Brand } from "../models/brand.js"
 import { AI_AGENT_MODEL_CONFIG, AI_MANAGER_HANDOFF_AGENT_IDS, AI_TEAM_AGENT_TAGS, AI_TEAM_AGENTS, AI_TEAM_AUTOMATION_TAGS, AI_TEAM_AUTOMATIONS, AI_TEAM_COLLAB_IDENTITIES, AI_TEAM_DEPARTMENTS, AI_TEAM_TOOL_TAGS, AI_TEAM_TOOLS, canonicalAiAgentId, getAiAgentInputContract, getAiAgentModelConfig, getAiTeamCollabIdentity } from "../services/aiTeamCatalog.js"
 import { AiTeamError, decideCreatorUsernameChange, decideCreatorWorkflowSettingsAction, ensureMaxInboxAutoIndexSettings, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, isCreatorWorkspaceAccount, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox, sanitizeManagerEmailHtml, isNewBrandCategoryLookup } from "../services/aiTeamManager.js"
 import { aiTeamWorkflowMemory, buildAiTeamTaskCheckpoint, isAiTeamWorkflowCancellation, mergeAiTeamTaskOperationalState, transitionAiTeamWorkflow } from "../services/aiTeamWorkflowState.js"
+import { classifyAiTeamDomainOutcome } from "../services/aiTeamAgentLoop.js"
+import { buildAiTeamRegisteredChecklist, resolveAiTeamRegisteredOutcome } from "../services/aiTeamWorkflowEngine.js"
+import { getAiTeamWorkflowDefinition } from "../services/aiTeamWorkflowRegistry.js"
+import { getAiTeamWorkflowForManagerAction } from "../services/aiTeamWorkflowRegistry.js"
 import { getAiCreditsStatus } from "../services/aiCredits.js"
 import { isVoyageConfigured, isVoyageVectorSearchConfigured } from "../services/voyageEmbeddings.js"
 import { AiProviderUsage } from "../models/aiProviderUsage.js"
@@ -36,6 +40,7 @@ import { creatorVisibleBrandFilter } from "../lib/brandVisibility.js"
 import { processDueBrandDiscoveryWorkflows } from "../services/brandDiscoveryWorkflow.js"
 import { listBrandIntelligence } from "../services/brandIntelligence.js"
 import { sendPushOnce } from "../services/webPush.js"
+import { listAiTeamCapabilityDefinitions, listAiTeamWorkflowDefinitions } from "../services/aiTeamWorkflowRegistry.js"
 
 const MINUTE = 60_000
 const CATEGORIES_LIMIT = 40
@@ -1509,6 +1514,60 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     }
   }
   const previousWorkflow: any = conversation.activeWorkflow?.toObject?.() || conversation.activeWorkflow || null
+  // The model's conversational response is not the operational receipt. Use
+  // registered tool/workflow results to decide whether this routed task is
+  // done; an empty or explanatory reply cannot close an unexecuted domain task.
+  const actionForLifecycle = String(execution.routedAction || execution.intent || "")
+  const lifecycleMetadata = result.metadata && typeof result.metadata === "object" ? result.metadata : null
+  const registeredWorkflowId = String(lifecycleMetadata?.workflowId || getAiTeamWorkflowForManagerAction(actionForLifecycle)?.id || "")
+  const executionSteps = Array.isArray(execution.steps) ? execution.steps.map((step: any) => step?.toObject?.() || step) : []
+  const registeredOutcome = registeredWorkflowId
+    ? resolveAiTeamRegisteredOutcome({ workflowId: registeredWorkflowId, operation: lifecycleMetadata?.operation, executionStatus: execution.status, metadata: lifecycleMetadata, steps: executionSteps })
+    : null
+  const structuredDisposition = registeredOutcome?.disposition || classifyAiTeamDomainOutcome({
+    action: actionForLifecycle,
+    executionStatus: execution.status,
+    metadata: lifecycleMetadata,
+    steps: executionSteps,
+  })
+  if (registeredWorkflowId && registeredOutcome) {
+    const checklist = buildAiTeamRegisteredChecklist({
+      workflowId: registeredWorkflowId,
+      disposition: registeredOutcome.disposition,
+      steps: executionSteps.map((step: any) => ({ tool: String(step.toolName || ""), disposition: step.status === "succeeded" ? "continue" : step.status })),
+    })
+    result.metadata = {
+      ...(lifecycleMetadata || {}),
+      workflowId: registeredWorkflowId,
+      workflowDomain: getAiTeamWorkflowDefinition(registeredWorkflowId).domain,
+      workflowDisposition: structuredDisposition,
+      workflowChecklist: checklist,
+    }
+    if ((registeredOutcome.disposition === "failed" || registeredOutcome.disposition === "blocked") && execution.status === "succeeded") {
+      execution.status = registeredOutcome.disposition
+      execution.errorCode = registeredOutcome.errorCode || "workflow_completion_evidence_missing"
+      result.errorCode = execution.errorCode
+      result.text = "I couldn’t verify that this workflow completed. No completion was recorded; please review the task or try again."
+      await execution.save()
+    }
+  }
+  if (result.metadata && typeof result.metadata === "object") {
+    if (!result.metadata.workflowDisposition) result.metadata.workflowDisposition = structuredDisposition
+  } else if (structuredDisposition === "awaiting_input") {
+    result.metadata = {
+      kind: "manager_action_clarification",
+      workflowDisposition: "awaiting_input",
+      workflowStage: "details",
+      workflowDomain: String(
+        execution.workflowTaskDecision === "start_new" || execution.workflowTaskDecision === "none"
+          ? ""
+          : previousWorkflow?.domain || "account",
+      ).slice(0, 60) || "account",
+    }
+    result.text = "I need one more detail before I can run that workflow. No changes or messages were sent."
+  } else if (structuredDisposition === "active") {
+    result.metadata = { kind: "manager_workflow_active", workflowDisposition: "active", workflowStage: "execution" }
+  }
   // A plain-text cancellation must also revoke the matching live action; a
   // cancelled workflow must never leave an old send/confirmation button valid.
   if (isAiTeamWorkflowCancellation(executionPrompt) && previousWorkflow?.pendingActionId) {
@@ -1753,6 +1812,7 @@ export async function getAdminAiTeamCatalog(_req: Request, res: Response) {
   return res.json({
     generatedAt: new Date().toISOString(),
     organization: { generalManagerId: "general-manager", managerHandoffAgentIds: AI_MANAGER_HANDOFF_AGENT_IDS, departments: AI_TEAM_DEPARTMENTS },
+    workflowRegistry: { scope: "creator", workflows: listAiTeamWorkflowDefinitions(), capabilities: listAiTeamCapabilityDefinitions() },
     agents, tools, automations,
     totalConfiguredExecutions: executionCount,
     lastExecutionAt: latestExecution?.createdAt || null,

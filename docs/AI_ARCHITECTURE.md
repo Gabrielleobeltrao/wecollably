@@ -6,7 +6,19 @@ As rotas do AI Team ficam em `backend/src/routes/aiTeam.routes.ts`; `aiTeam.cont
 
 O planner retorna uma ação estruturada e uma decisão de ciclo de tarefa (`continue_current`, `start_new`, `resume_paused` ou `none`). No fluxo de outreach com uma pergunta ou escolha pendente, o Manager consulta o planner antes de consumir texto livre. Isso permite distinguir uma resposta da tarefa de uma pergunta paralela ou intenção nova. Cancelamento explícito é resolvido antes de interpretar o texto como resposta. Escolhas estruturadas da interface seguem pelos handlers da seleção pendente.
 
-## Três camadas de estado
+## Arquitetura compartilhada em cinco camadas
+
+1. **Hub** (`aiTeamManager.ts` + controller): conversa, interpreta intenção, decide entre resposta livre e uma intenção registrada, e comunica o resultado. Ele não define sozinho os passos operacionais.
+2. **Workflow Registry** (`aiTeamWorkflowRegistry.ts`): catálogo server-owned com IDs, domínio/intenção, entradas, passos, permissões de cada passo, transições determinísticas permitidas e condições de parada. Um fluxo sem registro não pode ser executado pelo engine.
+3. **Workflow Engine** (`aiTeamWorkflowEngine.ts`, com o driver tipado de `aiTeamAgentLoop.ts`): valida catálogo, ferramentas, permissões declaradas, arestas de continuação, limite de passos e resultados estruturados. Ele coordena estado e para em input/confirmação/falha sem inferir sucesso pelo texto do Hub.
+4. **Collabs**: especialistas como Profile Bio Writer, Pitch Writer, Creator Account Manager e Brand Intelligence. Entram apenas nas etapas que precisam de geração ou análise; não são autoridades de permissão nem definem a próxima etapa operacional.
+5. **Tools**: serviços e operações reais do backend. Eles continuam verificando autorização, dados, plano, confirmação, concorrência e idempotência, e são a fonte da verdade sobre execução.
+
+O catálogo atual cobre bio draft/aplicação aprovada, recomendações/busca de marcas, draft de pitch, envio inicial e retomada de outreach, conta Creator, templates/assinaturas, configurações de workflow e operações/search da inbox. A migração é progressiva: contratos de domínio ainda chamam handlers existentes como uma etapa registrada. O envio individual/em lote continua dentro do serviço de outreach existente e o registry não copia sua lógica.
+
+O planner pode classificar e fornecer entradas, mas só o Registry decide quais etapas e dependências existem. O Engine percorre apenas as transições `next` declaradas e cada ferramenta retorna uma disposição estruturada. Perguntas paralelas não consomem interação pendente incompatível; uma tarefa pausada mantém estado por `taskId`, sem compartilhar seleções com uma tarefa nova.
+
+### Memória e autoridade
 
 - **Memória conversacional:** mensagens da conversa, resumo/checkpoint e memória do creator. Serve para contexto e continuidade; uma lembrança ou resposta do modelo não concede permissão.
 - **Estado operacional:** `activeWorkflow.operationalState`, isolado por `taskId`, guarda etapa, marcas, template, objetivo, modo de escrita e contagem/dados de destinatários. Uma tarefa nova não adota dados de outra; estado legado sem `taskId` é descartado ao entrar no limite de uma tarefa identificada. E-mails de destinatários permanecem dados server-side, não são enviados no contexto do planner.
@@ -16,7 +28,7 @@ Os dados persistidos da conversa e os schemas correspondentes estão em `backend
 
 ## Execução de tarefas
 
-`aiTeamAgentLoop.ts` é um driver server-owned de ferramentas tipadas: valida ferramenta, permissão, limite de passos e resultado; uma ferramenta pode devolver a próxima ferramenta. Atualmente, o uso no Manager está focado em retomar entradas tipadas do outreach: valida o contexto/ação pendente e chama o workflow de outreach já existente. Não é um loop autônomo global para todos os agentes ou domínios.
+`aiTeamAgentLoop.ts` é o driver server-owned de ferramentas tipadas; `aiTeamWorkflowEngine.ts` é sua fronteira de execução contra o catálogo. O engine rejeita ferramenta não catalogada, incompatibilidade de permissão e continuação não declarada. Não é um planner autônomo global: o modelo não pode inventar ferramentas ou procedimentos. Cada handler continua mantendo suas validações.
 
 O loop do outreach tem limite local de quatro etapas (o driver limita a seis no máximo). Ele não inventa destinatários nem confirma envio. Os serviços existentes revalidam marca, template, elegibilidade, permissões, limites e confirmação. O envio da proposta continua condicionado à confirmação explícita apropriada.
 
@@ -27,6 +39,16 @@ Idempotência tem duas proteções distintas:
 - Ações de envio pendentes usam a própria ação no banco e uma reivindicação atômica de estado antes de chamar o serviço. Isso protege o envio mesmo em duas requisições concorrentes.
 
 Não trate a primeira proteção como uma idempotência universal para cada ferramenta/plataforma. Ao conectar outros domínios ao loop, cada operação com efeito externo precisa definir chave estável, autorização, confirmação e política de replay próprias, reaproveitando seu serviço atual.
+
+### Lifecycle operacional por resultado estruturado
+
+`runAiTeamRegisteredDomainHandler` adapta handlers existentes de conta/perfil, templates/assinaturas, workflows e inbox ao catálogo e ao driver. Bio, busca/recomendações de marca e retomada de outreach usam o runner registrado de múltiplas etapas. Isso não substitui os serviços: os handlers continuam donos da validação e das operações. O controller define o lifecycle a partir de `workflowDisposition`, metadata de interação e etapas operacionais registradas; texto como “vou encaminhar” não é recibo de execução. `dispatch_registered_route` e busca de conhecimento não contam como operação de domínio.
+
+Uma resposta HTTP/modelo pode ter sucesso enquanto a tarefa segue aberta. Clarificação e busca ficam em `awaiting_input`; propostas e rascunhos que precisam de ação do usuário ficam em `awaiting_confirmation`; resultado persistido ou ferramenta concluída pode fechar a tarefa. Falha e bloqueio continuam distintos de conclusão.
+
+O caminho de bio usa `creator.bio.draft` para executar leitura de perfil permitida → Profile Bio Writer na mesma solicitação. O resultado permanece como rascunho e aguarda revisão; não grava a bio. A aplicação do texto aprovado é catalogada separadamente como `creator.bio.apply`; o handler de `update_profile` salva somente o valor exato escolhido pelo creator e mantém validação existente. Nenhuma autoridade de escrita foi concedida ao agente de redação.
+
+Os adaptadores de domínio usam uma etapa registrada por invocação do handler; a continuação automática entre ferramentas ocorre dentro dos workflows que declaram dependências (como leitura + redação da bio e validação + retomada do outreach). O resultado de uma resposta pode ser conversacionalmente bem-sucedido enquanto a tarefa permanece aberta. Uma interação que depende do usuário encerra esse ciclo deliberadamente e é retomada numa nova solicitação, vinculada à tarefa/ação persistida. Não há worker assíncrono novo nem promessa de execução em background.
 
 ## Normalização e status
 
@@ -46,6 +68,15 @@ cd backend && npx tsx --test test/aiTeamWorkflowState.test.ts test/aiTeamAgentLo
 ```
 
 Antes de alterar uma permissão ou efeito externo, confira o handler/serviço correspondente e os testes do domínio. Este documento descreve o código atual; ele não substitui a validação dos contratos e das configurações de runtime.
+
+Os testes de `aiTeamWorkflowEngine.test.ts` validam integridade do catálogo, continuação declarada, negação de mudança de permissão e rejeição de ferramenta não registrada. Os testes existentes cobrem lifecycle e continuidade de bio, recuperação de busca de marca, seleção individual/em lote, confirmação e idempotência. As regressões HTTP usam handlers reais nos caminhos cobertos; integrações externas são simuladas e não houve envio real a marcas.
+
+### Execução multi-etapa e conclusão (2026-12-27)
+
+- `aiTeamAgentLoop.ts` classifica estado operacional por resultado estruturado. Resposta conversacional bem-sucedida não fecha uma tarefa se houve apenas roteamento, conhecimento do produto ou ausência de operação; o resultado vira pedido de informação ou continua ativo.
+- Os handlers registrados de conta/perfil, templates/assinaturas, workflows e inbox passam pelo adaptador tipado do loop. Validações de domínio, feature flags, confirmações e idempotência continuam nos serviços existentes.
+- Bio: leitura allowlisted e Profile Bio Writer rodam em sequência sem nova mensagem. O loop para em aprovação; aplicar continua sendo uma chamada separada com o texto exato aceito pelo creator.
+- Cobertura adicionada para lifecycle de domínios, handler sem operação real, encadeamento de duas ferramentas e transição bio rascunho → aprovação → perfil atualizado.
 
 ## Checkpoint de validação V1 (2026-12-27)
 
@@ -78,3 +109,52 @@ Antes de alterar uma permissão ou efeito externo, confira o handler/serviço co
 O sistema já possui `AiTeamPlatformControl.managerChatEnabled` como kill switch global e `User.managerChatEnabledByAdmin` como controle por conta. Para rollback, o administrador pode desabilitar globalmente o Manager Chat; o mecanismo é global, não uma liberação percentual nem uma coorte. A aplicação faz bootstrap dos índices necessários antes de iniciar tráfego. Como não houve acesso ao Mongo de produção nesta validação, o release controlado exige conferir os índices efetivos e logs de startup no primeiro canário antes de ampliar tráfego.
 
 Os logs de execução acrescentados anteriormente continuam guardando resumo de ferramenta/erro, sem conteúdo de e-mail ou endereços; as alterações deste checkpoint não adicionam dados sensíveis a logs. O frontend não sofreu mudanças: o build verifica compilação dos seletores, enquanto validação visual/real de navegador não foi executada neste checkpoint.
+
+## Registry, seleção e conclusão de workflow (2026-12-27)
+
+- As ações semânticas do Manager resolvem via `managerActions` do Registry. Pergunta, recomendação e busca de diretório não são reescritas como ações de envio por overrides; somente o planner pode selecionar outreach com base na intenção atual e o handler existente continua exigindo revisão/confirmação.
+- Busca comum e recomendação personalizada estão separadas. Brand Discovery agendado e recomendação do Hub compartilham o matching de perfil/categorias e os sinais de Brand Intelligence; a consulta comum continua usando termos explícitos ou tags salvas. Nenhuma recomendação envia e-mail.
+- O Engine aplica as condições `completion`, exige resultado estruturado para `tool_result` e rejeita `completed` de uma etapa que tenha continuação declarada.
+- Perguntas genéricas emitidas por handlers levam `workflowDomain` do Registry até a transição persistida. Assim, uma clarificação de outreach permanece no domínio de outreach; quando a decisão é iniciar uma tarefa nova, a anterior não fornece esse domínio.
+- Testes cobrem resolução de ações do catálogo, completude de etapa, domínio da clarificação, retomada após pergunta paralela e mudança de assunto no fluxo HTTP real controller → Manager → inbox handler → persistência simulada. Serviços externos e persistência Mongo são simulados.
+
+## Matriz de capacidades Creator (2026-12-27)
+
+`aiTeamWorkflowRegistry.ts` agora mantém dois conjuntos distintos: workflows executáveis e um inventário de cobertura das capacidades Creator. Cada capability informa intenção/domínio, entradas, classe do efeito, permissão, confirmação, conclusão, estado de integração e nota verificável. `workflowId` só existe quando a capacidade aponta para um workflow do catálogo. Os registros `manual` e `pending` não podem apontar para workflow executável; capacidades `partial` indicam que há apenas uma parte do contrato ou uma rota especializada ainda fora do Engine. O endpoint administrativo `/api/ai-team/admin/catalog` inclui `workflowRegistry` com `scope: creator`; o planner não recebe essa lista como conjunto de ferramentas.
+
+| Domínio do inventário | Cobertura | Estado atual |
+| --- | ---: | --- |
+| Brand Discovery / Outreach (`creator.brand.*`) | 11 | 5 implementadas, 5 parciais, 1 manual |
+| E-mail (`creator.email.*`) | 4 | 1 implementada, 3 parciais |
+| Follow-ups (`creator.followup.*`) | 6 | 1 implementada, 5 parciais |
+| Inbox (`creator.inbox.*`) | 16 | 7 implementadas, 8 parciais, 1 pendente (forward) |
+| Opportunities (`creator.opportunity.*`) | 4 | 4 parciais; o Collab focado existe, ainda sem integração geral no Engine |
+| Templates (`creator.templates.*`) | 6 | 6 implementadas pelo handler existente |
+| Assinaturas (`creator.signature.*`) | 7 | 6 implementadas, 1 parcial (inserção em mensagem) |
+| Bio/perfil (`creator.bio.*`, `creator.profile.*`) | 8 | 6 implementadas, 2 manuais (upload de foto e preview público) |
+| Social/Featured Work (`creator.social.*`, `creator.portfolio.*`) | 10 | 5 implementadas, 3 parciais, 2 manuais |
+| Afiliados (`creator.affiliate.*`) | 6 | 5 parciais por existir especialista fora do Engine; saque permanece manual e não pode ser iniciado pelo agente |
+| Conta/planos/billing (`creator.account.*`, `creator.plan.*`, `creator.billing.*`) | 9 | 3 implementadas, 2 parciais, 4 manuais |
+| Workflows/tarefas (`creator.workflow.*`, `creator.task.*`) | 10 | 5 implementadas, 5 parciais |
+| **Total** | **97** | **45 implementadas, 41 parciais, 10 manuais e 1 pendente** |
+
+Os números descrevem o código e a integração do Hub, não apenas a existência de uma tela. “Manual” indica que uma operação autenticada/UI existente é o caminho de execução, sem ferramenta Hub. “Pendente” indica que falta uma operação Hub adequada; não é uma autorização para improvisar. “Parcial” nunca permite ao modelo completar etapas ausentes. Affiliate Specialist ainda tem dispatch próprio fora do Registry/Engine; campanhas/aplicações usam o Collab especializado; OAuth, arquivos e billing continuam em fluxos autenticados próprios. Business, Talent Management e Admin não fazem parte deste catálogo Creator e devem conservar isolamento e catálogos separados.
+
+O teste `aiTeamWorkflowEngine.test.ts` valida IDs únicos, contratos de permissão, notas de cobertura, referências dos itens `implemented` e a ausência de workflow executável em itens `manual`/`pending`. Esta mudança documenta cobertura e não adiciona operações nem permissões.
+
+### Fechamento da consolidação do Registry (2026-12-27)
+
+- Os adapters agora propagam falha/bloqueio do Engine para o resultado estruturado do handler, inclusive para `creator.bio.apply`. Se faltam dados para a bio, o handler pausa pedindo esclarecimento; uma leitura de perfil ou uma atualização de outro campo não serve como recibo de alteração da bio.
+- Condições de conclusão são lidas da definição do workflow. O resultado de uma busca/recomendação com opções permanece concluído como leitura quando há recibo da ferramenta registrada, mesmo que a metadata ainda descreva opções para o próximo passo; a declaração genérica de que o workflow aceita input não transforma essa busca em pendência.
+- A conclusão de alteração exige a ferramenta e os metadados específicos declarados. Status de sucesso sem evidência, ferramenta de leitura ou etapa falha não concluem a mutação. A existência de um passo de confirmação no workflow também não fabrica um estado `awaiting_confirmation`: isso depende da interação estruturada realmente emitida.
+- O domínio declarado pelo workflow prevalece sobre o nome genérico da ação de esclarecimento, evitando transformar uma pergunta paralela em tarefa de conta. Checklist e domínio persistido são emitidos com a definição registrada; o inventário permanece com 97 capacidades, sem integração de capacidades parciais neste trabalho.
+- Regressões cobrem conversa/clarificação, recomendação e busca, bio com falta de informação e prova exata de escrita, pergunta paralela/mudança de assunto, e outreach individual/em lote com recibos específicos.
+
+Validação desta revisão: build do backend passou; regressões focadas de Engine/integração/controller **21/21 passaram**; suíte completa do backend **101/101 passou**; `git diff --check` passou. Os testes usam persistência e serviços externos simulados. A suíte emite o aviso Mongoose preexistente de índice duplicado em `relationshipId`; não falhou validação e não foi alterado aqui. Não houve build frontend (nenhum arquivo frontend mudou), nem acesso ao Mongo de produção ou envio real.
+
+### Auditoria de recibos reais do Registry (2026-12-27)
+
+- O caminho real de aplicação de bio, quando o planner não fornece um valor exato, registra o dispatch geral mas não executa `update_creator_profile`. O handler agora retorna `account_request_clarification`/`awaiting_input` com o campo pendente. O dispatch sozinho continua sem valor como evidência de escrita.
+- O caminho real de `inbox_request` com busca/filtro recebe `kind: inbox_search` e registra `filter_creator_inbox`; o contrato de `creator.inbox` agora reconhece esse par como resultado concluído de busca. Isso não altera a confirmação exigida para ações mutáveis da inbox.
+- Regressões usam os formatos dos handlers: dispatch registrado + clarificação sem escrita, dispatch isolado sem evidência e filtro com `filter_creator_inbox` + `inbox_search`/resultados. Mantêm cobertura para evidência de escrita da bio, interações, busca/recomendação de marcas e envios individual/em lote.
+- Validação: build backend passou; testes focados Engine/integração/controller **22/22 passaram**; suíte backend **102/102 passou**. Não houve chamada a serviços externos/Mongo de produção ou envio real.

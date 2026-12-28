@@ -72,6 +72,29 @@ test("search results stay in an input-waiting state until the user chooses a nex
   assert.equal(aiTeamWorkflowMemory(brandSearch)?.status, "awaiting_user")
 })
 
+test("successful response delivery does not complete a bio workflow before approval and update", () => {
+  const draft = transitionAiTeamWorkflow({
+    prompt: "Improve my profile bio",
+    action: "account_request",
+    executionStatus: "succeeded",
+    metadata: { kind: "profile_bio_draft", workflowDisposition: "awaiting_confirmation", workflowStage: "review" },
+    now: fixedNow,
+  }).workflow
+  assert.equal(draft.status, "awaiting_confirmation")
+  assert.equal(aiTeamWorkflowMemory(draft)?.status, "awaiting_user")
+
+  const applied = transitionAiTeamWorkflow({
+    current: draft,
+    prompt: "Use this bio",
+    action: "account_request",
+    executionStatus: "succeeded",
+    metadata: { kind: "profile_updated", fields: ["bio"], workflowDisposition: "completed" },
+    now: new Date(fixedNow.getTime() + 1000),
+  }).workflow
+  assert.equal(applied.taskId, draft.taskId)
+  assert.equal(applied.status, "completed")
+})
+
 test("unrelated workflow creates its own task while previous task context remains non-authoritative", () => {
   const first = transitionAiTeamWorkflow({
     prompt: "Update my profile bio",
@@ -399,4 +422,26 @@ test("resuming a paused task carries its checkpoint but not its authorization", 
   assert.equal(resumed.taskId, paused.taskId)
   assert.equal(resumed.checkpoint?.decisions[0]?.value, "selected search results")
   assert.equal(resumed.pendingActionId, "pending-draft")
+})
+
+test("generic follow-up keeps the pending workflow domain instead of becoming an account task", () => {
+  const current = transitionAiTeamWorkflow({
+    prompt: "Find brands for my skincare profile",
+    action: "recommend_brands",
+    executionStatus: "succeeded",
+    metadata: { kind: "brand_search_results", workflowDomain: "brand_directory", workflowDisposition: "awaiting_input" },
+    now: fixedNow,
+  }).workflow
+  const clarification = transitionAiTeamWorkflow({
+    current,
+    prompt: "Which category do you mean?",
+    action: "account_request",
+    executionStatus: "succeeded",
+    metadata: { kind: "manager_action_clarification", workflowDomain: "brand_directory", workflowDisposition: "awaiting_input" },
+    now: new Date(fixedNow.getTime() + 1000),
+  })
+  assert.equal(clarification.transition, "awaiting_input->awaiting_input")
+  assert.equal(clarification.workflow.taskId, current.taskId)
+  assert.equal(clarification.workflow.domain, "brand_directory")
+  assert.equal(clarification.workflow.status, "awaiting_input")
 })
