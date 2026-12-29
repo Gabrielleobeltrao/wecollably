@@ -177,7 +177,7 @@ test("persisted structured result retrieval is conversation scoped and returns s
   assert.deepEqual(missing, { ok: false, error: "conversation_result_not_found" })
 })
 
-test("LLM-first context preserves complete recent turns and structured result references", () => {
+test("LLM-first context preserves recent turns and compact structured references for detailed retrieval", () => {
   const message = { _id: "result-1", role: "assistant", content: "A saved draft summary", createdAt: new Date(), metadata: { kind: "email_draft_created", workflowTaskId: "task-1", subject: "A subject", body: "The complete generated email body.", pendingAction: { template: { title: "Nested saved title", body: "Nested saved template content." } } } }
   const longContent = "A complete assistant response. ".repeat(100)
   const context = JSON.parse(buildLlmFirstHubContext({
@@ -190,10 +190,13 @@ test("LLM-first context preserves complete recent turns and structured result re
   assert.equal(context.creatorContext.persistentMemory[0].value, "ceramics")
   assert.equal(context.executionContext.availableCapabilities[0].name, "hub_capability_template_request")
   assert.equal(context.conversationContext.previousStructuredResults[0].reference, "result-1")
-  assert.ok(context.conversationContext.previousStructuredResults[0].deliverables.some((item: any) => item.path === "metadata.subject" && item.content === "A subject"))
-  assert.ok(context.conversationContext.previousStructuredResults[0].deliverables.some((item: any) => item.path === "metadata.body" && item.content === "The complete generated email body."))
-  assert.ok(context.conversationContext.previousStructuredResults[0].deliverables.some((item: any) => item.path === "metadata.pendingAction.template.title" && item.content === "Nested saved title"))
-  assert.ok(context.conversationContext.previousStructuredResults[0].deliverables.some((item: any) => item.path === "metadata.pendingAction.template.body" && item.content === "Nested saved template content."))
+  assert.deepEqual(context.conversationContext.previousStructuredResults[0].collections, [])
+  assert.equal(Object.hasOwn(context.conversationContext.previousStructuredResults[0], "deliverables"), false)
+  const resultTool = createPersistedConversationResultTool({ _id: "chat-1", userId: "creator-1", messages: [message] }, "creator-1")
+  return (resultTool.execute as any)({ reference: "result-1" }).then((result: any) => {
+    assert.equal(result.metadata.body, "The complete generated email body.")
+    assert.equal(result.metadata.pendingAction.template.title, "Nested saved title")
+  })
 })
 
 test("plain Hub-generated content is addressable as a persisted conversation result", () => {
@@ -201,10 +204,14 @@ test("plain Hub-generated content is addressable as a persisted conversation res
   const context = JSON.parse(buildLlmFirstHubContext({ prompt: "Make that a reusable template", conversation: { messages }, creatorMemory: [], platformKnowledge: [], scopeGuardReason: "" }))
   assert.equal(context.conversationContext.previousStructuredResults[0].reference, "assistant-content-1")
   assert.equal(context.conversationContext.previousStructuredResults[0].kind, "conversation_output")
-  assert.equal(context.conversationContext.previousStructuredResults[0].deliverables[0].content, messages[0].content)
-  const tool = createPersistedConversationResultTool({ messages })
+  assert.equal(Object.hasOwn(context.conversationContext.previousStructuredResults[0], "deliverables"), false)
+  const tool = createPersistedConversationResultTool({ _id: "chat-1", userId: "creator-1", messages }, "creator-1")
   assert.equal((tool.execute as any) instanceof Function, true)
-  return tool.execute({ reference: "assistant-content-1" }).then((result: any) => assert.equal(result.text, messages[0].content))
+  return tool.execute({ reference: "assistant-content-1" }).then((result: any) => {
+    assert.equal(result.text, messages[0].content)
+    const foreignScopeTool = createPersistedConversationResultTool({ _id: "chat-2", userId: "creator-2", messages }, "creator-1")
+    return foreignScopeTool.execute({ reference: "assistant-content-1" }).then((foreign: any) => assert.deepEqual(foreign, { ok: false, error: "result_scope_mismatch" }))
+  })
 })
 
 test("Hub has one versioned Creator Manager identity and separates permanent grounding from live context", () => {

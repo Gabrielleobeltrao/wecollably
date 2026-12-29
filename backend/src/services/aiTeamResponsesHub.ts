@@ -147,6 +147,11 @@ export function summarizeCapabilityArguments(args: Record<string, unknown>): Rec
     fieldTypes[key] = typeof args[key]
     if (["number", "boolean"].includes(typeof args[key])) summary[key] = args[key]
   }
+  if (Object.prototype.hasOwnProperty.call(args, "sourceResultReference")) summary.sourceResultReferencePresent = Boolean(String(args.sourceResultReference || ""))
+  if (Object.prototype.hasOwnProperty.call(args, "sourceResultSelection")) summary.sourceResultSelection = String(args.sourceResultSelection || "").slice(0, 20)
+  if (Object.prototype.hasOwnProperty.call(args, "sourceResultCollection")) summary.sourceResultCollection = String(args.sourceResultCollection || "").slice(0, 80)
+  if (Array.isArray(args.sourceResultIndexes)) summary.sourceResultIndexCount = args.sourceResultIndexes.length
+  if (Array.isArray(args.sourceResultItemIds)) summary.sourceResultItemIdCount = args.sourceResultItemIds.length
   const inboxFields = ["inboxOperation", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo"]
   for (const key of inboxFields) {
     if (!Object.prototype.hasOwnProperty.call(args, key)) continue

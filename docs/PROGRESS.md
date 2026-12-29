@@ -253,3 +253,10 @@ Release note: no deployment or commit has been made. The backend suite passed; p
 - Context is grouped into creator, platform, conversation, and execution payloads; identity is the fifth component in the system prompt. Dynamic creator memory, retrieved knowledge, task/results/scope, and available capability names remain separated; full deferred schemas stay on native tool search.
 - Account profile details are not copied by default; an authorized account capability is the source when relevant. Registry inspection found no Hub capability named Creator Planner, so the prompt records that limit instead of inventing a feature.
 - Backend build passed and the focused context/Manager tests passed **29/29**. No live API calls, production data, commit, push, or deploy.
+
+## Typed conversation result references (2026-12-29)
+
+- Working branch: `developer`, based on `985a29d`. Capabilities now accept exact persisted-result references with explicit whole-result, all-items, index, or ID selection. Registry contracts declare compatible result kinds and collection fields; the resolver rejects cross-owner, missing, mismatched-type, and fabricated selections.
+- Context includes compact collection counts/indexes/IDs; detailed rows and generated content are retrieved only when needed through the scoped result tool. Selected brand search/recommendation results bind to existing draft/outreach paths; an explicit batch saves unsent pitch drafts. Inbox results can return to Hub analysis, and template/pitch content references populate existing handlers.
+- Email body format: a shared formatter distinguishes plain Pitch Writer copy from sanitized HTML templates when moving content into drafts, template saves, and individual/batch outreach. This prevents HTML tags from being displayed as literal text and preserves safe markup across the existing flow.
+- Validation: backend build passed; focused resolver/Hub/Registry/workflow and pending-outreach regression tests passed **67/67**; frontend build passed under Node 20.20.2. Existing Vite chunk/import warnings remain. No live provider call, production data access, commit, push, merge, or deploy.
