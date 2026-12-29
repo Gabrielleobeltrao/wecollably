@@ -1,5 +1,12 @@
 # Progresso e checkpoints
 
+## Consolidação Hub — deploy pendente (2026-12-29)
+
+- Commit consolidado `50994fc` e correção da identificação Coolify `12a7443` foram enviados para `development` e `main`; rollback preservado em `rollback-before-session-consolidation-2026-12-28` (`a39c0be`).
+- Testes backend 163/163 e builds backend/frontend passaram. Lint global do frontend reporta 532 erros distribuídos pelo repositório; nos trechos de interface alterados, os erros reportados estão fora das linhas novas.
+- O push não atualizou `/health/runtime`: continua `status=ok`, `runtimeId=44f655ab-e1cb-49db-812c-ffc856af3804`, `commitSha=unknown`, `architectureVersion=llm-first-v1`. Não declarar deploy concluído.
+- Bloqueio: painel/browser Coolify indisponível nesta sessão e não há CLI/token de deploy no ambiente. Próximo passo é implantar `main` em Coolify e confirmar `commitSha=12a7443` no endpoint.
+
 ## Nomes curtos e valores de perfil reaproveitados (2026-12-28)
 
 - `tokenize` agora mantém palavras curtas por padrão; chamadas de ranking textual declaram explicitamente o mínimo de 3. A detecção de entidade/send usa tokens completos, e testes cobrem LG, HP, GE e 3M em termos, correspondência exata e IDs anteriores.
