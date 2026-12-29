@@ -42,13 +42,14 @@ test("native tool search loads a deferred tool before its function call", async 
 test("Hub records the effective model, reasoning, token usage, and capability lifecycle per call", async () => {
   const modelCalls: any[] = []
   const capabilityEvents: any[] = []
+  const discoveryEvents: any[] = []
   let requestCount = 0
   const fetchImpl: typeof fetch = async () => {
     requestCount += 1
     return new Response(JSON.stringify(requestCount === 1 ? {
       output: [
         { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: "read" }] },
-        { type: "function_call", name: "read", call_id: "read-1", arguments: "{}" },
+        { type: "function_call", name: "read", call_id: "read-1", arguments: JSON.stringify({ searchTerms: ["mobile brands", "private@creator.test"], brandCategories: "electronics", brandResultLimit: 3 }) },
       ], usage: { input_tokens: 19, output_tokens: 7 },
     } : { output: [{ type: "message", content: [{ type: "output_text", text: "Read completed." }] }], usage: { input_tokens: 11, output_tokens: 5 } }), { status: 200 })
   }
@@ -56,6 +57,7 @@ test("Hub records the effective model, reasoning, token usage, and capability li
     prompt: "Read the result", model: "gpt-6-luna", reasoningEffort: "low", apiKey: "test-key", fetchImpl,
     tools: [{ name: "read", domain: "tasks", description: "Read a result", permission: "conversation.read", deferred: true, parameters: { type: "object", properties: {}, required: [], additionalProperties: false }, execute: async () => ({ ok: true }) }],
     onModelCall: (event) => modelCalls.push(event), onCapabilityEvent: (event) => capabilityEvents.push(event),
+    onToolDiscovery: (event) => discoveryEvents.push(event),
   })
   assert.equal(result.toolCalls, 1)
   assert.equal(modelCalls.length, 2)
@@ -64,6 +66,12 @@ test("Hub records the effective model, reasoning, token usage, and capability li
   assert.equal(modelCalls[0].inputTokens, 19)
   assert.equal(modelCalls[1].inputTokens, 11)
   assert.deepEqual(capabilityEvents.map((event) => event.status), ["started", "succeeded"])
+  assert.deepEqual(discoveryEvents[0].toolNames, ["read"])
+  assert.deepEqual(capabilityEvents[0].argumentSummary.providedKeys, ["brandCategories", "brandResultLimit", "searchTerms"])
+  assert.deepEqual(capabilityEvents[0].argumentSummary.searchTerms, ["mobile brands", "[email redacted]"])
+  assert.deepEqual(capabilityEvents[0].argumentSummary.brandCategories, [])
+  assert.equal(capabilityEvents[0].argumentSummary.fieldTypes.brandCategories, "string")
+  assert.deepEqual(capabilityEvents[0].argumentSummary.invalidFields, ["brandCategories"])
 })
 
 test("repeated identical calls do not execute twice", async () => {

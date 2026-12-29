@@ -28,7 +28,8 @@ export type ResponsesHubInput = {
   reasoningEffort?: string
   instructions?: string
   onModelCall?(event: { callIndex: number; model: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string }): void
-  onCapabilityEvent?(event: { capability: string; action?: string; workflowId?: string | null; status: "started" | "succeeded" | "failed"; durationMs?: number; evidenceToolNames?: string[] }): void
+  onCapabilityEvent?(event: { capability: string; action?: string; workflowId?: string | null; status: "started" | "succeeded" | "failed"; durationMs?: number; evidenceToolNames?: string[]; argumentSummary?: Record<string, unknown> }): void
+  onToolDiscovery?(event: { callIndex: number; toolNames: string[] }): void
 }
 
 const TOOL_SEARCH = {
@@ -61,6 +62,32 @@ function discoveredNames(items: any[]): string[] {
     if (item?.type === "function" && typeof item.name === "string") return [item.name]
     return Array.isArray(item?.tools) ? discoveredNames(item.tools) : []
   })
+}
+
+function summarizeCapabilityArguments(args: Record<string, unknown>): Record<string, unknown> {
+  const summary: Record<string, unknown> = { providedKeys: Object.keys(args).sort().slice(0, 32) }
+  const fieldTypes: Record<string, string> = {}
+  for (const key of ["searchTerms", "brandCategories"]) {
+    if (!Object.prototype.hasOwnProperty.call(args, key)) continue
+    fieldTypes[key] = Array.isArray(args[key]) ? "array" : typeof args[key]
+    const values = Array.isArray(args[key]) ? args[key] as unknown[] : []
+    summary[key] = values.slice(0, 8).map((item) => String(item || "")
+      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email redacted]")
+      .replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 100))
+  }
+  for (const key of ["brandResultLimit", "excludePreviouslyContacted", "usePreviousBrandResults"]) {
+    if (!Object.prototype.hasOwnProperty.call(args, key)) continue
+    fieldTypes[key] = typeof args[key]
+    if (["number", "boolean"].includes(typeof args[key])) summary[key] = args[key]
+  }
+  if (Object.keys(fieldTypes).length) summary.fieldTypes = fieldTypes
+  const invalidFields = Object.entries(fieldTypes).filter(([key, type]) =>
+    (["searchTerms", "brandCategories"].includes(key) && type !== "array")
+    || (key === "brandResultLimit" && type !== "number")
+    || (["excludePreviouslyContacted", "usePreviousBrandResults"].includes(key) && type !== "boolean"),
+  ).map(([key]) => key)
+  if (invalidFields.length) summary.invalidFields = invalidFields
+  return summary
 }
 
 function responseText(data: any): string {
@@ -139,7 +166,9 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
     const output = Array.isArray(data?.output) ? data.output : []
     for (const item of output) {
       if (item?.type === "tool_search_output" && item?.execution === "server" && item?.status === "completed") {
-        for (const name of discoveredNames(Array.isArray(item.tools) ? item.tools : [])) if (available.has(name)) discovered.add(name)
+        const names = discoveredNames(Array.isArray(item.tools) ? item.tools : []).filter((name) => available.has(name))
+        for (const name of names) discovered.add(name)
+        if (names.length) input.onToolDiscovery?.({ callIndex, toolNames: [...new Set(names)].slice(0, 32) })
       }
     }
     const calls = output.filter((item: any) => item?.type === "function_call")
@@ -171,12 +200,13 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
       toolCalls += 1
       let executionResult: unknown
       const capabilityStartedAt = Date.now()
-      input.onCapabilityEvent?.({ capability: name, action: tool.routeAction, workflowId: tool.workflowId, status: "started" })
+      const argumentSummary = summarizeCapabilityArguments(args)
+      input.onCapabilityEvent?.({ capability: name, action: tool.routeAction, workflowId: tool.workflowId, status: "started", argumentSummary })
       try {
         executionResult = await tool.execute(args)
         const envelope = executionResult && typeof executionResult === "object" ? executionResult as any : null
         const evidence = envelope?.__hubCreatorResult && typeof envelope.__hubCreatorResult === "object" ? envelope.__hubCreatorResult : envelope
-        input.onCapabilityEvent?.({ capability: name, action: tool.routeAction, workflowId: tool.workflowId, status: evidence?.ok === false || evidence?.disposition === "failed" || evidence?.disposition === "blocked" ? "failed" : "succeeded", durationMs: Date.now() - capabilityStartedAt, evidenceToolNames: Array.isArray(evidence?.evidenceSteps) ? evidence.evidenceSteps.map((step: any) => String(step?.toolName || "")).filter(Boolean).slice(0, 8) : [] })
+        input.onCapabilityEvent?.({ capability: name, action: tool.routeAction, workflowId: tool.workflowId, status: evidence?.ok === false || evidence?.disposition === "failed" || evidence?.disposition === "blocked" ? "failed" : "succeeded", durationMs: Date.now() - capabilityStartedAt, evidenceToolNames: Array.isArray(evidence?.evidenceSteps) ? evidence.evidenceSteps.map((step: any) => String(step?.toolName || "")).filter(Boolean).slice(0, 8) : [], argumentSummary })
       }
       catch {
         input.onCapabilityEvent?.({ capability: name, action: tool.routeAction, workflowId: tool.workflowId, status: "failed", durationMs: Date.now() - capabilityStartedAt })

@@ -21,9 +21,19 @@ test("a side question during a pending outreach conversation does not consume or
   }), { hasActiveTask: true, hasPendingInteraction: true })
 
   assert.equal(result.action, "recommend_brands")
-  assert.equal(result.workflowTaskDecision, "start_new")
+  assert.equal(result.workflowTaskDecision, "continue_current")
   assert.equal(result.workflowResumeTaskId, "")
   assert.notEqual(result.action, "send_brand_email")
+})
+
+test("a conversational turn keeps the pending operation checkpoint available", () => {
+  const result = applyHubConversationalPolicy(plan({
+    turnIntent: "conversation", action: "answer", workflowTaskDecision: "start_new",
+  }), { hasActiveTask: true, hasPendingInteraction: true })
+
+  assert.equal(result.action, "answer")
+  assert.equal(result.workflowTaskDecision, "continue_current")
+  assert.equal(result.workflowResumeTaskId, "")
 })
 
 test("a question or opinion misrouted as send is answered without dispatch", () => {
@@ -32,7 +42,7 @@ test("a question or opinion misrouted as send is answered without dispatch", () 
   }), { hasActiveTask: true, hasPendingInteraction: true })
 
   assert.equal(result.action, "answer")
-  assert.equal(result.workflowTaskDecision, "start_new")
+  assert.equal(result.workflowTaskDecision, "continue_current")
   assert.equal(result.conversationRecoveryRequired, true)
 })
 
@@ -90,7 +100,7 @@ test("a query mislabeled as an operation is recovered as an answer to the origin
   })
   const recoveredRoute = applyHubConversationalPolicy(rawModelClassification, { hasActiveTask: true, hasPendingInteraction: true })
   assert.equal(recoveredRoute.action, "answer")
-  assert.equal(recoveredRoute.workflowTaskDecision, "start_new")
+  assert.equal(recoveredRoute.workflowTaskDecision, "continue_current")
   assert.equal(recoveredRoute.conversationRecoveryRequired, true)
   assert.equal(recoveredRoute.response, "Vou enviar um e-mail para essas marcas.", "the manager must replace this unsafe text through conversational recovery")
 

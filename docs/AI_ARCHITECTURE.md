@@ -4,7 +4,7 @@
 
 As rotas do AI Team ficam em `backend/src/routes/aiTeam.routes.ts`; `aiTeam.controller.ts` valida a requisição, carrega a conversa e as configurações, executa o Responses Hub e persiste a resposta e a transição da tarefa. `aiTeamManager.ts` monta o contexto do Hub e adapta suas function calls aos handlers de domínio existentes. Serviços especializados continuam responsáveis por inbox, outreach, templates, perfil, automações e demais operações.
 
-O Responses Hub é o único orquestrador conversacional e retorna function calls com uma ação e decisão de tarefa (`continue_current`, `start_new`, `resume_paused` ou `none`). No fluxo de outreach com pergunta ou escolha pendente, o Hub decide se a mensagem continua aquela interação ou inicia outro turno; o handler valida a interação server-owned antes de continuar. Cancelamento explícito e escolhas estruturadas da interface continuam resolvidos por handlers determinísticos.
+O Responses Hub é o único orquestrador conversacional e retorna function calls com uma ação e decisão de tarefa (`continue_current`, `start_new`, `resume_paused` ou `none`). Uma classificação como conversa ou consulta não encerra nem substitui, sozinha, uma tarefa ativa: o checkpoint fica disponível enquanto o Hub interpreta a relação com a pergunta pendente e o objetivo anterior. O handler valida a interação server-owned antes de continuar. Cancelamento explícito e escolhas estruturadas da interface continuam resolvidos por handlers determinísticos.
 
 ## Arquitetura compartilhada em cinco camadas
 
@@ -42,7 +42,7 @@ Não trate a primeira proteção como uma idempotência universal para cada ferr
 
 ## Intenção conversacional por turno
 
-O Responses Hub classifica a mensagem atual em `conversation`, `query`, `execute` ou `pending_reply` nos argumentos da function call selecionada. Essa classificação é independente do estado operacional persistido: `activeWorkflow`, histórico, perfil e memória contextualizam a interpretação, mas não transformam uma pergunta nova em continuação nem concedem autorização.
+O Responses Hub classifica a mensagem atual em `conversation`, `query`, `execute` ou `pending_reply` nos argumentos da function call selecionada. A classificação não concede autorização nem encerra uma tarefa ativa. O Hub pode manter o checkpoint e tratar uma pergunta, resposta ou busca antes de retomá-la; handlers e engine continuam validando tarefa, permissões e confirmação no dispatch.
 
 `aiTeamConversationPolicy.ts` aplica a fronteira antes do dispatch. Conversa livre só pode resultar em resposta; consulta permite respostas e rotas de leitura/busca/recomendação; mutações e envios precisam de intenção de execução; resposta pendente só continua quando há interação server-owned válida e o Hub associou o turno a ela. Um tópico paralelo começa como turno/tarefa independente e preserva a tarefa anterior pausada. Os handlers continuam verificando permissão, confirmação, elegibilidade e idempotência.
 
@@ -224,5 +224,6 @@ Validação desta revisão: build do backend passou; regressões focadas de Engi
 ## Observabilidade e referências a conteúdo (2026-12-28)
 
 - `/health/runtime` expõe commit SHA, ID da instância/runtime e versão LLM-first, sem configuração sensível. Execuções persistem esses identificadores e registram chamadas de modelo, medidas estimadas dos segmentos de contexto, eventos de capability e nomes de recibos reais; prompts e argumentos não são registrados nesses eventos.
+- Busca e recomendação aceitam critérios em linguagem natural independentemente das tags canônicas e do perfil salvo. Se não houver critérios nem sinais do perfil, a recomendação pode usar a busca ampla de marcas visíveis e elegíveis, identificando que não foi personalizada pelo perfil. Telemetria registra nomes de ferramentas descobertas e chaves/valores de busca sanitizados, distinguindo argumento ausente de lista vazia ou inválida.
 - Resultados estruturados recentes incluem o conteúdo gerado que o Hub pode reutilizar como entrada de uma capability. A identidade de email deixa de interceptar mensagens que apenas mencionam um endereço dentro de outra solicitação. Aplicar uma bio reaproveitada continua vinculado ao draft exato e à confirmação pendente da mesma conversa/tarefa.
 - A resposta do chat renderiza o subconjunto Markdown seguro em vez de exibir os delimitadores como texto.

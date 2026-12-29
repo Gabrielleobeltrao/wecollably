@@ -1264,7 +1264,7 @@ const MANAGER_PLAN_SCHEMA = {
 const MANAGER_ACTION_ARGUMENTS: Record<ManagerAction, readonly string[]> = {
   answer: [], clarify: [], unsupported: [],
   find_brands: ["searchTerms", "brandCategories", "brandName", "brandNames", "brandOutreachGoal", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults"],
-  recommend_brands: ["brandCategories", "excludePreviouslyContacted", "brandResultLimit"],
+  recommend_brands: ["searchTerms", "brandCategories", "excludePreviouslyContacted", "brandResultLimit"],
   search_inbox: ["inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName"],
   inbox_request: ["inboxOperation", "inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName", "inboxSubject", "inboxBody", "inboxReplyGoal", "inboxSendNow"],
   draft_brand_pitch: ["brandName", "brandNames", "brandCategories", "searchTerms", "brandOutreachGoal", "pitchSubject", "pitchBody", "requestedContentLanguage", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults"],
@@ -1480,6 +1480,24 @@ function normalizeBrandSearchTerms(terms: string[], excludingContacted = false) 
     "contato", "contatos", "contatei", "contatar", "contatado", "contatada", "entrei", "falei", "falar", "conversei", "conversamos", "conversado", "enviado", "enviei", "mandei", "mandar", "enviar", "email", "emails", "mensagem", "mensagens", "nunca", "nao", "ainda", "antes", "plataforma", "pela", "meu", "minha", "com", "que", "sem", "para", "nas", "nos", "das", "dos", "colab",
   ])
   return [...new Set(bounded.flatMap((term) => tokenize(term)).filter((word) => !outreachIntentWords.has(word)))].slice(0, 8)
+}
+
+/** Keep natural-language search criteria distinct from canonical directory
+ * tags. Unmatched category names remain valid semantic query terms. */
+export function buildSemanticBrandSearchTerms(input: {
+  searchTerms?: unknown
+  unresolvedCategoryTerms?: unknown
+  currentRequest?: unknown
+  useCurrentRequestFallback?: boolean
+}) {
+  const requested = [
+    ...(Array.isArray(input.searchTerms) ? input.searchTerms : []),
+    ...(Array.isArray(input.unresolvedCategoryTerms) ? input.unresolvedCategoryTerms : []),
+  ].map((term) => String(term || "").trim()).filter(Boolean)
+  const normalized = normalizeBrandSearchTerms(requested, false)
+  if (normalized.length || !input.useCurrentRequestFallback) return normalized
+  const currentRequest = String(input.currentRequest || "").trim()
+  return currentRequest ? normalizeBrandSearchTerms([currentRequest], false) : []
 }
 
 function normalizeBrandCategory(value: unknown) {
@@ -3781,7 +3799,8 @@ type ResponsesHubTurnDependencies = {
   modelOverride?: string
   reasoningEffortOverride?: string
   onModelCall?: (event: { callIndex: number; model: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string }) => void
-  onCapabilityEvent?: (event: { capability: string; action?: string; workflowId?: string | null; status: "started" | "succeeded" | "failed"; durationMs?: number; evidenceToolNames?: string[] }) => void
+  onCapabilityEvent?: (event: { capability: string; action?: string; workflowId?: string | null; status: "started" | "succeeded" | "failed"; durationMs?: number; evidenceToolNames?: string[]; argumentSummary?: Record<string, unknown> }) => void
+  onToolDiscovery?: (event: { callIndex: number; toolNames: string[] }) => void
   executeRoute?: (action: ManagerAction, args: Record<string, unknown>, workflowId: string | null) => Promise<unknown>
 }
 
@@ -4125,6 +4144,7 @@ async function createResponsesManagerRoute(input: {
   executeRoute?: ResponsesHubTurnDependencies["executeRoute"]
   onModelCall?: ResponsesHubTurnDependencies["onModelCall"]
   onCapabilityEvent?: ResponsesHubTurnDependencies["onCapabilityEvent"]
+  onToolDiscovery?: ResponsesHubTurnDependencies["onToolDiscovery"]
 }) {
   const apiKey = process.env.OPENAI_API_KEY
   if (!apiKey) throw new AiTeamError("ai_not_configured", 503)
@@ -4133,7 +4153,7 @@ async function createResponsesManagerRoute(input: {
   if (!precheck.allowed) throw new AiTeamError("ai_credits_exhausted", 402, precheck.status)
   const catalogModelConfig = getAiAgentModelConfig("general-manager")
   const modelConfig = { model: input.modelOverride || catalogModelConfig.model, reasoningEffort: input.reasoningEffortOverride || catalogModelConfig.reasoningEffort }
-  const responsesInstructions = `You are the WeCollably Hub and the primary conversational intelligence. Understand the creator's latest message directly from the conversation; do not require or expose an intent, domain, or task classification. Reply naturally in the current message's language. Use a discovered capability only when its data or operation is needed, and use its exact arguments. Read returned receipts and results before deciding whether another capability is useful or a final answer is enough. Never claim an operation succeeded without a successful tool receipt. A tool's availability does not grant permission: respect server checks, user confirmation, task boundaries, account scope, and plan limits. Ask one concrete question only when an indispensable value is missing. Keep requested content language separate from conversation language. Never repeat recipient addresses or other private data in conversation.`
+  const responsesInstructions = `You are the WeCollably Hub and the primary conversational intelligence. Understand the creator's latest message directly from the conversation; do not require or expose an intent, domain, or task classification. Reply naturally in the current message's language. Use a discovered capability only when its data or operation is needed, and use its exact arguments. When a request depends on data that an available search or recommendation capability can retrieve, call that capability before answering; do not promise to search later or claim the data is unavailable without a tool result. Read returned receipts and results before deciding whether another capability is useful or a final answer is enough. Never claim an operation succeeded without a successful tool receipt. A tool's availability does not grant permission: respect server checks, user confirmation, task boundaries, account scope, and plan limits. Ask one concrete question only when an indispensable value is missing. Keep requested content language separate from conversation language. Never repeat recipient addresses or other private data in conversation.`
   const context = buildLlmFirstHubContext({
     prompt: input.prompt, conversation: input.conversation, creatorMemory: input.creatorMemory,
     platformKnowledge: input.platformKnowledge, scopeGuardReason: input.scopeGuardReason,
@@ -4155,6 +4175,7 @@ async function createResponsesManagerRoute(input: {
       maxOutputTokens: input.maxCompletionTokens,
       onModelCall: input.onModelCall,
       onCapabilityEvent: input.onCapabilityEvent,
+      onToolDiscovery: input.onToolDiscovery,
     })
   } catch (error: any) {
     const state = error?.hubState
@@ -4281,7 +4302,7 @@ export async function createResponsesHubTurn(user: any, prompt: string, conversa
   const taskContext = [prompt, liveWorkflow?.objective].filter(Boolean).join(" ")
   const creatorMemory = dependencies.creatorMemory || await getCreatorMemoryContext(userIdOf(user), 12, taskContext)
   const runHubTurn = async (compact: boolean, maxCompletionTokens: number) => {
-    const response = await createResponsesManagerRoute({ user, prompt, conversation, settings, selectedBrandAvailable, selectedTemplateAvailable, selectedInboxConversationAvailable, platformKnowledge, creatorMemory, scopeGuardReason, compact, maxCompletionTokens, fetchImpl: dependencies.responsesFetch, skipUsageCharge: dependencies.skipResponsesUsageCharge, modelOverride: dependencies.modelOverride, reasoningEffortOverride: dependencies.reasoningEffortOverride, executeRoute: dependencies.executeRoute, onModelCall: dependencies.onModelCall, onCapabilityEvent: dependencies.onCapabilityEvent })
+    const response = await createResponsesManagerRoute({ user, prompt, conversation, settings, selectedBrandAvailable, selectedTemplateAvailable, selectedInboxConversationAvailable, platformKnowledge, creatorMemory, scopeGuardReason, compact, maxCompletionTokens, fetchImpl: dependencies.responsesFetch, skipUsageCharge: dependencies.skipResponsesUsageCharge, modelOverride: dependencies.modelOverride, reasoningEffortOverride: dependencies.reasoningEffortOverride, executeRoute: dependencies.executeRoute, onModelCall: dependencies.onModelCall, onCapabilityEvent: dependencies.onCapabilityEvent, onToolDiscovery: dependencies.onToolDiscovery })
     try {
       const authoritativeTaskMemory = liveWorkflow ? aiTeamWorkflowMemory(liveWorkflow, conversation?.hubTaskMemory) : null
       const normalized = normalizeResponsesHubRouteOutput(response.value, authoritativeTaskMemory as HubTaskMemory | null)
@@ -5878,33 +5899,45 @@ export async function findBrandsForCreator({ user, searchTerms, brandCategories 
 
 /** Shared profile-led Brand Discovery ranking for scheduled and interactive
  * recommendations. Directory search remains a separate query-match workflow. */
-export async function recommendBrandsForCreator({ user, profile, brandCategories = [], excludePreviouslyContacted = true, limit = 5, execution }: {
+export async function recommendBrandsForCreator({ user, profile, searchTerms: requestedSearchTerms = [], brandCategories = [], excludePreviouslyContacted = true, limit = 5, execution }: {
   user: any
   profile?: any
+  searchTerms?: string[]
   brandCategories?: string[]
   excludePreviouslyContacted?: boolean
   limit?: number
   execution: any
-}) {
+}, dependencies: {
+  findBrands?: typeof findBrandsForCreator
+  getBrandIntelligenceRows?: typeof getBrandIntelligenceRows
+} = {}) {
+  const findBrands = dependencies.findBrands || findBrandsForCreator
+  const getIntelligenceRows = dependencies.getBrandIntelligenceRows || getBrandIntelligenceRows
   const creatorProfile = profile || user?.creatorProfile || {}
-  const searchTerms = [creatorProfile.niche, creatorProfile.bio, creatorProfile.contentStyle]
-    .filter(Boolean).map((value) => String(value).slice(0, 600))
+  const searchTerms = [...new Set([
+    ...[creatorProfile.niche, creatorProfile.bio, creatorProfile.contentStyle].filter(Boolean).map((value) => String(value).slice(0, 600)),
+    ...requestedSearchTerms.map((value) => String(value || "").trim().slice(0, 600)).filter(Boolean),
+  ])].slice(0, 8)
   const categories = [...new Set(brandCategories.map((value) => String(value || "").trim()).filter(Boolean))].slice(0, 8)
   const byId = new Map<string, any>()
   if (categories.length) {
-    const categoryMatches = await findBrandsForCreator({ user, searchTerms: [], brandCategories: categories, excludePreviouslyContacted, limit: 0, execution })
+    const categoryMatches = await findBrands({ user, searchTerms: [], brandCategories: categories, excludePreviouslyContacted, limit: 0, execution })
     for (const brand of categoryMatches) byId.set(brand.id, brand)
   }
   if (searchTerms.length) {
-    const profileMatches = await findBrandsForCreator({ user, searchTerms, excludePreviouslyContacted, limit: 0, execution })
+    const profileMatches = await findBrands({ user, searchTerms, excludePreviouslyContacted, limit: 0, execution })
     for (const brand of profileMatches) {
       const existing = byId.get(brand.id)
       byId.set(brand.id, existing ? { ...existing, matchedTerms: [...new Set([...(existing.matchedTerms || []), ...(brand.matchedTerms || [])])] } : brand)
     }
   }
+  if (!categories.length && !searchTerms.length) {
+    const broadMatches = await findBrands({ user, searchTerms: [], excludePreviouslyContacted, limit: 0, execution })
+    for (const brand of broadMatches) byId.set(brand.id, brand)
+  }
   const candidates = [...byId.values()]
   if (!candidates.length) return []
-  const intelligenceRows = await getBrandIntelligenceRows()
+  const intelligenceRows = await getIntelligenceRows()
   const intelligenceById = new Map(intelligenceRows.map((row) => [row.id, row]))
   return candidates.map((brand) => {
     const insight = intelligenceById.get(brand.id)
@@ -7583,7 +7616,12 @@ export async function executeCreatorManagerRequest({
       onCapabilityEvent: (event) => {
         const capabilityEvents = [...(execution.capabilityEvents || []), { ...event, at: new Date() }].slice(-32)
         execution.capabilityEvents = capabilityEvents
-        console.info(JSON.stringify({ event: `ai_hub_capability_${event.status}`, executionId: String(execution._id || ""), conversationId: String(conversation?._id || ""), taskId: String(execution.workflowTaskId || conversation?.activeWorkflow?.taskId || "") || null, ...runtimeIdentity, capability: event.capability, action: event.action || null, workflowId: event.workflowId || null, durationMs: event.durationMs ?? null, evidenceToolNames: event.evidenceToolNames || [] }))
+        console.info(JSON.stringify({ event: `ai_hub_capability_${event.status}`, executionId: String(execution._id || ""), conversationId: String(conversation?._id || ""), taskId: String(execution.workflowTaskId || conversation?.activeWorkflow?.taskId || "") || null, ...runtimeIdentity, capability: event.capability, action: event.action || null, workflowId: event.workflowId || null, durationMs: event.durationMs ?? null, evidenceToolNames: event.evidenceToolNames || [], argumentSummary: event.argumentSummary || null }))
+      },
+      onToolDiscovery: (event) => {
+        const toolDiscoveryEvents = [...(execution.toolDiscoveryEvents || []), { ...event, at: new Date() }].slice(-32)
+        execution.toolDiscoveryEvents = toolDiscoveryEvents
+        console.info(JSON.stringify({ event: "ai_hub_tool_discovery", executionId: String(execution._id || ""), conversationId: String(conversation?._id || ""), taskId: String(execution.workflowTaskId || conversation?.activeWorkflow?.taskId || "") || null, ...runtimeIdentity, callIndex: event.callIndex, toolNames: event.toolNames.slice(0, 32) }))
       },
       executeRoute: async (action, args, workflowId) => {
         const normalized = normalizeResponsesHubRouteOutput({
@@ -8010,16 +8048,21 @@ export async function executeCreatorManagerRequest({
     }
     const excludePreviouslyContacted = plan.excludePreviouslyContacted === true
     const brandCategories = await resolveBrandCategories(plan.brandCategories, prompt)
-    if (hasBrandCategoryCue(prompt) && !brandCategories.length) {
+    const searchTerms = buildSemanticBrandSearchTerms({
+      searchTerms: plan.searchTerms,
+      unresolvedCategoryTerms: brandCategories.length ? [] : plan.brandCategories,
+      currentRequest: prompt,
+      useCurrentRequestFallback: !hasBrandCategoryCue(prompt),
+    })
+    if (hasBrandCategoryCue(prompt) && !brandCategories.length && !searchTerms.length) {
       const text = plan.responseLanguage === "pt"
-        ? "Não encontrei uma tag de categoria existente com esse nome. Confira as categorias salvas nas marcas e tente novamente."
-        : "I couldn’t find an existing brand category tag with that name. Check the saved brand categories and try again."
+        ? "Não consegui identificar os critérios da categoria. Você pode descrevê-la em linguagem natural ou indicar uma marca, produto ou tipo de parceria?"
+        : "I couldn’t identify the category criteria. Describe them in natural language, or name a brand, product, or collaboration type."
       execution.status = "succeeded"; execution.intent = "find_brands_category_unavailable"
-      execution.resultSummary = "No exact existing brand category tag could be resolved."
+      execution.resultSummary = "Asked for search criteria because neither a semantic query nor a canonical category was provided."
       execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
       return { text, execution, credits: managerPlanResult.credits, metadata: { kind: "manager_action_clarification", field: "category", workflowDisposition: "awaiting_input" } }
     }
-    const searchTerms = normalizeBrandSearchTerms(plan.searchTerms, excludePreviouslyContacted)
     if (!searchTerms.length && !excludePreviouslyContacted && !brandCategories.length) {
       const text = "Which brands, categories, products, or collaboration types should I search for? I need explicit search terms; I won’t infer brand fit from a short profile bio."
       execution.status = "succeeded"; execution.resultSummary = "Asked for explicit directory-search terms; no creator-brand fit was inferred from the profile."
@@ -8110,18 +8153,11 @@ export async function executeCreatorManagerRequest({
     }).lean()
     const categories = await resolveBrandCategories(plan.brandCategories, prompt)
     const profileHasSignals = Boolean(profile?.creatorProfile?.niche || profile?.creatorProfile?.contentStyle || profile?.creatorProfile?.bio)
-    if (!categories.length && !profileHasSignals) {
-      execution.status = "succeeded"
-      execution.resultSummary = "Asked for profile or category information before personalized brand discovery; no directory search ran."
-      execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
-      return {
-        text: plan.responseLanguage === "pt"
-          ? "Para recomendar marcas com mais precisão, preciso de um nicho ou estilo de conteúdo no seu perfil. Você também pode indicar categorias específicas."
-          : "To recommend relevant brands, I need a niche or content style in your profile. You can also name specific categories.",
-        execution, credits: managerPlanResult.credits,
-        metadata: { kind: "manager_action_clarification", field: "creator_profile_or_categories", workflowDisposition: "awaiting_input" },
-      }
-    }
+    const searchTerms = buildSemanticBrandSearchTerms({
+      searchTerms: plan.searchTerms,
+      unresolvedCategoryTerms: categories.length ? [] : plan.brandCategories,
+      useCurrentRequestFallback: false,
+    })
     type RecommendationState = { results: any[] }
     const recommendationTool: AiTeamTypedTool<RecommendationState, any[]> = {
       name: "recommend_profile_matched_brands",
@@ -8131,6 +8167,7 @@ export async function executeCreatorManagerRequest({
         state.results = await recommendBrandsForCreator({
           user: activePlanUser,
           profile: profile?.creatorProfile || {},
+          searchTerms,
           brandCategories: categories,
           excludePreviouslyContacted: plan.excludePreviouslyContacted !== false,
           limit: plan.brandResultLimit || 5,
@@ -8150,27 +8187,44 @@ export async function executeCreatorManagerRequest({
     if (workflow.disposition !== "needs_input") throw new AiTeamError("brand_recommendation_workflow_failed", 502)
     const results = (workflow.steps[0]?.value as any[]) || []
     const language = plan.responseLanguage === "pt" ? "pt" : "en"
+    const hasConversationCriteria = searchTerms.length > 0 || categories.length > 0
+    const recommendationBasis = profileHasSignals
+      ? hasConversationCriteria ? "profile_and_criteria" : "profile"
+      : hasConversationCriteria ? "conversation_criteria" : "broad_directory"
     const text = results.length
-      ? language === "pt"
-        ? `Encontrei ${results.length} marca${results.length === 1 ? "" : "s"} que combina${results.length === 1 ? "" : "m"} com seu perfil e tem${results.length === 1 ? "" : " contatos"} elegíveis. Estas são recomendações para você revisar; nenhum e-mail foi preparado ou enviado.`
-        : `I found ${results.length} brand${results.length === 1 ? "" : "s"} that match your profile and have eligible contacts. These are suggestions for you to review; no email was prepared or sent.`
+      ? profileHasSignals
+        ? hasConversationCriteria
+          ? language === "pt"
+            ? `Encontrei ${results.length} marca${results.length === 1 ? "" : "s"} que combinam com seu perfil e os critérios informados, com contatos elegíveis. Revise as recomendações; nenhum e-mail foi preparado ou enviado.`
+            : `I found ${results.length} brands matching your profile and the criteria you provided, with eligible contacts. Review the suggestions; no email was prepared or sent.`
+          : language === "pt"
+            ? `Encontrei ${results.length} marca${results.length === 1 ? "" : "s"} com contatos elegíveis para o seu perfil. Revise as recomendações; nenhum e-mail foi preparado ou enviado.`
+            : `I found ${results.length} eligible brands for your profile. Review the suggestions; no email was prepared or sent.`
+        : language === "pt"
+          ? hasConversationCriteria
+            ? `Encontrei ${results.length} marca${results.length === 1 ? "" : "s"} ${results.length === 1 ? "elegível" : "elegíveis"} com base nos critérios desta conversa. Como seu perfil não tem sinais suficientes, estas opções não são personalizadas pelo perfil. Nenhum e-mail foi preparado ou enviado.`
+            : `Encontrei ${results.length} marca${results.length === 1 ? "" : "s"} ${results.length === 1 ? "elegível" : "elegíveis"} em uma busca ampla do diretório. Como não havia critérios na conversa nem sinais suficientes no perfil, estas opções não são personalizadas. Nenhum e-mail foi preparado ou enviado.`
+          : hasConversationCriteria
+            ? `I found ${results.length} eligible brands based on this conversation's criteria. Your profile lacks enough signals, so these options are not personalized to your profile. No email was prepared or sent.`
+            : `I found ${results.length} eligible brands in a broad directory search. Without conversation criteria or profile signals, these suggestions are not personalized. No email was prepared or sent.`
       : language === "pt"
-        ? "Não encontrei marcas visíveis com contatos elegíveis que combinem com o perfil e as categorias informadas. Você pode atualizar o perfil ou tentar outras categorias."
-        : "I couldn’t find visible brands with eligible contacts matching the profile and categories provided. You can update your profile or try other categories."
+        ? "Pesquisei o diretório, mas não encontrei marcas visíveis com contatos elegíveis para esses critérios. Tente critérios mais amplos ou adicione informações ao perfil para recomendações personalizadas."
+        : "I searched the directory but found no visible brands with eligible contacts for those criteria. Try broader criteria or add profile details for profile-based recommendations."
     execution.steps.push({
       agentId: "brand-intelligence-manager", agentName: "Brand Recommendation Workflow", kind: "tool", toolName: "recommend_profile_matched_brands", status: "succeeded",
       promptSummary: "Rank visible, eligible brands against this creator's saved profile and the available Brand Intelligence signals.",
-      outputSummary: `Completed profile-matched brand discovery and returned ${results.length} reviewable recommendation(s). No outreach was prepared or sent.`,
+      outputSummary: `Completed brand recommendation search using ${recommendationBasis} and returned ${results.length} reviewable result(s). No outreach was prepared or sent.`,
       durationMs: 0,
     })
     execution.status = "succeeded"
-    execution.resultSummary = `Used profile fit and Brand Intelligence to return ${results.length} personalized brand recommendations; no outreach was prepared or sent.`
+    execution.resultSummary = `Searched eligible visible brands using ${recommendationBasis} and returned ${results.length} reviewable result(s); no outreach was prepared or sent.`
     execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
     return {
       text, execution, credits: managerPlanResult.credits,
       metadata: {
         kind: "brand_search_results",
         recommendationMode: true,
+        recommendationBasis,
         workflowDisposition: "awaiting_input",
         workflowTaskId: String(conversation?.activeWorkflow?.taskId || "").slice(0, 48) || undefined,
         brands: results.slice(0, 10),

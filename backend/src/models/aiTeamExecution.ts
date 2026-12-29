@@ -58,6 +58,7 @@ const AiTeamExecutionSchema = new Schema({
   modelCalls: { type: [Schema.Types.Mixed], default: [] },
   contextMetrics: { type: Schema.Types.Mixed, default: null },
   capabilityEvents: { type: [Schema.Types.Mixed], default: [] },
+  toolDiscoveryEvents: { type: [Schema.Types.Mixed], default: [] },
   inputTokens: { type: Number, min: 0, default: 0 },
   outputTokens: { type: Number, min: 0, default: 0 },
   creditsCharged: { type: Number, min: 0, default: 0 },

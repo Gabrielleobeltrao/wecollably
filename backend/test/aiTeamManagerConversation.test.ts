@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test, { afterEach, beforeEach } from "node:test"
-import { createResponsesHubTurn, isExactPendingGeneratedBioApproval, normalizeResponsesHubRouteOutput } from "../src/services/aiTeamManager.js"
+import { buildSemanticBrandSearchTerms, createResponsesHubTurn, isExactPendingGeneratedBioApproval, normalizeResponsesHubRouteOutput, recommendBrandsForCreator } from "../src/services/aiTeamManager.js"
 
 const originalApiKey = process.env.OPENAI_API_KEY
 beforeEach(() => { process.env.OPENAI_API_KEY = "test-key" })
@@ -44,6 +44,51 @@ test("a profile write may reuse only the exact persisted bio from the matching p
   assert.equal(isExactPendingGeneratedBioApproval(conversation, "A ceramics creator focused on thoughtful home pieces.", { turnIntent: "conversation" } as any), false)
   assert.equal(isExactPendingGeneratedBioApproval({ ...conversation, activeWorkflow: { ...conversation.activeWorkflow, taskId: "bio-task-2" } }, "A ceramics creator focused on thoughtful home pieces.", pendingReply), false)
   assert.equal(isExactPendingGeneratedBioApproval({ ...conversation, messages: [{ role: "assistant", metadata: { ...conversation.messages[0]?.metadata, workflowTaskId: "bio-task-2" } }] }, "A ceramics creator focused on thoughtful home pieces.", pendingReply), false)
+})
+
+test("brand recommendation accepts natural-language criteria with an empty creator profile", async () => {
+  const searchCalls: any[] = []
+  const execution = { steps: [] as any[] }
+  const searchTerms = buildSemanticBrandSearchTerms({
+    searchTerms: ["consumer mobile devices"],
+    unresolvedCategoryTerms: ["technology products"],
+  })
+  const results = await recommendBrandsForCreator({
+    user: { _id: "creator-empty-profile" }, profile: {}, searchTerms, brandCategories: [],
+    excludePreviouslyContacted: false, limit: 3, execution,
+  }, {
+    findBrands: async (input) => {
+      searchCalls.push(input)
+      return [{
+        id: "brand-mobile-1", name: "Northstar Mobile", description: "Mobile devices", tags: ["electronics"],
+        matchedTerms: ["mobile", "devices"], eligibleContactCount: 1, replyRate: null,
+      }]
+    },
+    getBrandIntelligenceRows: async () => [],
+  })
+
+  assert.deepEqual(searchTerms, ["consumer mobile devices", "technology products"])
+  assert.equal(searchCalls.length, 1)
+  assert.equal(searchCalls[0].brandCategories, undefined)
+  assert.deepEqual(searchCalls[0].searchTerms, searchTerms)
+  assert.equal(results[0].name, "Northstar Mobile")
+})
+
+test("brand recommendation falls back to a broad eligible search without inventing profile criteria", async () => {
+  const searchCalls: any[] = []
+  const results = await recommendBrandsForCreator({
+    user: { _id: "creator-empty-profile" }, profile: {}, searchTerms: [], brandCategories: [],
+    excludePreviouslyContacted: false, limit: 3, execution: { steps: [] },
+  }, {
+    findBrands: async (input) => {
+      searchCalls.push(input)
+      return [{ id: "brand-broad-1", name: "Open Campaign Studio", tags: [], matchedTerms: [], eligibleContactCount: 1 }]
+    },
+    getBrandIntelligenceRows: async () => [],
+  })
+  assert.equal(searchCalls.length, 1)
+  assert.deepEqual(searchCalls[0].searchTerms, [])
+  assert.equal(results[0].name, "Open Campaign Studio")
 })
 
 test("Responses Hub is the default native Registry function-call path", async () => {
@@ -96,6 +141,51 @@ test("Responses Hub is the default native Registry function-call path", async ()
     assert.ok(inboxTool)
     assert.equal(inboxTool.parameters.properties.inboxOperation.enum.includes("delete_permanently"), false)
     assert.equal(requests[0].reasoning.effort, "low")
+  } finally {
+    if (priorApiKey === undefined) delete process.env.OPENAI_API_KEY
+    else process.env.OPENAI_API_KEY = priorApiKey
+  }
+})
+
+test("recommendation capability accepts conversation criteria even with an empty profile", async () => {
+  const priorApiKey = process.env.OPENAI_API_KEY
+  process.env.OPENAI_API_KEY = "test-key"
+  const requests: any[] = []
+  const routedCalls: any[] = []
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body || "{}"))
+    requests.push(body)
+    if (requests.length === 1) {
+      const tool = body.tools.flatMap((entry: any) => entry.type === "namespace" ? entry.tools : [entry])
+        .find((entry: any) => entry.name === "hub_capability_recommend_brands")
+      assert.ok(tool)
+      assert.ok(tool.parameters.properties.searchTerms)
+      return new Response(JSON.stringify({ output: [
+        { type: "tool_search_call", execution: "server", call_id: null, status: "completed", arguments: { paths: ["brands"] } },
+        { type: "tool_search_output", execution: "server", call_id: null, status: "completed", tools: [{ type: "function", name: "hub_capability_recommend_brands" }] },
+        { type: "function_call", name: "hub_capability_recommend_brands", call_id: "recommend-1", arguments: JSON.stringify({
+          turnIntent: "query", workflowTaskDecision: "continue_current", workflowResumeTaskId: "", scopeDecision: "not_applicable",
+          scopeHelpTargetType: "none", scopeHelpTargetCollabId: "", scopeHelpTargetPath: "", hubTaskMemoryJson: "{}",
+          creatorMemoryUpdatesJson: "[]", searchTerms: ["portable mobile devices"], brandCategories: [], brandResultLimit: 3,
+        }) },
+      ] }), { status: 200 })
+    }
+    return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "I found eligible brands using your conversation criteria." }] }] }), { status: 200 })
+  }
+  try {
+    const result = await createResponsesHubTurn(
+      { _id: "creator-empty", plan: "max", aiCreditsUsage: {}, creatorProfile: {} },
+      "Recommend brands for portable mobile devices", { collabId: null, messages: [], workflowTasks: [], pendingActions: [] },
+      settings, false, false, false, [], "",
+      { responsesFetch: fetchImpl, skipResponsesUsageCharge: true, executeRoute: async (action, args, workflowId) => {
+        routedCalls.push({ action, args, workflowId })
+        return { ok: true, disposition: "completed", text: "actual directory search returned Northstar Mobile", metadata: { kind: "brand_search_results" } }
+      } },
+    )
+    assert.equal(result.value.action, "recommend_brands")
+    assert.deepEqual(routedCalls[0].args.searchTerms, ["portable mobile devices"])
+    assert.equal(routedCalls[0].workflowId, "creator.brand.recommendations")
+    assert.match(result.value.response, /eligible brands/)
   } finally {
     if (priorApiKey === undefined) delete process.env.OPENAI_API_KEY
     else process.env.OPENAI_API_KEY = priorApiKey

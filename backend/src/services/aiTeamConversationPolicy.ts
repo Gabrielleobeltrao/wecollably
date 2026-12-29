@@ -53,10 +53,10 @@ function isReadOnlyAction(plan: HubConversationalPlan): boolean {
 function taskDecisionForStandaloneTurn(
   context: HubConversationalContext,
 ): HubConversationalPlan["workflowTaskDecision"] {
-  // Preserve an unfinished task as paused context while making sure the
-  // current turn is not scoped to it. With no active task, this remains a
-  // standalone conversational turn.
-  return context.hasActiveTask ? "start_new" : "none"
+  // A conversational answer or read-only query does not, by itself, prove
+  // that an unfinished task was abandoned. Keep its server-owned checkpoint
+  // live so the next Hub turn can resume it or explicitly start another task.
+  return context.hasActiveTask ? "continue_current" : "none"
 }
 
 /** Enforces the router's semantic turn label before any workflow dispatch. */

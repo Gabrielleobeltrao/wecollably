@@ -158,6 +158,7 @@ function serializeChatExecution(row: any) {
     modelCalls: Array.isArray(row.modelCalls) ? row.modelCalls : [],
     contextMetrics: row.contextMetrics || null,
     capabilityEvents: Array.isArray(row.capabilityEvents) ? row.capabilityEvents : [],
+    toolDiscoveryEvents: Array.isArray(row.toolDiscoveryEvents) ? row.toolDiscoveryEvents : [],
     steps: serializeExecutionSteps(row),
   }
 }
