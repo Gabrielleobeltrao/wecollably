@@ -1698,6 +1698,7 @@ export type AiTeamChatMessage = {
     brands?: Array<{ id: string; name: string; description: string; tags: string[]; matchedTerms?: string[]; eligibleContactCount: number; replyRate: number | null; estimatedHumanReplyRate?: number | null; relevanceScore?: number; platformSignals?: string[]; platformEvidenceConfidence?: "high" | "medium" | "limited" }>
     availableBrandIds?: string[]
     draftId?: string
+    drafts?: Array<{ draftId: string; brandId: string; brandName: string; subject: string; body: string; contentLanguage?: string }>
     brandId?: string
     brandName?: string
     subject?: string

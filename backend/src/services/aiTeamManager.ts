@@ -3,6 +3,7 @@ import { type AiTeamToolResult, type AiTeamTypedTool } from "./aiTeamAgentLoop.j
 import { resolveAiTeamRegisteredOutcome, runAiTeamRegisteredDomainHandler, runAiTeamRegisteredWorkflow } from "./aiTeamWorkflowEngine.js"
 import { getAiTeamWorkflowDefinition, getAiTeamWorkflowForManagerAction, listAiTeamCapabilityDefinitions, listAiTeamWorkflowDefinitions } from "./aiTeamWorkflowRegistry.js"
 import { createHash } from "node:crypto"
+import { resolveAiTeamConversationResult, summarizeAiTeamResultCollections } from "./aiTeamConversationResultResolver.js"
 import { User, hasFollowups, hasOpenedNoReply, hasPlanFeature, hasProContacts, normalizePlan } from "../models/user.js"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
@@ -290,6 +291,7 @@ type ManagerPlan = {
 }
 type ManagerContext = {
   responsesHubPlanResult?: any
+  resolvedConversationResult?: any
   collabId?: string | null
   selectedBrandId?: string | null
   selectedBrandIds?: string[]
@@ -371,6 +373,30 @@ function safeTemplateHtml(value: unknown) {
     return `<${tag}${attrs.length ? ` ${attrs.join(" ")}` : ""}${voidTags.has(tag) ? "" : ""}>`
   })
   return html.trim().slice(0, 12_000)
+}
+
+function looksLikeEmailHtml(value: string) {
+  return /<\/?(?:p|div|span|br|strong|b|em|i|u|s|a|img|table|thead|tbody|tfoot|tr|td|th|ul|ol|li|h[1-4]|blockquote|hr)\b/i.test(value)
+}
+
+function emailHtmlToPlainText(value: unknown, maxLength = 6000) {
+  return String(value || "")
+    .replace(/<\s*br\s*\/?>/gi, "\n")
+    .replace(/<\s*\/(?:p|div|li|h[1-4]|blockquote)\s*>/gi, "\n\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;|&#160;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&quot;/gi, "\"").replace(/&#39;/gi, "'")
+    .replace(/[ \t]+\n/g, "\n").replace(/\n[ \t]+/g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, maxLength)
+}
+
+/** Keep text and HTML email bodies aligned when content moves between Hub
+ * generated copy, saved templates, drafts, and the existing outreach service. */
+export function normalizeManagerEmailBody(value: unknown, maxLength = 6000) {
+  const raw = String(value || "").trim().slice(0, maxLength)
+  if (looksLikeEmailHtml(raw)) {
+    const html = safeTemplateHtml(raw)
+    return { html, text: emailHtmlToPlainText(html, maxLength) }
+  }
+  return { html: plainTextEmailHtml(raw), text: raw }
 }
 
 // Reuse the email-safe sanitizer for content edited in Manager chat before it
@@ -1757,12 +1783,13 @@ async function sendManagerBrandEmail({
 
   execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "check_outreach_cooldown", status: "succeeded", promptSummary: "Check the existing manual outreach anti-spam window for the selected contact.", outputSummary: internal ? "This is an internal WeCollab contact; no external provider or creator email credit is used." : "The selected contact passed the existing outreach cooldown check.", durationMs: 0 })
   const trackingId = internal ? undefined : newTrackingId()
-  const html = plainTextEmailHtml(body)
+  const formattedBody = normalizeManagerEmailBody(body)
+  const html = formattedBody.html
   const trackedHtml = internal ? html : injectOpenPixel(html, getPublicApiBaseUrl(), trackingId!)
   const sendStartedAt = Date.now()
   try {
     const sent = await startOutreach({
-      userId, brandId, brandEmail: recipient, subject, html: trackedHtml, text: body,
+      userId, brandId, brandEmail: recipient, subject, html: trackedHtml, text: formattedBody.text,
       trackingId,
     })
     execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "send_brand_email", status: "succeeded", promptSummary: "Send one creator-approved-in-chat first-contact email through the existing outreach service, which rechecks brand membership, contact tier, quota, and delivery rules.", outputSummary: internal ? `Sent to ${brandName} through the internal WeCollab inbox; no external email provider or creator email credit was used.` : `Sent one email to ${brandName} through the existing outreach service; current plan quota and delivery tracking were applied.`, durationMs: Math.max(0, Date.now() - sendStartedAt) })
@@ -1839,14 +1866,15 @@ async function sendManagerBrandEmailBatch({
   const successfulRecipients: string[] = []
   let failedCount = 0
   let quotaFailed = false
-  const html = plainTextEmailHtml(body)
+  const formattedBody = normalizeManagerEmailBody(body)
+  const html = formattedBody.html
   for (const recipient of sendableRecipients) {
     const internal = isPlatformEmailAddress(recipient)
     const trackingId = internal ? undefined : newTrackingId()
     const trackedHtml = internal ? html : injectOpenPixel(html, getPublicApiBaseUrl(), trackingId!)
     try {
       const sent = await startOutreach({
-        userId, brandId, brandEmail: recipient, subject, html: trackedHtml, text: body, trackingId,
+        userId, brandId, brandEmail: recipient, subject, html: trackedHtml, text: formattedBody.text, trackingId,
       })
       successfulRecipients.push(recipient)
       sentConversationIds.push(sent.conversationId)
@@ -2980,11 +3008,12 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
   let pitchUsage: any = null
   if (template || completeManualCopy) {
     const subject = manualSubject || String(template?.title || "").trim().slice(0, 180)
-    const html = manualBody
-      ? plainTextEmailHtml(manualBody)
+    const manualFormatted = manualBody ? normalizeManagerEmailBody(manualBody) : null
+    const html = manualFormatted
+      ? manualFormatted.html
       : safeTemplateHtml(template?.body)
     if (!subject || !html) throw new AiTeamError("manager_saved_template_invalid", 409)
-    messageItems = plannedItems.map((item) => ({ ...item, subject, html, text: safeHtmlText(html, 6000) }))
+    messageItems = plannedItems.map((item) => ({ ...item, subject, html, text: manualFormatted?.text || emailHtmlToPlainText(html, 6000) }))
     execution.steps.push({
       agentId: template ? "creator-template-tools" : "creator-writing-manager", agentName: template ? "Creator Template Tools" : "Brand Outreach Workflow", kind: "tool",
       toolName: template ? "read_creator_template" : "use_creator_supplied_copy", status: "succeeded", promptSummary: template
@@ -3019,7 +3048,8 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
       if (!copy) throw new AiTeamError("manager_pitch_batch_invalid", 502)
       const subject = manualSubject || String(copy.subject).trim().slice(0, 150)
       const text = manualBody || String(copy.body).trim().slice(0, 1600)
-      return { ...item, subject, text, html: plainTextEmailHtml(text) }
+      const formattedBody = normalizeManagerEmailBody(text, 1600)
+      return { ...item, subject, text: formattedBody.text, html: formattedBody.html }
     })
     execution.steps.push({
       agentId: "pitch-writer", agentName: "Pitch Writer", kind: "specialist", status: "succeeded", model: pitch.model,
@@ -3968,6 +3998,11 @@ function responsesRouteSchema(action: ManagerAction, settings: any) {
     scopeHelpTargetPath: { type: "string", maxLength: 200 },
     responseLanguage: { type: "string", enum: ["pt", "en"] },
     pendingActionDecision: { type: "string", enum: ["none", "confirm", "cancel", "revise"], description: "Optional semantic disposition for the exact pending action shown in conversation context. Leave none when the reply is unrelated or not decisive." },
+    sourceResultReference: { type: "string", maxLength: 80, description: "Exact prior result reference from conversationContext.previousStructuredResults when this capability should consume it." },
+    sourceResultSelection: { type: "string", enum: ["", "result", "all", "indexes", "ids"] },
+    sourceResultCollection: { type: "string", maxLength: 80 },
+    sourceResultIndexes: { type: "array", maxItems: 30, items: { type: "integer", minimum: 0 } },
+    sourceResultItemIds: { type: "array", maxItems: 30, items: { type: "string", maxLength: 120 } },
     hubTaskMemoryJson: { type: "string", maxLength: 1800 },
     creatorMemoryUpdatesJson: { type: "string", maxLength: 1800 },
   }
@@ -4042,6 +4077,7 @@ function responsesHubTools(input: {
   return [...availableActions].map((action) => {
     const workflow = workflows.find((item) => item.managerActions?.includes(action))
     const capability = implementedCapabilities.find((item) => item.workflowId === workflow?.id)
+    const resultInputSummary = (workflow?.resultInputs || []).map((item) => `${item.kind}${item.collections?.length ? ` (${item.collections.join(", ")}${item.selection === "many" ? ": explicit collection selection" : ""})` : ""}`).join("; ")
     const description = action === "answer" ? "Respond directly to a creator conversation without an operation."
       : action === "clarify" ? "Ask one focused question when indispensable information is missing."
         : action === "unsupported" ? "Explain that this request is outside the supported WeCollably capabilities."
@@ -4053,7 +4089,7 @@ function responsesHubTools(input: {
       domain: (workflow?.domain.includes("brand") ? "brands" : workflow?.domain === "inbox" ? "inbox"
         : workflow?.domain === "account" || workflow?.domain === "creator_profile" ? "creator_profile"
           : workflow?.domain === "templates" ? "templates" : workflow?.domain === "workflows" ? "tasks" : "account") as HubDiscoveredTool["domain"],
-      description: capability ? `${description} ${capability.note}` : description,
+      description: `${capability ? `${description} ${capability.note}` : description}${resultInputSummary ? ` Accepts prior result references for: ${resultInputSummary}. Specify the exact reference and selector.` : ""}`,
       permission: workflow?.steps[0]?.permission || handoffCapability?.permission || "conversation",
       deferred: !["answer", "clarify", "unsupported"].includes(action),
       parameters: responsesRouteSchema(action, input.settings),
@@ -4071,7 +4107,7 @@ function responsesHubTools(input: {
  * authorization, confirmation, and validation path as existing workflows.
  */
 export function createLlmFirstResponsesHubTools(input: {
-  settings: any; conversation: any
+  settings: any; conversation: any; userId?: string
   executeRoute?: ResponsesHubTurnDependencies["executeRoute"]
 }): HubDiscoveredTool[] {
   const controls = new Set([
@@ -4079,6 +4115,7 @@ export function createLlmFirstResponsesHubTools(input: {
     "scopeHelpTargetType", "scopeHelpTargetCollabId", "scopeHelpTargetPath",
     "hubTaskMemoryJson", "creatorMemoryUpdatesJson", "workflowResumeTaskId",
   ])
+  const sourceResultControls = new Set(["sourceResultReference", "sourceResultSelection", "sourceResultCollection", "sourceResultIndexes", "sourceResultItemIds"])
   const readActions = new Set<ManagerAction>(["find_brands", "recommend_brands", "search_inbox", "answer", "clarify", "unsupported"])
   const activeWorkflow = input.conversation?.activeWorkflow
   const pausedTasks = (Array.isArray(input.conversation?.workflowTasks) ? input.conversation.workflowTasks : [])
@@ -4095,15 +4132,33 @@ export function createLlmFirstResponsesHubTools(input: {
     const continuesPending = Boolean(String(activeWorkflow?.action || "") === action
       && ["awaiting_input", "awaiting_confirmation"].includes(String(activeWorkflow?.status || "")))
     const continuesActive = String(activeWorkflow?.action || "") === action && activeWorkflow?.status === "active"
-    const routeArguments = (args: Record<string, unknown>) => ({
-      ...Object.fromEntries(Object.entries(args).filter(([key]) => !controls.has(key))),
-      turnIntent: pausedTaskIds.includes(String(args.workflowResumeTaskId || "")) && args.workflowResumeTaskId ? "execute" : continuesPending ? "pending_reply" : readActions.has(action) ? (action === "answer" || action === "clarify" || action === "unsupported" ? "conversation" : "query") : "execute",
-      workflowTaskDecision: pausedTaskIds.includes(String(args.workflowResumeTaskId || "")) && args.workflowResumeTaskId ? "resume_paused" : continuesPending || continuesActive ? "continue_current" : activeWorkflow ? "start_new" : "none",
-      workflowResumeTaskId: Boolean(args.workflowResumeTaskId) && pausedTaskIds.includes(String(args.workflowResumeTaskId)) ? String(args.workflowResumeTaskId) : continuesPending || continuesActive ? String(activeWorkflow?.taskId || "") : "",
-      scopeDecision: input.conversation?.collabId ? "in_scope" : "not_applicable",
-      scopeHelpTargetType: "none", scopeHelpTargetCollabId: "", scopeHelpTargetPath: "",
-      hubTaskMemoryJson: "{}", creatorMemoryUpdatesJson: "[]",
-    })
+    const resolveSourceResult = (args: Record<string, unknown>) => {
+      const reference = String(args.sourceResultReference || "").trim()
+      if (!reference) return null
+      return resolveAiTeamConversationResult({
+        conversation: input.conversation,
+        expectedUserId: input.userId,
+        reference,
+        action,
+        selection: {
+          mode: (String(args.sourceResultSelection || "result") || "result") as "result" | "all" | "indexes" | "ids",
+          collection: String(args.sourceResultCollection || "") || undefined,
+          indexes: Array.isArray(args.sourceResultIndexes) ? args.sourceResultIndexes.map(Number) : [],
+          ids: Array.isArray(args.sourceResultItemIds) ? args.sourceResultItemIds.map(String) : [],
+        },
+      })
+    }
+    const routeArguments = (args: Record<string, unknown>) => {
+      return {
+        ...Object.fromEntries(Object.entries(args).filter(([key]) => !controls.has(key) && !sourceResultControls.has(key))),
+        turnIntent: pausedTaskIds.includes(String(args.workflowResumeTaskId || "")) && args.workflowResumeTaskId ? "execute" : continuesPending ? "pending_reply" : readActions.has(action) ? (action === "answer" || action === "clarify" || action === "unsupported" ? "conversation" : "query") : "execute",
+        workflowTaskDecision: pausedTaskIds.includes(String(args.workflowResumeTaskId || "")) && args.workflowResumeTaskId ? "resume_paused" : continuesPending || continuesActive ? "continue_current" : activeWorkflow ? "start_new" : "none",
+        workflowResumeTaskId: Boolean(args.workflowResumeTaskId) && pausedTaskIds.includes(String(args.workflowResumeTaskId)) ? String(args.workflowResumeTaskId) : continuesPending || continuesActive ? String(activeWorkflow?.taskId || "") : "",
+        scopeDecision: input.conversation?.collabId ? "in_scope" : "not_applicable",
+        scopeHelpTargetType: "none", scopeHelpTargetCollabId: "", scopeHelpTargetPath: "",
+        hubTaskMemoryJson: "{}", creatorMemoryUpdatesJson: "[]",
+      }
+    }
     return {
       ...routeTool,
       name: `hub_capability_${action}`,
@@ -4112,9 +4167,14 @@ export function createLlmFirstResponsesHubTools(input: {
       workflowId,
       routeArguments,
       parameters: { type: "object", additionalProperties: false, properties: directProperties, required: directRequired },
-      execute: async (args: Record<string, unknown>) => input.executeRoute
-        ? input.executeRoute(action, routeArguments(args), workflowId)
-        : routeTool.execute(routeArguments(args)),
+      execute: async (args: Record<string, unknown>) => {
+        const resolved = resolveSourceResult(args)
+        if (resolved?.ok === false) return { ok: false, error: resolved.error || "conversation_result_unavailable", action, workflowId }
+        const routedArgs = { ...routeArguments(args), ...(resolved ? { __hubResolvedResult: resolved } : {}) }
+        return input.executeRoute
+          ? input.executeRoute(action, routedArgs, workflowId)
+          : routeTool.execute(routedArgs)
+      },
     }
   })
   const bioCapability = listAiTeamCapabilityDefinitions().find((item) => item.id === "creator.bio.draft" && item.status === "implemented" && item.workflowId)
@@ -4139,7 +4199,11 @@ export function createLlmFirstResponsesHubTools(input: {
   })
   if (profileUpdateCapability && canRouteAccount && (!scope || (scope.actions as readonly string[]).includes("account_request"))) {
     const routeArguments = (args: Record<string, unknown>) => {
-      const values = args.exactValues as Record<string, unknown>
+      const values = { ...((args.exactValues as Record<string, unknown>) || {}) }
+      const resolved = args.__hubResolvedResult as any
+      const source = resolved?.metadata && typeof resolved.metadata === "object" ? resolved.metadata : null
+      const requestedFields = Array.isArray(args.fields) ? args.fields.map(String) : []
+      for (const field of requestedFields) if (!values[field] && source?.[field] != null) values[field] = source[field]
       return {
         ...accountRouteControls(args), accountOperation: "update_profile", accountFields: args.fields,
         profileFirstName: values.firstName || "", profileLastName: values.lastName || "", profileBio: values.bio || "",
@@ -4173,7 +4237,8 @@ export function createLlmFirstResponsesHubTools(input: {
   }
   if (bioApplyCapability && canRouteAccount && (!scope || (scope.actions as readonly string[]).includes("account_request"))) {
     const routeArguments = (args: Record<string, unknown>) => ({
-      ...accountRouteControls(args), accountOperation: "update_profile", accountFields: ["bio"], profileBio: args.approvedBio,
+      ...accountRouteControls(args), accountOperation: "update_profile", accountFields: ["bio"],
+      profileBio: args.approvedBio || (args.__hubResolvedResult as any)?.metadata?.bio || "",
     })
     directTools.push({
       name: "hub_capability_creator_bio_apply", domain: "creator_profile", deferred: true,
@@ -4204,7 +4269,7 @@ export function createLlmFirstResponsesHubTools(input: {
     const continuesActive = String(activeWorkflow?.action || "") === "account_request" && activeWorkflow?.status === "active"
     const routeArguments = (args: Record<string, unknown>) => ({
       accountOperation: "draft_bio", accountManagerRoute: "direct_tool", bioDraftRoute: "direct_specialist",
-      accountBioGoal: String(args.objective || "").slice(0, 600),
+      accountBioGoal: [String(args.objective || "").slice(0, 400), String((args.__hubResolvedResult as any)?.metadata?.bio || (args.__hubResolvedResult as any)?.text || "").slice(0, 1200)].filter(Boolean).join("\n\nPrior content to revise if requested:\n"),
       requestedContentLanguage: String(args.requestedContentLanguage || ""),
       turnIntent: continuesPending ? "pending_reply" : "execute",
       workflowTaskDecision: pausedTaskIds.includes(String(args.workflowResumeTaskId || "")) && args.workflowResumeTaskId ? "resume_paused" : continuesPending || continuesActive ? "continue_current" : activeWorkflow ? "start_new" : "none",
@@ -4228,7 +4293,42 @@ export function createLlmFirstResponsesHubTools(input: {
         : { accepted: true, action: "account_request", workflowId: bioCapability.workflowId, args: routeArguments(args) },
     })
   }
-  return directTools
+  const resultReferenceProperties: Record<string, unknown> = {
+    sourceResultReference: { type: "string", maxLength: 80 },
+    sourceResultSelection: { type: "string", enum: ["", "result", "all", "indexes", "ids"] },
+    sourceResultCollection: { type: "string", maxLength: 80 },
+    sourceResultIndexes: { type: "array", maxItems: 30, items: { type: "integer", minimum: 0 } },
+    sourceResultItemIds: { type: "array", maxItems: 30, items: { type: "string", maxLength: 120 } },
+  }
+  return directTools.map((tool) => {
+    if (Object.prototype.hasOwnProperty.call(tool.parameters.properties || {}, "sourceResultReference")) return tool
+    const originalExecute = tool.execute
+    const action = String(tool.routeAction || "")
+    return {
+      ...tool,
+      description: `${tool.description} It may consume an exact prior result reference with an explicit item selector.`,
+      parameters: { ...tool.parameters, properties: { ...(tool.parameters.properties || {}), ...resultReferenceProperties } },
+      execute: async (args: Record<string, unknown>) => {
+        const reference = String(args.sourceResultReference || "").trim()
+        if (!reference) return originalExecute(Object.fromEntries(Object.entries(args).filter(([key]) => !Object.prototype.hasOwnProperty.call(resultReferenceProperties, key))))
+        const rawResolved = resolveAiTeamConversationResult({
+          conversation: input.conversation, expectedUserId: input.userId, reference, action,
+          selection: {
+            mode: (String(args.sourceResultSelection || "result") || "result") as "result" | "all" | "indexes" | "ids",
+            collection: String(args.sourceResultCollection || "") || undefined,
+            indexes: Array.isArray(args.sourceResultIndexes) ? args.sourceResultIndexes.map(Number) : [],
+            ids: Array.isArray(args.sourceResultItemIds) ? args.sourceResultItemIds.map(String) : [],
+          },
+        })
+        if (rawResolved.ok === false) return { ok: false, error: rawResolved.error, action, workflowId: tool.workflowId }
+        const resolved = sanitizeHubToolResult(rawResolved)
+        return originalExecute({
+          ...Object.fromEntries(Object.entries(args).filter(([key]) => !Object.prototype.hasOwnProperty.call(resultReferenceProperties, key))),
+          __hubResolvedResult: resolved,
+        })
+      },
+    }
+  })
 }
 
 export function buildLlmFirstHubContext(input: {
@@ -4285,24 +4385,9 @@ export function buildLlmFirstHubContext(input: {
       kind: hasMetadata ? String(metadata.kind).slice(0, 80) : "conversation_output",
       workflowTaskId: String(metadata.workflowTaskId || "").slice(0, 48),
       summary: content.slice(0, 300),
-      // Generated deliverables are durable values, distinct from the short
-      // conversational receipt. Keep exact artifacts in scoped model context
-      // so natural references do not depend on repeating their full text.
-      deliverables: ([
-        ...(!hasMetadata ? [{ path: "message.content", kind: "content", content: content.slice(0, 6000) }] : []),
-        ["metadata", metadata], ["metadata.template", metadata.template],
-        ["metadata.pendingAction.template", metadata.pendingAction?.template], ["metadata.pendingAction", metadata.pendingAction],
-      ] as any[]).flatMap((sourceRow: any) => {
-        if (sourceRow && typeof sourceRow === "object" && !Array.isArray(sourceRow) && sourceRow.path && typeof sourceRow.content === "string") return [sourceRow]
-        const [path, source] = sourceRow
-        return source && typeof source === "object"
-          ? ["bio", "body", "subject", "title", "text", "html", "content"].flatMap((key) => {
-            const value = source[key]
-            return typeof value === "string" && value.trim() ? [{ path: `${path}.${key}`, kind: key, content: redactEmailAddresses(value).slice(0, 6000) }] : []
-          }) : []
-      }),
+      collections: summarizeAiTeamResultCollections(metadata),
     }]
-  }).slice(-6)
+  }).slice(-12)
   const summaryThrough = Number(input.conversation?.conversationSummaryThroughMessageCount || 0)
   const conversationSummary = summaryThrough < messages.length - Math.min(6, messages.length)
     ? String(input.conversation?.conversationSummary || "").trim()
@@ -4382,24 +4467,89 @@ export function toolPayloadForMetrics(tools: HubDiscoveredTool[]) {
   return { initialCharacters: JSON.stringify([...immediate, ...namespaces]).length, deferredCharacters, deferredCount: deferred.length }
 }
 
-export function createPersistedConversationResultTool(conversation: any): HubDiscoveredTool {
-  const messages = Array.isArray(conversation?.messages) ? conversation.messages : []
+export function createPersistedConversationResultTool(conversation: any, userId?: string): HubDiscoveredTool {
   return {
     name: "hub_retrieve_persisted_result", domain: "tasks", deferred: false,
-    description: "Retrieve a structured tool result already saved in this authenticated conversation. Use its exact reference from previousStructuredResults; the result is scoped to this conversation and user.",
+    description: "Resolve a typed structured result saved in this authenticated conversation. Use its exact reference; selection is explicit and the server does not infer items.",
     permission: "ai_team.conversation.read",
-    parameters: { type: "object", additionalProperties: false, properties: { reference: { type: "string", minLength: 1, maxLength: 80 } }, required: ["reference"] },
-    execute: async ({ reference }) => {
-      const index = messages.findIndex((message: any, offset: number) => String(message?._id || `assistant_message_${offset}`) === String(reference) && message?.role === "assistant")
-      if (index < 0) return { ok: false, error: "conversation_result_not_found" }
-      const message: any = messages[index]
-      return sanitizeHubToolResult({
-        ok: true, reference: String(message._id || `assistant_message_${index}`),
-        text: String(message.content || ""), metadata: message.metadata?.toObject?.() || message.metadata || null,
-        createdAt: message.createdAt || null,
-      })
+    parameters: { type: "object", additionalProperties: false, required: ["reference", "selection", "collection", "indexes", "ids"], properties: {
+      reference: { type: "string", minLength: 1, maxLength: 80 },
+      selection: { type: "string", enum: ["result", "all", "indexes", "ids"] },
+      collection: { type: "string", maxLength: 80 },
+      indexes: { type: "array", maxItems: 30, items: { type: "integer", minimum: 0 } },
+      ids: { type: "array", maxItems: 30, items: { type: "string", maxLength: 120 } },
+    } },
+    execute: async ({ reference, selection, collection, indexes, ids }) => {
+      const resolved = resolveAiTeamConversationResult({ conversation, expectedUserId: userId, reference: String(reference || ""), action: "answer", selection: {
+        mode: String(selection || "result") as "result" | "all" | "indexes" | "ids",
+        collection: String(collection || "") || undefined,
+        indexes: Array.isArray(indexes) ? indexes.map(Number) : [],
+        ids: Array.isArray(ids) ? ids.map(String) : [],
+      } })
+      return sanitizeHubToolResult(resolved.ok === false && resolved.error === "result_not_found"
+        ? { ok: false, error: "conversation_result_not_found" }
+        : resolved)
     },
   }
+}
+
+/** Bind only the exact, server-resolved result selection to a capability plan.
+ * The model chooses the reference and selector; this helper never expands or
+ * ranks a collection on the model's behalf. */
+export function bindResolvedConversationResultToPlan(plan: ManagerPlan, context: ManagerContext, rawResult: unknown) {
+  const resolvedResult: any = rawResult ? sanitizeHubToolResult(rawResult) : null
+  if (!resolvedResult?.ok) return null
+  context.resolvedConversationResult = resolvedResult
+  const selectedRows: any[] = Array.isArray(resolvedResult.items) ? resolvedResult.items : []
+  if (["brand_search_results", "brand_recommendations"].includes(resolvedResult.kind) && selectedRows.length) {
+    const selectedIds = [...new Set(selectedRows.map((row: any) => String(row?.id || row?._id || row?.brandId || row || "")).filter((id) => mongoose.isValidObjectId(id)))].slice(0, 30)
+    const selectedNames = [...new Set(selectedRows.map((row: any) => String(row?.name || row?.brandName || "").trim()).filter(Boolean))].slice(0, 30)
+    if (selectedIds.length) context.selectedBrandIds = selectedIds
+    if (selectedNames.length) plan.brandNames = selectedNames
+    if (plan.action === "send_brand_email") plan.usePreviousBrandResults = selectedIds.length > 0
+  }
+  if (resolvedResult.kind === "inbox_search" && plan.action === "inbox_request" && selectedRows.length === 1) {
+    const conversationId = String(selectedRows[0]?.conversationId || "")
+    if (mongoose.isValidObjectId(conversationId)) context.selectedInboxConversationId = conversationId
+  }
+  if (["creator_templates", "creator_template_detail"].includes(resolvedResult.kind)
+    && ["template_request", "signature_request", "send_brand_email"].includes(plan.action) && selectedRows.length === 1) {
+    const row: any = selectedRows[0]
+    const templateId = String(row?.id || row?._id || row?.templateId || row?.template?._id || row?.template?.id || "")
+    if (mongoose.isValidObjectId(templateId)) context.selectedTemplateId = templateId
+    if (plan.action === "send_brand_email") plan.brandWritingMode = "saved_template"
+  }
+  const sourceMetadata = resolvedResult.metadata && typeof resolvedResult.metadata === "object" ? resolvedResult.metadata : null
+  const selectedContent = selectedRows.length === 1 && selectedRows[0] && typeof selectedRows[0] === "object" ? selectedRows[0] : null
+  const contentSource = selectedContent || { ...(resolvedResult.text ? { body: resolvedResult.text } : {}), ...(sourceMetadata || {}) }
+  const nestedTemplate = contentSource?.template && typeof contentSource.template === "object" ? contentSource.template : null
+  const exactSubject = String(contentSource?.subject || contentSource?.title || nestedTemplate?.title || "").trim()
+  const exactBody = String(contentSource?.body || contentSource?.text || nestedTemplate?.body || "").trim()
+  if (exactBody && ["draft_brand_pitch", "send_brand_email"].includes(plan.action)) {
+    if (!plan.pitchSubject && exactSubject) plan.pitchSubject = exactSubject
+    if (!plan.pitchBody) plan.pitchBody = exactBody
+    if (resolvedResult.kind === "email_draft_created" || resolvedResult.kind === "creator_template_detail") plan.brandWritingMode = "saved_template"
+  }
+  if (exactBody && ["template_request", "signature_request"].includes(plan.action)) {
+    if (!plan.templateTitle && exactSubject) plan.templateTitle = exactSubject
+    if (!plan.templateBody) plan.templateBody = exactBody
+    if (!plan.templateContentRequested) plan.templateContentRequested = true
+  }
+  if (plan.action === "account_request") {
+    const profileSource = selectedContent || sourceMetadata
+    const bio = String(profileSource?.bio || profileSource?.profile?.bio || "").trim()
+    const niche = String(profileSource?.niche || profileSource?.profile?.niche || "").trim()
+    const contentStyle = String(profileSource?.contentStyle || profileSource?.profile?.contentStyle || "").trim()
+    const languages = Array.isArray(profileSource?.languages) ? profileSource.languages.map(String) : []
+    if (bio && !plan.profileBio) plan.profileBio = bio
+    if (niche && !plan.profileNiche) plan.profileNiche = niche
+    if (contentStyle && !plan.profileContentStyle) plan.profileContentStyle = contentStyle
+    if (languages.length && !plan.profileLanguages?.length) plan.profileLanguages = languages
+  }
+  if (plan.action === "draft_brand_pitch" && ["brand_search_results", "brand_recommendations"].includes(resolvedResult.kind)) {
+    ;(context as any).resolvedBrandResultItems = selectedRows
+  }
+  return resolvedResult
 }
 
 export const HUB_SYSTEM_PROMPT_VERSION = "hub-creator-manager-v1-2026-12-28"
@@ -4412,7 +4562,7 @@ Your mission is to proactively support the authenticated creator's professional 
 
 WeCollably context: creator profiles include bios, niches, content preferences, languages, featured work, and connected social account information; the brand directory and contacts support discovery and plan-eligible outreach; creators can use inbox/email communications, templates and signatures, campaign and partnership experiences, Collabs, and registered workflows. Some campaign, opportunity, and specialist experiences use separate or focused flows and are not automatically general Hub tools. This runtime has no registered capability named Creator Planner; do not invent its behavior. Discover the capabilities available for the current account and chat scope before claiming an operation is available. When context does not indicate otherwise, understand references to a profile, bio, inbox, template, brand, or campaign as WeCollably entities; an explicit reference to another platform takes precedence.
 
-Interpret the conversation semantically; do not require an intent/domain classifier or keyword rule. Use the scoped chat's answer boundary when present. Reply in the current conversation language and keep it separate from any requested content language. Call a discovered capability when its data or operation is needed, use its exact arguments, inspect its structured receipt, and continue with another useful capability before answering when needed. Never claim success without a successful receipt.
+Interpret the conversation semantically; do not require an intent/domain classifier or keyword rule. Use the scoped chat's answer boundary when present. Reply in the current conversation language and keep it separate from any requested content language. Use exact prior-result references and selectors; retrieve details only when needed. The backend validates scope and type without inferring selections. Call discovered capabilities, inspect their structured receipts, and continue with another capability before answering. Never claim success without a successful receipt.
 
 Account permission, user intent, and final confirmation are separate. An explicit request starts preparation; prepare all permitted steps autonomously. Account settings, plan limits, isolation, authorization, validation, confirmation, expiry, and idempotency remain server-enforced. A protected/external action commits only after a natural confirmation to its exact pending review. A changed payload or recipient set needs a new review. Approval of generated text alone does not authorize an external action. Never expose secrets, login/recovery information, private account data, or recipient addresses in conversation.`
 
@@ -4435,7 +4585,8 @@ async function createResponsesManagerRoute(input: {
   if (!precheck.allowed) throw new AiTeamError("ai_credits_exhausted", 402, precheck.status)
   const catalogModelConfig = getResponsesHubModelConfig(input.settings)
   const modelConfig = { model: input.modelOverride || catalogModelConfig.model, reasoningEffort: input.reasoningEffortOverride || catalogModelConfig.reasoningEffort }
-  const tools = [...createLlmFirstResponsesHubTools({ settings: input.settings, conversation: input.conversation, executeRoute: input.executeRoute }), createPersistedConversationResultTool(input.conversation)]
+  const authenticatedUserId = String(input.user?._id || input.user?.id || "")
+  const tools = [...createLlmFirstResponsesHubTools({ settings: input.settings, conversation: input.conversation, userId: authenticatedUserId, executeRoute: input.executeRoute }), createPersistedConversationResultTool(input.conversation, authenticatedUserId)]
   const context = buildLlmFirstHubContext({
     prompt: input.prompt, conversation: input.conversation, creatorMemory: input.creatorMemory,
     platformKnowledge: input.platformKnowledge, scopeGuardReason: input.scopeGuardReason,
@@ -6867,7 +7018,7 @@ async function executeCreatorTemplateRequest({
   const draft: { name: string; title: string; body: string; type: CreatorTemplateType } = {
     name: suppliedName || String(selected?.name || "").trim(),
     title: nextType === "initial" ? String(plan.templateTitle || selected?.title || "").trim() : "",
-    body: safeTemplateHtml(isExactBodyRequest ? plan.templateBody : selected?.body || ""),
+    body: normalizeManagerEmailBody(isExactBodyRequest ? plan.templateBody : selected?.body || "").html,
     type: nextType,
   }
   let writerUsage: any = null
@@ -7981,18 +8132,37 @@ export async function executeCreatorManagerRequest({
         console.info(JSON.stringify({ event: "ai_hub_tool_discovery", executionId: String(execution._id || ""), conversationId: String(conversation?._id || ""), taskId: String(execution.workflowTaskId || conversation?.activeWorkflow?.taskId || "") || null, ...runtimeIdentity, callIndex: event.callIndex, toolNames: event.toolNames.slice(0, 32) }))
       },
       executeRoute: async (action, args, workflowId) => {
+        const resolvedConversationResult = args.__hubResolvedResult && typeof args.__hubResolvedResult === "object"
+          ? args.__hubResolvedResult as any : null
+        if (resolvedConversationResult?.ok === false) {
+          const failure = { ok: false, action, error: String(resolvedConversationResult.error || "conversation_result_unavailable"), stopLoop: false }
+          return { __hubCreatorResult: failure, __hubModelOutput: failure }
+        }
+        const actionArgs = Object.fromEntries(Object.entries(args).filter(([key]) => key !== "__hubResolvedResult"))
+        // Read-only semantic follow-ups can consume a prior structured result
+        // directly. The model still interprets and summarizes the selected
+        // items; the backend only resolves the exact reference and selection.
+        if (resolvedConversationResult?.ok && ["answer", "clarify", "search_inbox"].includes(action)) {
+          const resolved = sanitizeHubToolResult(resolvedConversationResult)
+          const result = {
+            ok: true, action, disposition: "completed", workflowId: null,
+            text: `Resolved the explicitly selected ${String(resolvedConversationResult.kind || "conversation")} result from this conversation.`,
+            metadata: resolved, evidenceSteps: [], stopLoop: false,
+          }
+          return { __hubCreatorResult: result, __hubModelOutput: result }
+        }
         const normalized = normalizeResponsesHubRouteOutput({
           action,
-          actionArgsJson: JSON.stringify(args),
+          actionArgsJson: JSON.stringify(actionArgs),
           response: "",
-          turnIntent: args.turnIntent || (["find_brands", "recommend_brands", "search_inbox"].includes(action) ? "query" : ["answer", "clarify", "unsupported"].includes(action) ? "conversation" : "execute"),
-          pendingActionDecision: args.pendingActionDecision || "none",
-          responseLanguage: args.responseLanguage === "pt" ? "pt" : "en",
+          turnIntent: actionArgs.turnIntent || (["find_brands", "recommend_brands", "search_inbox"].includes(action) ? "query" : ["answer", "clarify", "unsupported"].includes(action) ? "conversation" : "execute"),
+          pendingActionDecision: actionArgs.pendingActionDecision || "none",
+          responseLanguage: actionArgs.responseLanguage === "pt" ? "pt" : "en",
           scopeDecision: conversation?.collabId ? "in_scope" : "not_applicable",
           scopeHelpTargetType: "none", scopeHelpTargetCollabId: "", scopeHelpTargetPath: "",
-          workflowTaskDecision: args.workflowTaskDecision || "none", workflowResumeTaskId: args.workflowResumeTaskId || "",
-          hubTaskMemoryJson: JSON.stringify(args.hubTaskMemory || {}),
-          creatorMemoryUpdatesJson: JSON.stringify(args.creatorMemoryUpdates || []),
+          workflowTaskDecision: actionArgs.workflowTaskDecision || "none", workflowResumeTaskId: actionArgs.workflowResumeTaskId || "",
+          hubTaskMemoryJson: JSON.stringify(actionArgs.hubTaskMemory || {}),
+          creatorMemoryUpdatesJson: JSON.stringify(actionArgs.creatorMemoryUpdates || []),
         })
         const activeWorkflow = conversation?.activeWorkflow && ["active", "awaiting_input", "awaiting_confirmation"].includes(String(conversation.activeWorkflow.status))
           ? conversation.activeWorkflow : null
@@ -8010,7 +8180,7 @@ export async function executeCreatorManagerRequest({
         const evidenceStartIndex = Array.isArray(execution.steps) ? execution.steps.length : 0
         const inner = await executeCreatorManagerRequest({
           user, conversation, prompt, settings, execution,
-          context: { ...context, responsesHubPlanResult: innerPlanResult },
+          context: { ...context, responsesHubPlanResult: innerPlanResult, resolvedConversationResult },
         })
         const receiptMetadata: any = inner.metadata && typeof inner.metadata === "object" ? inner.metadata : null
         const receiptWorkflowId = String(receiptMetadata?.workflowId || workflowId || "")
@@ -8032,7 +8202,7 @@ export async function executeCreatorManagerRequest({
           steps: handlerExecutionSteps,
         }))
         const irreversibleDispatch = action === "send_brand_email"
-          || action === "inbox_request" && ["reply", "delete_permanently"].includes(String(args.inboxOperation || ""))
+          || action === "inbox_request" && ["reply", "delete_permanently"].includes(String(actionArgs.inboxOperation || ""))
         const creatorResult = {
           ok: true, action: routed.action, workflowId: receiptWorkflowId || workflowId, disposition,
           text: String(inner.text || "").slice(0, 6000),
@@ -8065,6 +8235,7 @@ export async function executeCreatorManagerRequest({
     throw error
   }
   const plan = managerPlanResult.value
+  bindResolvedConversationResultToPlan(plan, context, context.resolvedConversationResult)
   execution.responseLanguage = plan.responseLanguage
   if (Array.isArray((managerPlanResult as any).responsesHubResults)) {
     const toolResults = (managerPlanResult as any).responsesHubResults as Array<{ name: string; result: any }>
@@ -8641,122 +8812,94 @@ export async function executeCreatorManagerRequest({
       responseLanguage: plan.responseLanguage,
       canRun: (permission) => permission === "brand_pitch_draft",
       execute: async () => {
-    if (settings?.brandPitchDraftEnabled === false) {
-      execution.status = "blocked"; execution.errorCode = "manager_brand_pitch_draft_disabled"
-      execution.resultSummary = "AI brand pitch drafting is disabled in Manager permissions."
-      execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
-      return { text: "AI pitch drafts are turned off in Manager settings. You can enable them under Brand outreach & email permissions, or write a message manually in the brand composer.", execution, credits: managerPlanResult.credits, metadata: null }
-    }
-    const brandLookupStartedAt = Date.now()
-    const selectedBrand = await findSelectedBrand(prompt, context.selectedBrandId, plan.brandName, conversation)
-    if (!selectedBrand) {
-      const text = "Which brand should I write to? Ask me to find brands first, or choose a brand in the directory. I can prepare an unsent draft; you’ll choose contacts and review the complete email in the contact composer."
-      execution.status = "succeeded"; execution.resultSummary = "Asked the creator to select a brand before drafting."
-      execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
-      return { text, execution, credits: managerPlanResult.credits, metadata: null }
-    }
-    execution.steps.push({
-      agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "read_brand_record", status: "succeeded",
-      promptSummary: "Resolve one selected or clearly named visible brand record.",
-      outputSummary: `Loaded the visible brand record for ${String(selectedBrand.name).slice(0, 120)}; recipient addresses remain server-side.`, durationMs: Math.max(0, Date.now() - brandLookupStartedAt),
-    })
-    const profileReadStartedAt = Date.now()
-    const profile: any = await User.findById(userId).select({
-      firstName: 1, lastName: 1, plan: 1,
-      "creatorProfile.niche": 1, "creatorProfile.contentStyle": 1, "creatorProfile.bio": 1, "creatorProfile.languages": 1,
-      "socialAccounts.instagram.handle": 1, "socialAccounts.instagram.followers": 1,
-      "socialAccounts.tiktok.handle": 1, "socialAccounts.tiktok.followers": 1,
-      "socialAccounts.youtube.handle": 1, "socialAccounts.youtube.followers": 1,
-    }).lean()
-    if (!profile) throw new AiTeamError("user_not_found", 404)
-    execution.steps.push({
-      agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "read_creator_profile", status: "succeeded",
-      promptSummary: "Read only profile fields required to personalize the selected pitch and check contact eligibility.",
-      outputSummary: "Loaded the signed-in creator's relevant public profile fields; login and recovery details were not queried.", durationMs: Math.max(0, Date.now() - profileReadStartedAt),
-    })
-    const recipients = eligibleBrandContacts(selectedBrand, profile)
-    execution.steps.push({
-      agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "check_brand_contact_eligibility", status: recipients.length ? "succeeded" : "failed",
-      promptSummary: "Recheck current plan access and bounced status for the selected brand before preparing an outreach draft.",
-      outputSummary: recipients.length ? `Found ${recipients.length} eligible contact option${recipients.length === 1 ? "" : "s"}; none was selected as a recipient.` : "No contact address is available to this plan. No draft or email was created.", durationMs: 0,
-    })
-    if (!recipients.length) {
-      const text = "I can’t create a draft for that brand because it has no contact address available to your current plan. No email was sent."
-      execution.status = "blocked"; execution.errorCode = "manager_brand_contact_unavailable"
-      execution.resultSummary = "The selected brand has no non-bounced contact address available to this creator's plan."
-      execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
-      return { text, execution, credits: managerPlanResult.credits, metadata: null }
-    }
-    const researchStartedAt = Date.now()
-    const brandResearch = await getBrandAiContext(String(selectedBrand._id), { actorUserId: userId })
-    execution.steps.push({
-      agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "load_sourced_brand_context", status: "succeeded",
-      promptSummary: "Load reviewed brand context and source-backed, date-validated recent information when available.",
-      outputSummary: brandResearch.summary ? "Loaded reusable sourced context; dated items are independently validated before the pitch writer receives them." : "No reusable sourced summary was available; the pitch will use reviewed listing details only.", durationMs: Math.max(0, Date.now() - researchStartedAt),
-    })
-    const pitchBrand = {
-      ...selectedBrand,
-      aiContext: {
-        ...(selectedBrand.aiContext || {}),
-        summary: brandResearch.summary || selectedBrand?.aiContext?.summary || "",
-        recentItems: brandResearch.recentItems,
-        sources: brandResearch.sources,
-      },
-    }
-    if (brandResearch.usage) {
-      const specialistSucceeded = Boolean(brandResearch.updated || brandResearch.summary)
-      const researchModel = brandResearch.model || getAiAgentModelConfig("brand-enrichment-specialist").model
-      const researchDurationMs = Math.max(0, Date.now() - researchStartedAt)
-      const estimatedCostUsd = addBrandResearchUsage(execution, { model: researchModel, ...brandResearch.usage, durationMs: researchDurationMs })
-      execution.steps.push({
-        agentId: "brand-enrichment-specialist", agentName: "Brand Enrichment Specialist", kind: "specialist",
-        status: specialistSucceeded ? "succeeded" : "failed", model: researchModel,
-        promptSummary: `Refresh current public context for ${String(selectedBrand.name).slice(0, 120)} before writing the pitch.`,
-        outputSummary: specialistSucceeded
-          ? `Returned stable brand context and ${brandResearch.recentItems.length} date-checked recent update${brandResearch.recentItems.length === 1 ? "" : "s"}.`
-          : `Research could not be refreshed (${brandResearch.reason || "unavailable"}); only reviewed brand copy is eligible as fallback context.`,
-        durationMs: researchDurationMs, inputTokens: brandResearch.usage.inputTokens,
-        outputTokens: brandResearch.usage.outputTokens, creditsCharged: 0, estimatedCostUsd,
-      })
-    }
-    const pitchStartedAt = Date.now()
-    const pitch = await generateBrandPitch({ user, prompt, profile, brand: pitchBrand, requestedContentLanguage: plan.requestedContentLanguage })
-    addModelUsage(execution, pitch)
-    const subject = String(pitch.value.subject || "").trim().slice(0, 150)
-    const body = String(pitch.value.body || "").trim().slice(0, 2400)
-    if (!subject || body.length < 40) throw new AiTeamError("manager_pitch_draft_invalid", 502)
-    execution.steps.push({
-      agentId: "pitch-writer", agentName: "Pitch Writer", kind: "specialist", status: "succeeded", model: pitch.model,
-      promptSummary: `Write a fact-grounded first-contact pitch for ${String(selectedBrand.name).slice(0, 120)} from the creator's supplied profile and request.`,
-      outputSummary: "Prepared a plain-text subject and body; no email was sent.", durationMs: Math.max(0, Date.now() - pitchStartedAt),
-      inputTokens: pitch.inputTokens, outputTokens: pitch.outputTokens, creditsCharged: pitch.creditsCharged, estimatedCostUsd: pitch.estimatedCostUsd,
-    })
-    const saveStartedAt = Date.now()
-    const savedDraft: any = await EmailDraft.create({
-      userId: new mongoose.Types.ObjectId(userId), kind: "brand", brandId: selectedBrand._id,
-      // Do not preselect every eligible mailbox. The creator chooses recipients
-      // in the reviewed contact composer before the explicit send action.
-      brandName: selectedBrand.name, recipients: [], recipientText: "",
-      subject, html: plainTextEmailHtml(body), attachments: [],
-    })
-    execution.steps.push({
-      agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "save_email_draft", status: "succeeded",
-      promptSummary: "Save the unsent pitch in the signed-in creator's own email drafts.",
-      outputSummary: `Saved draft ${String(savedDraft._id)} for ${selectedBrand.name}; eligible contacts were not preselected and sending remains a separate user action.`, durationMs: Math.max(0, Date.now() - saveStartedAt),
-    })
-    execution.steps.push({
-      agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "workflow", status: "succeeded",
-      promptSummary: "Run the deterministic brand-outreach workflow: check access, load scoped context, call Pitch Writer, save an unsent draft, then hand off to the contact composer for creator review.",
-      outputSummary: `Completed the workflow for ${selectedBrand.name}. Pitch Writer created a draft; no email was sent.`,
-      durationMs: Math.max(0, Date.now() - startedAt.getTime()),
-    })
-    const text = `I drafted a pitch for ${selectedBrand.name}. Open the email composer to choose the exact contact, adjust the subject or message, add attachments, and set either follow-up. Nothing was sent.`
-    execution.status = "succeeded"; execution.resultSummary = `Saved an unsent brand pitch draft for ${selectedBrand.name}.`
-    execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
-    return {
-      text, execution, credits: pitch.credits,
-      metadata: { kind: "email_draft_created", contentLanguage: plan.requestedContentLanguage || "English", draftId: String(savedDraft._id), brandId: String(selectedBrand._id), brandName: selectedBrand.name, subject, body },
-    }
+        if (settings?.brandPitchDraftEnabled === false) {
+          execution.status = "blocked"; execution.errorCode = "manager_brand_pitch_draft_disabled"
+          execution.resultSummary = "AI brand pitch drafting is disabled in Manager permissions."
+          execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+          return { text: "AI pitch drafts are turned off in Manager settings. You can enable them under Brand outreach & email permissions, or write a message manually in the brand composer.", execution, credits: managerPlanResult.credits, metadata: null }
+        }
+        const resolvedIds = (context.selectedBrandIds || []).filter((id) => mongoose.isValidObjectId(id))
+        const brandLookupStartedAt = Date.now()
+        let selectedBrands: any[] = []
+        if (resolvedIds.length) selectedBrands = await findSelectedBrands({ prompt: "", selectedIds: resolvedIds })
+        else {
+          const selectedBrand = await findSelectedBrand(prompt, context.selectedBrandId, plan.brandName, conversation)
+          if (selectedBrand) selectedBrands = [selectedBrand]
+        }
+        if (!selectedBrands.length) {
+          const text = "Which brand should I write to? Ask me to find brands first, or choose a brand in the directory. I can prepare an unsent draft; you’ll choose contacts and review the complete email in the contact composer."
+          execution.status = "succeeded"; execution.resultSummary = "Asked the creator to select a brand before drafting."
+          execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+          return { text, execution, credits: managerPlanResult.credits, metadata: null }
+        }
+        if (resolvedIds.length && selectedBrands.length !== resolvedIds.length) {
+          execution.status = "blocked"; execution.errorCode = "manager_brand_result_scope_invalid"
+          execution.resultSummary = "One or more referenced brands were not visible to this creator; no drafts were created."
+          execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+          return { text: "One or more brands from that result are no longer available in your directory. I did not create drafts for a partial selection.", execution, credits: managerPlanResult.credits, metadata: null }
+        }
+        const profileReadStartedAt = Date.now()
+        const profile: any = await User.findById(userId).select({
+          firstName: 1, lastName: 1, plan: 1,
+          "creatorProfile.niche": 1, "creatorProfile.contentStyle": 1, "creatorProfile.bio": 1, "creatorProfile.languages": 1,
+          "socialAccounts.instagram.handle": 1, "socialAccounts.instagram.followers": 1,
+          "socialAccounts.tiktok.handle": 1, "socialAccounts.tiktok.followers": 1,
+          "socialAccounts.youtube.handle": 1, "socialAccounts.youtube.followers": 1,
+        }).lean()
+        if (!profile) throw new AiTeamError("user_not_found", 404)
+        execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "read_creator_profile", status: "succeeded", promptSummary: "Read only profile fields required to personalize the selected pitches and check contact eligibility.", outputSummary: "Loaded the signed-in creator's relevant public profile fields; login and recovery details were not queried.", durationMs: Math.max(0, Date.now() - profileReadStartedAt) })
+        const recipientsByBrand = selectedBrands.map((brand) => ({ brand, recipients: eligibleBrandContacts(brand, profile) }))
+        const noContactBrands = recipientsByBrand.filter((row) => !row.recipients.length).map((row) => String(row.brand.name || "").slice(0, 120))
+        if (noContactBrands.length) {
+          execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "check_brand_contact_eligibility", status: "failed", promptSummary: "Recheck current plan access and bounced status for every selected brand before saving drafts.", outputSummary: `${noContactBrands.length} selected brand(s) have no eligible contact; no partial batch was saved.`, durationMs: 0 })
+          execution.status = "blocked"; execution.errorCode = "manager_brand_contact_unavailable"
+          execution.resultSummary = "At least one selected brand has no eligible contact; no drafts were created."
+          execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+          return { text: "At least one selected brand has no contact available to your plan. I did not save a partial batch, and no email was sent.", execution, credits: managerPlanResult.credits, metadata: null }
+        }
+        const source = context.resolvedConversationResult?.ok ? context.resolvedConversationResult : null
+        const sourceMetadata = source?.metadata && typeof source.metadata === "object" ? source.metadata : null
+        const sourceRows: any[] = Array.isArray(source?.items) ? source.items : []
+        const drafts: Array<Record<string, unknown>> = []
+        let lastCredits = managerPlanResult.credits
+        for (const selectedBrand of selectedBrands) {
+          execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "read_brand_record", status: "succeeded", promptSummary: "Resolve a selected visible brand from the creator's result reference.", outputSummary: `Loaded the visible brand record for ${String(selectedBrand.name).slice(0, 120)}; recipient addresses remain server-side.`, durationMs: Math.max(0, Date.now() - brandLookupStartedAt) })
+          const researchStartedAt = Date.now()
+          const brandResearch = await getBrandAiContext(String(selectedBrand._id), { actorUserId: userId })
+          execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "load_sourced_brand_context", status: "succeeded", promptSummary: "Load reviewed brand context and source-backed, date-validated recent information when available.", outputSummary: brandResearch.summary ? "Loaded reusable sourced context; dated items are independently validated before the pitch writer receives them." : "No reusable sourced summary was available; the pitch will use reviewed listing details only.", durationMs: Math.max(0, Date.now() - researchStartedAt) })
+          const pitchBrand = { ...selectedBrand, aiContext: { ...(selectedBrand.aiContext || {}), summary: brandResearch.summary || selectedBrand?.aiContext?.summary || "", recentItems: brandResearch.recentItems, sources: brandResearch.sources } }
+          if (brandResearch.usage) {
+            const specialistSucceeded = Boolean(brandResearch.updated || brandResearch.summary)
+            const researchModel = brandResearch.model || getAiAgentModelConfig("brand-enrichment-specialist").model
+            const researchDurationMs = Math.max(0, Date.now() - researchStartedAt)
+            const estimatedCostUsd = addBrandResearchUsage(execution, { model: researchModel, ...brandResearch.usage, durationMs: researchDurationMs })
+            execution.steps.push({ agentId: "brand-enrichment-specialist", agentName: "Brand Enrichment Specialist", kind: "specialist", status: specialistSucceeded ? "succeeded" : "failed", model: researchModel, promptSummary: `Refresh current public context for ${String(selectedBrand.name).slice(0, 120)} before writing the pitch.`, outputSummary: specialistSucceeded ? `Returned stable brand context and ${brandResearch.recentItems.length} date-checked recent update${brandResearch.recentItems.length === 1 ? "" : "s"}.` : `Research could not be refreshed (${brandResearch.reason || "unavailable"}); only reviewed brand copy is eligible as fallback context.`, durationMs: researchDurationMs, inputTokens: brandResearch.usage.inputTokens, outputTokens: brandResearch.usage.outputTokens, creditsCharged: 0, estimatedCostUsd })
+          }
+          const matchedSourceRow = sourceRows.length === 1 ? sourceRows[0]
+            : sourceRows.find((row: any) => String(row?.brandId || "") === String(selectedBrand._id))
+          const sourceContent = matchedSourceRow && typeof matchedSourceRow === "object" ? matchedSourceRow
+            : sourceRows.length ? null : sourceMetadata
+          const sourceTemplate = sourceContent?.template && typeof sourceContent.template === "object" ? sourceContent.template : null
+          let subject = String(plan.pitchSubject || sourceContent?.subject || sourceContent?.title || sourceTemplate?.title || "").trim().slice(0, 150)
+          let body = String(plan.pitchBody || sourceContent?.body || sourceContent?.text || sourceTemplate?.body || "").trim().slice(0, 2400)
+          if (!subject || body.length < 40) {
+            const pitchStartedAt = Date.now()
+            const pitch = await generateBrandPitch({ user, prompt, profile, brand: pitchBrand, requestedContentLanguage: plan.requestedContentLanguage })
+            addModelUsage(execution, pitch); lastCredits = pitch.credits
+            subject = String(pitch.value.subject || "").trim().slice(0, 150)
+            body = String(pitch.value.body || "").trim().slice(0, 2400)
+            execution.steps.push({ agentId: "pitch-writer", agentName: "Pitch Writer", kind: "specialist", status: "succeeded", model: pitch.model, promptSummary: `Write a fact-grounded first-contact pitch for ${String(selectedBrand.name).slice(0, 120)} from the creator's supplied profile and request.`, outputSummary: "Prepared a plain-text subject and body; no email was sent.", durationMs: Math.max(0, Date.now() - pitchStartedAt), inputTokens: pitch.inputTokens, outputTokens: pitch.outputTokens, creditsCharged: pitch.creditsCharged, estimatedCostUsd: pitch.estimatedCostUsd })
+          }
+          if (!subject || body.length < 40) throw new AiTeamError("manager_pitch_draft_invalid", 502)
+          const savedDraft: any = await EmailDraft.create({ userId: new mongoose.Types.ObjectId(userId), kind: "brand", brandId: selectedBrand._id, brandName: selectedBrand.name, recipients: [], recipientText: "", subject, html: normalizeManagerEmailBody(body, 2400).html, attachments: [] })
+          execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "save_email_draft", status: "succeeded", promptSummary: "Save the unsent pitch in the signed-in creator's own email drafts.", outputSummary: `Saved an unsent draft for ${selectedBrand.name}; eligible contacts were not preselected and sending remains a separate user action.`, durationMs: 0 })
+          drafts.push({ draftId: String(savedDraft._id), brandId: String(selectedBrand._id), brandName: selectedBrand.name, subject, body, contentLanguage: plan.requestedContentLanguage || "English" })
+        }
+        execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "workflow", status: "succeeded", promptSummary: "Run the registered brand pitch workflow for every explicitly selected visible brand, saving only unsent drafts.", outputSummary: `Saved ${drafts.length} unsent brand pitch draft(s); no email was sent.`, durationMs: Math.max(0, Date.now() - startedAt.getTime()) })
+        execution.status = "succeeded"; execution.resultSummary = `Saved ${drafts.length} unsent brand pitch draft(s). No email was sent.`
+        execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+        const first = drafts[0] || {}
+        return { text: drafts.length === 1 ? `I drafted a pitch for ${String(first.brandName)}. Open the email composer to choose the exact contact, review the content, and send only if you confirm. Nothing was sent.` : `I created ${drafts.length} unsent pitch drafts for the selected brands. Review each draft and choose contacts before any send. Nothing was sent.`, execution, credits: lastCredits, metadata: drafts.length === 1 ? { kind: "email_draft_created", ...first } : { kind: "email_draft_created", batch: true, drafts } }
       },
     })
   }
