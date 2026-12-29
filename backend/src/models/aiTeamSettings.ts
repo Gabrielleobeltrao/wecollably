@@ -78,6 +78,10 @@ const AiTeamSettingsSchema = new Schema({
   brandFollowupDraftEnabled: { type: Boolean, default: true },
   brandOpenedNoReplyDraftEnabled: { type: Boolean, default: true },
   brandChatSendEnabled: { type: Boolean, default: false },
+  // Temporary server-managed test override; deliberately excluded from user settings APIs.
+  hubModelOverride: { type: String, enum: ["gpt-6.1-sol", null], default: null },
+  hubReasoningEffortOverride: { type: String, enum: ["medium", null], default: null },
+  hubModelOverrideExpiresAt: { type: Date, default: null },
   timezone: { type: String, default: "UTC", maxlength: 80 },
   lastUpdatedByUserId: { type: Schema.Types.ObjectId, ref: "User", default: null },
 }, { timestamps: true })

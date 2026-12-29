@@ -64,25 +64,37 @@ function discoveredNames(items: any[]): string[] {
   })
 }
 
-function summarizeCapabilityArguments(args: Record<string, unknown>): Record<string, unknown> {
+export function summarizeCapabilityArguments(args: Record<string, unknown>): Record<string, unknown> {
   const summary: Record<string, unknown> = { providedKeys: Object.keys(args).sort().slice(0, 32) }
   const fieldTypes: Record<string, string> = {}
-  for (const key of ["searchTerms", "brandCategories"]) {
+  const safeTextFields = ["searchTerms", "brandCategories", "inboxSearchTerms", "inboxCategoryName"]
+  for (const key of safeTextFields) {
     if (!Object.prototype.hasOwnProperty.call(args, key)) continue
     fieldTypes[key] = Array.isArray(args[key]) ? "array" : typeof args[key]
     const values = Array.isArray(args[key]) ? args[key] as unknown[] : []
-    summary[key] = values.slice(0, 8).map((item) => String(item || "")
+    const sanitize = (item: unknown) => String(item || "")
       .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email redacted]")
-      .replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 100))
+      .replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 100)
+    summary[key] = Array.isArray(args[key]) ? values.slice(0, 8).map(sanitize) : key === "inboxSearchTerms" && typeof args[key] === "string" ? sanitize(args[key]) : []
   }
   for (const key of ["brandResultLimit", "excludePreviouslyContacted", "usePreviousBrandResults"]) {
     if (!Object.prototype.hasOwnProperty.call(args, key)) continue
     fieldTypes[key] = typeof args[key]
     if (["number", "boolean"].includes(typeof args[key])) summary[key] = args[key]
   }
+  const inboxFields = ["inboxOperation", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo"]
+  for (const key of inboxFields) {
+    if (!Object.prototype.hasOwnProperty.call(args, key)) continue
+    const value = args[key]
+    fieldTypes[key] = value === null ? "null" : Array.isArray(value) ? "array" : typeof value
+    if (typeof value === "boolean" || typeof value === "number") summary[key] = value
+    else if (typeof value === "string") summary[key] = value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80)
+  }
+  summary.missingRelevantFields = [...safeTextFields, ...inboxFields].filter((key) => !Object.prototype.hasOwnProperty.call(args, key))
   if (Object.keys(fieldTypes).length) summary.fieldTypes = fieldTypes
   const invalidFields = Object.entries(fieldTypes).filter(([key, type]) =>
-    (["searchTerms", "brandCategories"].includes(key) && type !== "array")
+    (["searchTerms", "brandCategories", "inboxSearchTerms"].includes(key) && type !== "array")
+    || (key === "inboxCategoryName" && type !== "string")
     || (key === "brandResultLimit" && type !== "number")
     || (["excludePreviouslyContacted", "usePreviousBrandResults"].includes(key) && type !== "boolean"),
   ).map(([key]) => key)

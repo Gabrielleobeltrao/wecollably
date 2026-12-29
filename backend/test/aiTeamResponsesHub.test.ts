@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { evaluateResponsesHubAnswer, runResponsesHub, summarizeResponsesHubConversation } from "../src/services/aiTeamResponsesHub.js"
+import { evaluateResponsesHubAnswer, runResponsesHub, summarizeResponsesHubConversation, summarizeCapabilityArguments } from "../src/services/aiTeamResponsesHub.js"
 
 test("native tool search loads a deferred tool before its function call", async () => {
   const requests: any[] = []
@@ -216,4 +216,13 @@ test("progressive conversation summary retains recent language and task context"
   assert.match(result.summary, /skincare pitch in English/)
   assert.match(body.input, /Earlier goal: contact selected brands/)
   assert.match(body.instructions, /without email addresses/)
+})
+
+test("inbox telemetry distinguishes absent and invalid sanitized search criteria", () => {
+  const absent: any = summarizeCapabilityArguments({ inboxOperation: "search" })
+  assert.ok(absent.missingRelevantFields.includes("inboxSearchTerms"))
+  const invalid: any = summarizeCapabilityArguments({ inboxOperation: "search", inboxSearchTerms: "hello@test.example", inboxFolder: "inbox" })
+  assert.equal(invalid.inboxSearchTerms, "[email redacted]")
+  assert.ok(invalid.invalidFields.includes("inboxSearchTerms"))
+  assert.equal(JSON.stringify(invalid).includes("hello@test.example"), false)
 })

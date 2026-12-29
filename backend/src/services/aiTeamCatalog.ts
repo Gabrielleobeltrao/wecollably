@@ -31,6 +31,17 @@ export function getAiAgentModelConfig(agentId: AiTeamModelAgentId) {
   return AI_AGENT_MODEL_CONFIG[agentId]
 }
 
+export function getResponsesHubModelConfig(settings?: any, now = new Date()) {
+  const base = getAiAgentModelConfig("general-manager")
+  const expiresAt = settings?.hubModelOverrideExpiresAt ? new Date(settings.hubModelOverrideExpiresAt) : null
+  if (settings?.hubModelOverride === "gpt-6.1-sol"
+    && settings?.hubReasoningEffortOverride === "medium"
+    && expiresAt && Number.isFinite(expiresAt.getTime()) && expiresAt > now) {
+    return { model: "gpt-6.1-sol", reasoningEffort: "medium" } as const
+  }
+  return base
+}
+
 /** Historical executions keep prior IDs in MongoDB; the UI joins them to the current specialist. */
 export function canonicalAiAgentId(agentId: string) {
   if (agentId === "plus-pitch-writer") return "pitch-writer"

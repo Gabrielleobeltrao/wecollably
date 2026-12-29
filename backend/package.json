@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "build": "tsc",
+    "build": "tsc && node scripts/writeBuildIdentity.mjs",
     "test": "tsx --test test/*.test.ts",
     "eval:hub": "tsx evals/evaluateHubRun.ts",
     "eval:hub-llm-first": "tsx evals/llmFirstReplay.ts",

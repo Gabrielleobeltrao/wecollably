@@ -28,7 +28,7 @@ import { AffiliateSupportCode } from "../models/affiliateSupportCode.js"
 import { AppNotificationAudit, WEB_PUSH_PREFERENCE_DEFAULTS, WebPushPreference } from "../models/webPush.js"
 import { chargeAiCredits, precheckAiCredits, tokensToCredits } from "./aiCredits.js"
 import { PITCH_WRITER_CORE_INSTRUCTIONS } from "./aiTemplateGenerator.js"
-import { AI_MANAGER_ROUTE_TARGET_IDS, AI_TEAM_AGENTS, getAiAgentInputContract, getAiAgentModelConfig, getAiTeamCollabIdentity, type AiTeamModelAgentId } from "./aiTeamCatalog.js"
+import { AI_MANAGER_ROUTE_TARGET_IDS, AI_TEAM_AGENTS, getAiAgentInputContract, getAiAgentModelConfig, getResponsesHubModelConfig, getAiTeamCollabIdentity, type AiTeamModelAgentId } from "./aiTeamCatalog.js"
 import { estimateAiModelCostUsd } from "./aiModelCosts.js"
 import { getRuntimeIdentity } from "./runtimeIdentity.js"
 import { getBrandAiContext, getCurrentBrandRecentItems, brandDescriptionNeedsReview, searchBrandKnowledge } from "./brandAiContext.js"
@@ -2505,7 +2505,7 @@ async function executeBrandEmailSendWorkflowLegacy({ user, prompt, conversation,
       : "AI pitch writing is turned off. Enable “Create AI pitch drafts” so I can write the message; no email was sent.", execution, credits: managerPlanResult.credits, metadata: null }
   }
 
-  const selectedBrand = await findSelectedBrand(prompt, context.selectedBrandId, plan.brandName)
+  const selectedBrand = await findSelectedBrand(prompt, context.selectedBrandId, plan.brandName, conversation)
   if (!selectedBrand) {
     const clarification = brandSendClarification("brand", language, plan.response)
     execution.status = "succeeded"; execution.intent = "send_brand_email_clarify_brand"
@@ -2981,7 +2981,29 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
   return { ...sent, credits: pitchUsage || managerPlanResult.credits }
 }
 
-async function findSelectedBrand(prompt: string, selectedBrandId?: string | null, brandHint?: string | null) {
+function normalizeDirectoryEntityName(value: unknown) {
+  return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join(" ")
+}
+
+export function matchesDirectoryEntityName(prompt: string, name: string) {
+  const normalizedName = normalizeDirectoryEntityName(name)
+  return Boolean(normalizedName) && ` ${normalizeDirectoryEntityName(prompt)} `.includes(` ${normalizedName} `)
+}
+
+export function previousBrandResultIds(messages: any[], target: string) {
+  return messages.flatMap((message: any) => {
+    if (message?.role !== "assistant") return []
+    const metadata = message.metadata?.toObject?.() || message.metadata || {}
+    const rows = [metadata.results, metadata.brands, metadata.recommendations, metadata.items].filter(Array.isArray).flat()
+    return rows.flatMap((row: any) => {
+      const id = String(row?.brandId || row?._id || row?.id || "")
+      const name = String(row?.name || row?.brandName || "")
+      return mongoose.isValidObjectId(id) && matchesDirectoryEntityName(target, name) ? [id] : []
+    })
+  })
+}
+
+async function findSelectedBrand(prompt: string, selectedBrandId?: string | null, brandHint?: string | null, conversation?: any) {
   if (selectedBrandId && mongoose.isValidObjectId(selectedBrandId)) {
     const brand = await Brand.findOne({ $and: [creatorVisibleBrandFilter(), { _id: selectedBrandId }] })
       .select({ name: 1, nameLower: 1, description: 1, tags: 1, emailList: 1, "aiContext.summary": 1, "aiContext.recentItems": 1, "aiContext.sources": 1, "aiContext.source": 1, "aiContext.researchVersion": 1, "aiContext.descriptionNeedsReview": 1 }).lean()
@@ -2990,13 +3012,20 @@ async function findSelectedBrand(prompt: string, selectedBrandId?: string | null
   if (!brandHint && !/\b(pitch|draft|email|proposta|contatar|escrev|write|compose)\b/i.test(prompt)) return null
   const brands: any[] = await Brand.find(creatorVisibleBrandFilter())
     .select({ name: 1, nameLower: 1 }).lean()
-  const normalizedPrompt = tokenize(brandHint || prompt).join(" ")
+  const normalizedPrompt = ` ${normalizeDirectoryEntityName(brandHint || prompt)} `
+  const priorIds = previousBrandResultIds(Array.isArray(conversation?.messages) ? conversation.messages : [], brandHint || prompt)
+  const carriedId = priorIds[priorIds.length - 1]
+  if (carriedId) {
+    const brand = await Brand.findOne({ $and: [creatorVisibleBrandFilter(), { _id: carriedId }] })
+      .select({ name: 1, nameLower: 1, description: 1, tags: 1, emailList: 1, "aiContext.summary": 1, "aiContext.recentItems": 1, "aiContext.sources": 1, "aiContext.source": 1, "aiContext.researchVersion": 1, "aiContext.descriptionNeedsReview": 1 }).lean()
+    if (brand) return { ...brand, emailList: filterActiveHunterContacts(brand.emailList || []) }
+  }
   const match = brands
     .filter((brand) => {
-      const name = tokenize(brand.name).join(" ")
-      return name.length > 2 && normalizedPrompt.includes(name)
+      const name = normalizeDirectoryEntityName(brand.name)
+      return Boolean(name) && normalizedPrompt.includes(` ${name} `)
     })
-    .sort((a, b) => tokenize(b.name).length - tokenize(a.name).length)[0] || null
+    .sort((a, b) => normalizeDirectoryEntityName(b.name).length - normalizeDirectoryEntityName(a.name).length)[0] || null
   if (!match) return null
   const brand = await Brand.findOne({ $and: [creatorVisibleBrandFilter(), { _id: match._id }] }).select({ name: 1, nameLower: 1, description: 1, tags: 1, emailList: 1, "aiContext.summary": 1, "aiContext.recentItems": 1, "aiContext.sources": 1, "aiContext.source": 1, "aiContext.researchVersion": 1, "aiContext.descriptionNeedsReview": 1 }).lean()
   return brand ? { ...brand, emailList: filterActiveHunterContacts(brand.emailList || []) } : null
@@ -3007,21 +3036,21 @@ async function findSelectedBrands({ prompt, requestedNames = [], selectedIds = [
 }) {
   const namesById = new Map<string, string>()
   const addName = (value: unknown) => {
-    const normalized = tokenize(String(value || "")).join(" ")
-    if (normalized.length > 2) namesById.set(normalized, String(value || "").trim())
+    const normalized = normalizeDirectoryEntityName(value)
+    if (normalized) namesById.set(normalized, String(value || "").trim())
   }
   for (const value of requestedNames) addName(value)
-  const normalizedPrompt = ` ${tokenize(prompt).join(" ")} `
+  const normalizedPrompt = ` ${normalizeDirectoryEntityName(prompt)} `
   const directory: any[] = await Brand.find(creatorVisibleBrandFilter())
     .select({ _id: 1, name: 1 }).lean()
   for (const brand of directory) {
-    const normalizedName = tokenize(brand.name).join(" ")
-    if (normalizedName.length > 2 && normalizedPrompt.includes(` ${normalizedName} `)) addName(brand.name)
+    const normalizedName = normalizeDirectoryEntityName(brand.name)
+    if (normalizedName && normalizedPrompt.includes(` ${normalizedName} `)) addName(brand.name)
   }
   const wantedIds = [...new Set([...selectedIds, ...previousResultIds])]
     .filter((id) => mongoose.isValidObjectId(id))
   const idsFromNames = [...namesById.keys()].flatMap((normalizedName) => {
-    const matches = directory.filter((brand) => tokenize(brand.name).join(" ") === normalizedName)
+    const matches = directory.filter((brand) => normalizeDirectoryEntityName(brand.name) === normalizedName)
     return matches.map((brand) => String(brand._id))
   })
   const ids = [...new Set([...wantedIds, ...idsFromNames])]
@@ -4045,21 +4074,25 @@ export function buildLlmFirstHubContext(input: {
       }
     : null
   const structuredResults = prior.flatMap((message: any, index: number) => {
-    if (message?.role !== "assistant" || !message?.metadata || typeof message.metadata !== "object") return []
-    const metadata = message.metadata?.toObject?.() || message.metadata
-    if (!metadata.kind) return []
+    if (message?.role !== "assistant") return []
+    const metadata = message.metadata?.toObject?.() || message.metadata || {}
+    const hasMetadata = typeof metadata === "object" && Boolean(metadata.kind)
+    const content = redactEmailAddresses(String(message.content || ""))
+    if (!hasMetadata && !content.trim()) return []
     return [{
       reference: String(message._id || `assistant_message_${index}`),
-      kind: String(metadata.kind).slice(0, 80),
+      kind: hasMetadata ? String(metadata.kind).slice(0, 80) : "conversation_output",
       workflowTaskId: String(metadata.workflowTaskId || "").slice(0, 48),
-      summary: redactEmailAddresses(String(message.content || "")).slice(0, 300),
+      summary: content.slice(0, 300),
       // Generated deliverables are durable values, distinct from the short
       // conversational receipt. Keep exact artifacts in scoped model context
       // so natural references do not depend on repeating their full text.
-      deliverables: [
+      deliverables: ([
+        ...(!hasMetadata ? [{ path: "message.content", kind: "content", content: content.slice(0, 6000) }] : []),
         ["metadata", metadata], ["metadata.template", metadata.template],
         ["metadata.pendingAction.template", metadata.pendingAction?.template], ["metadata.pendingAction", metadata.pendingAction],
-      ].flatMap((sourceRow: any[]) => {
+      ] as any[]).flatMap((sourceRow: any) => {
+        if (sourceRow && typeof sourceRow === "object" && !Array.isArray(sourceRow) && sourceRow.path && typeof sourceRow.content === "string") return [sourceRow]
         const [path, source] = sourceRow
         return source && typeof source === "object"
           ? ["bio", "body", "subject", "title", "text", "html", "content"].flatMap((key) => {
@@ -4068,7 +4101,7 @@ export function buildLlmFirstHubContext(input: {
           }) : []
       }),
     }]
-  }).slice(-4)
+  }).slice(-6)
   const summaryThrough = Number(input.conversation?.conversationSummaryThroughMessageCount || 0)
   const conversationSummary = summaryThrough < messages.length - Math.min(6, messages.length)
     ? String(input.conversation?.conversationSummary || "").trim()
@@ -4098,20 +4131,29 @@ function measureHubContext(context: string, tools: HubDiscoveredTool[], instruct
     const characters = JSON.stringify(value).length
     return [key, { characters, estimatedTokens: Math.ceil(characters / 3.3) }]
   }))
-  const toolSchemaCharacters = JSON.stringify(toolPayloadForMetrics(tools)).length
+  const toolMetrics = toolPayloadForMetrics(tools)
+  const toolSchemaCharacters = toolMetrics.initialCharacters
   const instructionCharacters = instructions.length
   return {
     components,
     systemInstructions: { characters: instructionCharacters, estimatedTokens: Math.ceil(instructionCharacters / 3.3) },
     toolSchemas: { characters: toolSchemaCharacters, estimatedTokens: Math.ceil(toolSchemaCharacters / 3.3) },
+    deferredToolSchemas: { count: toolMetrics.deferredCount, characters: toolMetrics.deferredCharacters, includedInInitialModelContext: false },
     totalCharacters: context.length + toolSchemaCharacters + instructionCharacters,
     estimatedTotalTokens: Math.ceil((context.length + toolSchemaCharacters + instructionCharacters) / 3.3),
     estimate: "character_count_divided_by_3.3",
   }
 }
 
-function toolPayloadForMetrics(tools: HubDiscoveredTool[]) {
-  return tools.map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters, deferred: tool.deferred === true }))
+export function toolPayloadForMetrics(tools: HubDiscoveredTool[]) {
+  const immediate = tools.filter((tool) => !tool.deferred).map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters }))
+  const deferred = tools.filter((tool) => tool.deferred)
+  const namespaces = [...new Set(deferred.map((tool) => tool.domain))].map((domain) => ({
+    type: "namespace", name: domain, description: `WeCollably ${domain.replace(/_/g, " ")} capabilities available for this creator and chat scope.`,
+    tools: deferred.filter((tool) => tool.domain === domain).map((tool) => ({ name: tool.name, description: tool.description, deferred: true })),
+  }))
+  const deferredCharacters = JSON.stringify(deferred.map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters }))).length
+  return { initialCharacters: JSON.stringify([...immediate, ...namespaces]).length, deferredCharacters, deferredCount: deferred.length }
 }
 
 export function createPersistedConversationResultTool(conversation: any): HubDiscoveredTool {
@@ -4151,7 +4193,7 @@ async function createResponsesManagerRoute(input: {
   const precheck = precheckAiCredits(input.user)
   if (precheck.planRequired) throw new AiTeamError("ai_plan_required", 403, precheck.status)
   if (!precheck.allowed) throw new AiTeamError("ai_credits_exhausted", 402, precheck.status)
-  const catalogModelConfig = getAiAgentModelConfig("general-manager")
+  const catalogModelConfig = getResponsesHubModelConfig(input.settings)
   const modelConfig = { model: input.modelOverride || catalogModelConfig.model, reasoningEffort: input.reasoningEffortOverride || catalogModelConfig.reasoningEffort }
   const responsesInstructions = `You are the WeCollably Hub and the primary conversational intelligence. Understand the creator's latest message directly from the conversation; do not require or expose an intent, domain, or task classification. Reply naturally in the current message's language. Use a discovered capability only when its data or operation is needed, and use its exact arguments. When a request depends on data that an available search or recommendation capability can retrieve, call that capability before answering; do not promise to search later or claim the data is unavailable without a tool result. Read returned receipts and results before deciding whether another capability is useful or a final answer is enough. Never claim an operation succeeded without a successful tool receipt. A tool's availability does not grant permission: respect server checks, user confirmation, task boundaries, account scope, and plan limits. Ask one concrete question only when an indispensable value is missing. Keep requested content language separate from conversation language. Never repeat recipient addresses or other private data in conversation.`
   const context = buildLlmFirstHubContext({
@@ -8303,7 +8345,7 @@ export async function executeCreatorManagerRequest({
       return { text: "AI pitch drafts are turned off in Manager settings. You can enable them under Brand outreach & email permissions, or write a message manually in the brand composer.", execution, credits: managerPlanResult.credits, metadata: null }
     }
     const brandLookupStartedAt = Date.now()
-    const selectedBrand = await findSelectedBrand(prompt, context.selectedBrandId, plan.brandName)
+    const selectedBrand = await findSelectedBrand(prompt, context.selectedBrandId, plan.brandName, conversation)
     if (!selectedBrand) {
       const text = "Which brand should I write to? Ask me to find brands first, or choose a brand in the directory. I can prepare an unsent draft; you’ll choose contacts and review the complete email in the contact composer."
       execution.status = "succeeded"; execution.resultSummary = "Asked the creator to select a brand before drafting."

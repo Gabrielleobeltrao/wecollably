@@ -21,3 +21,14 @@ test("runtime identity reports deployment metadata without environment secrets",
     else process.env.RENDER_INSTANCE_ID = previousInstance
   }
 })
+
+test("runtime identity rejects malformed deployment SHA values", () => {
+  const previous = process.env.RENDER_GIT_COMMIT
+  process.env.RENDER_GIT_COMMIT = "not-a-sha"
+  try {
+    assert.match(getRuntimeIdentity().commitSha, /^(unknown|[a-f0-9]{7,64})$/)
+  } finally {
+    if (previous === undefined) delete process.env.RENDER_GIT_COMMIT
+    else process.env.RENDER_GIT_COMMIT = previous
+  }
+})

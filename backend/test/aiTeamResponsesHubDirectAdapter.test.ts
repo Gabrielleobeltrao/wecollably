@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { buildLlmFirstHubContext, createLlmFirstResponsesHubTools, createPersistedConversationResultTool } from "../src/services/aiTeamManager.js"
+import { buildLlmFirstHubContext, createLlmFirstResponsesHubTools, createPersistedConversationResultTool, matchesDirectoryEntityName, previousBrandResultIds, toolPayloadForMetrics } from "../src/services/aiTeamManager.js"
 
 test("experimental direct capability schema omits model-authored route and intent sidecars", async () => {
   let dispatched: any = null
@@ -153,4 +153,32 @@ test("LLM-first context preserves complete recent turns and structured result re
   assert.ok(context.previousStructuredResults[0].deliverables.some((item: any) => item.path === "metadata.body" && item.content === "The complete generated email body."))
   assert.ok(context.previousStructuredResults[0].deliverables.some((item: any) => item.path === "metadata.pendingAction.template.title" && item.content === "Nested saved title"))
   assert.ok(context.previousStructuredResults[0].deliverables.some((item: any) => item.path === "metadata.pendingAction.template.body" && item.content === "Nested saved template content."))
+})
+
+test("plain Hub-generated content is addressable as a persisted conversation result", () => {
+  const messages = [{ _id: "assistant-content-1", role: "assistant", content: "Hello, Armani Beauty. I create thoughtful skincare reviews.", metadata: null }]
+  const context = JSON.parse(buildLlmFirstHubContext({ prompt: "Make that a reusable template", conversation: { messages }, creatorMemory: [], platformKnowledge: [], scopeGuardReason: "" }))
+  assert.equal(context.previousStructuredResults[0].reference, "assistant-content-1")
+  assert.equal(context.previousStructuredResults[0].kind, "conversation_output")
+  assert.equal(context.previousStructuredResults[0].deliverables[0].content, messages[0].content)
+  const tool = createPersistedConversationResultTool({ messages })
+  assert.equal((tool.execute as any) instanceof Function, true)
+  return tool.execute({ reference: "assistant-content-1" }).then((result: any) => assert.equal(result.text, messages[0].content))
+})
+
+test("deferred capability schemas are counted outside the initial model context", () => {
+  const metrics = toolPayloadForMetrics([
+    { name: "now", domain: "tasks", description: "Immediate", permission: "read", parameters: { type: "object", properties: { tiny: { type: "string" } } }, execute: async () => ({}) },
+    { name: "later", domain: "brands", description: "Deferred lookup", permission: "read", deferred: true, parameters: { type: "object", properties: { huge: { type: "string", description: "x".repeat(1000) } } }, execute: async () => ({}) },
+  ])
+  assert.ok(metrics.deferredCharacters > 1000)
+  assert.equal(metrics.deferredCount, 1)
+  assert.ok(metrics.initialCharacters < metrics.deferredCharacters)
+})
+
+test("short exact names and IDs from prior brand results remain resolvable", () => {
+  assert.equal(matchesDirectoryEntityName("Write a pitch for LG", "LG"), true)
+  assert.equal(matchesDirectoryEntityName("Write a pitch for LG", "LGE"), false)
+  const id = "507f1f77bcf86cd799439011"
+  assert.deepEqual(previousBrandResultIds([{ role: "assistant", metadata: { kind: "brand_recommendations", results: [{ brandId: id, name: "LG" }] } }], "LG"), [id])
 })

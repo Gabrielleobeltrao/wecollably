@@ -9,6 +9,7 @@ RUN npm ci --include=dev
 
 COPY tsconfig.json ./
 COPY src ./src
+COPY scripts ./scripts
 RUN npm run build
 
 # ===== Runtime stage =====
