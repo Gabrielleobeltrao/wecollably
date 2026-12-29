@@ -230,3 +230,31 @@ Validação desta revisão: build do backend passou; regressões focadas de Engi
 - Schemas de capabilities adiadas são carregados via tool search; métricas separam o resumo inicial de namespaces dos schemas adiados e não os contabilizam como tokens do contexto inicial. O build grava o SHA no artefato compilado para `/health/runtime` funcionar mesmo quando o provedor não injeta uma variável de commit.
 - O override temporário de modelo é server-managed por conta, limitado a Sol/medium e expira em `hubModelOverrideExpiresAt`; Luna/low continua sendo o padrão do catálogo.
 - A resposta do chat renderiza o subconjunto Markdown seguro em vez de exibir os delimitadores como texto.
+
+## Revisão de heurísticas conversacionais (2026-12-28)
+
+- Idioma da resposta, modo de redação do email/template, solicitação de revisão do conteúdo, operação subsequente da inbox e intenção de imagem em template são argumentos estruturados do Hub. Os adapters não os recalculam procurando palavras no prompt. Critérios de categoria sem tag canônica seguem como termos semânticos de busca; tags exatas ainda são usadas quando o usuário fornece uma categoria do catálogo.
+- Continuam deliberadamente determinísticos: autorização/escopo/plano, confirmação ligada à ação persistida, exigência de destinatários explícitos, validação de URLs/datas/valores gravados e proteção contra valores de perfil inventados. Endereços informados pelo usuário podem ser extraídos para busca da própria inbox sem expô-los ao modelo.
+- A política conversacional ainda impede que rótulos `conversation`/`query` despachem mutações. Isso é um limite de execução; não deve inferir o significado da mensagem a partir de frases.
+- Uma confirmação de envio preparado usa a lista elegível e o conteúdo persistidos na mesma ação pendente. Perfil/bio têm capabilities explícitas sobre o handler de conta existente; atualizar valores exatos é reversível e não pede confirmação redundante, enquanto aplicar bio ainda exige aprovação exata vinculada ao draft/task.
+- Os contratos classificam leitura como sem confirmação, geração como revisão, escrita reversível como autorização explícita, envios externos como revisão/confirmação, e exclusões como destrutivas com confirmação. O handler e o Registry continuam verificando permissão, alvo, conteúdo e evidência.
+- A recuperação lexical de memória/resultados e os limites de histórico continuam sendo mecanismos de relevância/orçamento. Referências estruturadas também podem ser recuperadas pelo tool `hub_retrieve_persisted_result`; não há limite de domínio por tipo de conteúdo nessa ferramenta.
+- `tokenize` preserva tokens curtos por padrão; buscas de conteúdo que precisam reduzir ruído passam um mínimo explícito. Marcas curtas (LG, HP, GE, 3M) são cobertas na detecção da entidade, nos termos de busca e na recuperação exata dos IDs de resultados anteriores.
+- Atualização de perfil continua exigindo correspondência exata com o valor informado ou selecionado. O valor pode vir de conteúdo anterior do Hub se a operação estruturada selecionar aquele campo; uma confirmação pendente só reutiliza conteúdo vinculado ao taskId de perfil ativo.
+- Validação focada: `aiTeamConversationPolicy.test.ts`, `aiTeamManagerConversation.test.ts` e `aiTeamResponsesHubDirectAdapter.test.ts`. Não foram feitas chamadas reais à API ou benchmarks.
+
+## Confirmation at Commit (2026-12-28)
+
+- Permissão da conta, intenção explícita e confirmação final são verificações distintas. O Hub interpreta naturalmente uma resposta à ação pendente e declara `pendingActionDecision`; o backend aplica a decisão somente ao `pendingActionId` ativo.
+- Escritas reversíveis de perfil e criação/edição de templates são aplicadas após validação de permissão, quota, argumentos e versão do alvo. Exclusões, mudanças protegidas e envios externos mantêm confirmação final. Aprovar texto não autoriza envio.
+- O envio de marca persiste conteúdo e conjunto exato de destinatários. A seleção textual apenas prepara uma nova revisão; a confirmação final reaproveita o estado salvo. A revisão exibe conteúdo e contatos e revalida elegibilidade antes do envio.
+- Se o creator pedir revisão, a proposta anterior é cancelada antes de preparar outra; conteúdo ou destinatários alterados recebem nova revisão. Claims atômicos e checks existentes preservam expiração, permissão, isolamento e idempotência.
+- Validação: build backend/frontend e 57 testes direcionados de Manager, Hub, estado de workflow, confirmação pendente e adapter. Sem chamadas reais ou operações externas.
+
+## Identidade e Context Engine do Creator Manager (2026-12-28)
+
+- `HUB_SYSTEM_PROMPT` é a instrução central versionada (`HUB_SYSTEM_PROMPT_VERSION`). Reúne identidade/missão, um mapa compacto do produto, compreensão semântica do workspace, descoberta de capabilities e as regras operacionais/segurança já necessárias. A versão entra nas métricas de contexto.
+- `buildLlmFirstHubContext` organiza o payload em `creatorContext`, `platformContext`, `conversationContext` e `executionContext`; a identidade é o quinto componente e fica no system prompt. Memória persistente, RAG, conversa/resultados e estado/capabilities continuam separados.
+- Perfil detalhado não é copiado automaticamente. O Hub consulta os campos relevantes por capability de conta autorizada; namespaces e nomes disponíveis refletem scope, permissões e plano, enquanto schemas completos permanecem adiados pelo tool search.
+- O código não registra uma capability Creator Planner com esse nome. O prompt não inventa seu comportamento; referências a campanhas, oportunidades e experiências de especialistas respeitam as capabilities e guias efetivamente disponíveis.
+- Regressão unitária valida identidade/versionamento, contexto agrupado, scope legível, capacidade disponível e ausência de PII de login. Build e 29 testes direcionados passaram; nenhuma API real ou dado de produção foi usado.

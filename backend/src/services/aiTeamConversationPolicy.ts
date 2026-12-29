@@ -51,8 +51,13 @@ function isReadOnlyAction(plan: HubConversationalPlan): boolean {
 }
 
 function taskDecisionForStandaloneTurn(
+  requested: HubConversationalPlan["workflowTaskDecision"],
   context: HubConversationalContext,
 ): HubConversationalPlan["workflowTaskDecision"] {
+  // Respect an explicit new-task decision from the Hub. An active checkpoint
+  // remains saved by the controller as paused and can be resumed later.
+  if (requested === "start_new") return "start_new"
+  if (requested === "resume_paused") return "resume_paused"
   // A conversational answer or read-only query does not, by itself, prove
   // that an unfinished task was abandoned. Keep its server-owned checkpoint
   // live so the next Hub turn can resume it or explicitly start another task.
@@ -68,8 +73,8 @@ export function applyHubConversationalPolicy<T extends HubConversationalPlan>(
 
   if (plan.turnIntent === "conversation") {
     plan.action = plan.action === "unsupported" ? "unsupported" : "answer"
-    plan.workflowTaskDecision = taskDecisionForStandaloneTurn(context)
-    plan.workflowResumeTaskId = ""
+    plan.workflowTaskDecision = taskDecisionForStandaloneTurn(plan.workflowTaskDecision, context)
+    if (plan.workflowTaskDecision !== "resume_paused") plan.workflowResumeTaskId = ""
     return plan
   }
 
@@ -81,8 +86,8 @@ export function applyHubConversationalPolicy<T extends HubConversationalPlan>(
       plan.action = "answer"
       plan.conversationRecoveryRequired = true
     }
-    plan.workflowTaskDecision = taskDecisionForStandaloneTurn(context)
-    plan.workflowResumeTaskId = ""
+    plan.workflowTaskDecision = taskDecisionForStandaloneTurn(plan.workflowTaskDecision, context)
+    if (plan.workflowTaskDecision !== "resume_paused") plan.workflowResumeTaskId = ""
     return plan
   }
 
@@ -91,7 +96,7 @@ export function applyHubConversationalPolicy<T extends HubConversationalPlan>(
     // A pending reply is meaningful only while a live, server-owned question
     // is open and the router matched this turn to that exact task.
     plan.action = "answer"
-    plan.workflowTaskDecision = taskDecisionForStandaloneTurn(context)
+    plan.workflowTaskDecision = taskDecisionForStandaloneTurn("none", context)
     plan.workflowResumeTaskId = ""
     plan.response = plan.responseLanguage === "pt"
       ? "Não há uma pergunta pendente que corresponda a essa resposta. Me diga o que você quer fazer agora."

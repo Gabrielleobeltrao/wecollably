@@ -47,7 +47,6 @@ import { getPublicApiBaseUrl } from "./publicApiUrl.js"
 import { isPlatformEmailAddress } from "./internalEmail.js"
 import { invalidateInboxSummary } from "./inboxSummary.js"
 import { searchAiPlatformKnowledge, type AiKnowledgeHit } from "./aiPlatformKnowledge.js"
-import { inferInboxSelectionOperation } from "./aiTeamInboxSelection.js"
 import { enqueueClassifiedInboxWorkflowEvents } from "./aiInboxWorkflowRouter.js"
 import { isActiveMaxCreatorPlan, isActiveMaxInboxPlan, isCreatorWorkspaceAccount } from "./creatorPlanEntitlement.js"
 import { aiTeamWorkflowMemory, isAiTeamWorkflowCancellation, restorePausedAiTeamWorkflow } from "./aiTeamWorkflowState.js"
@@ -194,6 +193,7 @@ type ManagerPlan = {
   conversationRecoveryRequired?: boolean
   hubTaskMemory: HubTaskMemory | null
   workflowTaskDecision: "continue_current" | "start_new" | "resume_paused" | "none"
+  pendingActionDecision: "none" | "confirm" | "cancel" | "revise"
   workflowResumeTaskId: string
   routeConfidence?: "low" | "medium" | "high"
   creatorMemoryUpdates?: CreatorMemoryProposal[]
@@ -226,6 +226,8 @@ type ManagerPlan = {
   brandName: string
   brandNames: string[]
   brandOutreachGoal: string
+  brandWritingMode: "" | "saved_template" | "ai_personalized"
+  brandRecipientScope: "" | "all_eligible" | "specific"
   excludePreviouslyContacted: boolean
   brandResultLimit: number
   usePreviousBrandResults: boolean
@@ -265,8 +267,11 @@ type ManagerPlan = {
   templateNewName: string
   templateTitle: string
   templateBody: string
+  templateContentRequested: boolean
   templateImageUrl: string
+  templateImageRequested: boolean
   inboxOperation: "search" | "filter" | "read" | "reply" | "compose" | "archive" | "unarchive" | "trash" | "restore" | "delete_permanently" | "categorize" | "create_category" | "organize" | "followup_draft" | "opened_noreply_draft" | ""
+  inboxSelectionOperation: "" | "read" | "reply" | "archive" | "unarchive" | "trash" | "categorize"
   inboxSearchTerms: string[]
   inboxFolder: "inbox" | "archived" | "trash" | "all" | ""
   inboxDirection: "inbound" | "outbound" | "any" | ""
@@ -652,6 +657,19 @@ export function getPendingManagerInteraction(conversation: any): any {
       multipleRecipients: true,
       allContacts: pendingBatch?.brandSendAllContacts === true,
       templateName: String(pendingBatch?.brandSendTemplateName || "").slice(0, 120),
+      recipientCount: pendingBatch
+        ? (pendingBatch.brandSendBatchItems || []).reduce((count: number, item: any) => count + (Array.isArray(item.eligibleContactEmails) ? item.eligibleContactEmails.length : 0), 0)
+        : Array.isArray(pendingAction?.brandSendContactEmails) ? pendingAction.brandSendContactEmails.length : 0,
+      preparedContent: pendingBatch
+        ? (pendingBatch.brandSendBatchItems || []).slice(0, 8).map((item: any) => ({
+          brandName: String(item.brandName || "Brand").slice(0, 120), subject: String(item.subject || "").slice(0, 180),
+          bodyPreview: String(item.text || "").slice(0, 1600),
+        }))
+        : pendingAction ? [{
+          brandName: String(pendingAction.brandSendBrandName || metadata.brandName || "Brand").slice(0, 120),
+          subject: String(pendingAction.brandSendSubject || "").slice(0, 180),
+          bodyPreview: String(pendingAction.brandSendText || "").slice(0, 1600),
+        }] : [],
       choiceOptions: Array.isArray(metadata.choiceOptions) ? metadata.choiceOptions.slice(0, 8) : Array.isArray(metadata.choices) ? metadata.choices.slice(0, 8) : [],
       brandNames: (pendingBatch?.brandSendBrandNames || []).map((name: unknown) => String(name).slice(0, 160)),
     }
@@ -1130,10 +1148,11 @@ function isSupportCodeChangeRequest(prompt: string) {
 
 const MANAGER_PLAN_SCHEMA = {
   type: "object", additionalProperties: false,
-  required: ["scopeDecision", "scopeHelpTargetType", "scopeHelpTargetCollabId", "scopeHelpTargetPath", "action", "response", "choiceTitle", "choiceHint", "choiceOptions", "searchTerms", "brandCategories", "brandName", "brandNames", "brandOutreachGoal", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults", "pitchSubject", "pitchBody", "profileBio", "profileNiche", "profileContentStyle", "profileLanguages", "profileUsername", "profileFirstName", "profileLastName", "profileBirthday", "profileSocialPlatform", "profileSocialFields", "profileSocialValues", "profileSocialOrder", "profileFeaturedWorkOrder", "profileFeaturedWorkUrl", "profileVisibilityTarget", "profileVisibilityValue", "profileBannerTheme", "profileAddress", "notificationCategory", "notificationEnabled", "affiliateSections", "accountOperation", "accountFields", "accountBioGoal", "accountManagerRoute", "bioDraftRoute", "responseLanguage", "requestedContentLanguage", "templateOperation", "templateType", "templateName", "templateNewName", "templateTitle", "templateBody", "templateImageUrl", "inboxOperation", "inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName", "inboxSubject", "inboxBody", "inboxReplyGoal", "inboxSendNow", "creatorMemoryUpdates", "workflowAutomationId", "workflowStatus", "workflowInboxReplyMode", "workflowBrandOpportunityMode", "workflowBrandOpportunityGuidance", "workflowOutOfOfficeScheduling", "workflowBrandCategories", "workflowUseCreatorProfile", "workflowExcludeContacted", "workflowMaxResults", "workflowIntervalHours", "workflowAllowCategoryCreation", "workflowHandoffScopeId", "workflowHandoffReason", "hubTaskMemory", "workflowTaskDecision", "workflowResumeTaskId"],
+  required: ["scopeDecision", "scopeHelpTargetType", "scopeHelpTargetCollabId", "scopeHelpTargetPath", "action", "response", "choiceTitle", "choiceHint", "choiceOptions", "searchTerms", "brandCategories", "brandName", "brandNames", "brandOutreachGoal", "brandWritingMode", "brandRecipientScope", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults", "pitchSubject", "pitchBody", "profileBio", "profileNiche", "profileContentStyle", "profileLanguages", "profileUsername", "profileFirstName", "profileLastName", "profileBirthday", "profileSocialPlatform", "profileSocialFields", "profileSocialValues", "profileSocialOrder", "profileFeaturedWorkOrder", "profileFeaturedWorkUrl", "profileVisibilityTarget", "profileVisibilityValue", "profileBannerTheme", "profileAddress", "notificationCategory", "notificationEnabled", "affiliateSections", "accountOperation", "accountFields", "accountBioGoal", "accountManagerRoute", "bioDraftRoute", "responseLanguage", "requestedContentLanguage", "templateOperation", "templateType", "templateName", "templateNewName", "templateTitle", "templateBody", "templateContentRequested", "templateImageUrl", "templateImageRequested", "inboxOperation", "inboxSelectionOperation", "inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName", "inboxSubject", "inboxBody", "inboxReplyGoal", "inboxSendNow", "creatorMemoryUpdates", "workflowAutomationId", "workflowStatus", "workflowInboxReplyMode", "workflowBrandOpportunityMode", "workflowBrandOpportunityGuidance", "workflowOutOfOfficeScheduling", "workflowBrandCategories", "workflowUseCreatorProfile", "workflowExcludeContacted", "workflowMaxResults", "workflowIntervalHours", "workflowAllowCategoryCreation", "workflowHandoffScopeId", "workflowHandoffReason", "hubTaskMemory", "workflowTaskDecision", "workflowResumeTaskId"],
   properties: {
     workflowTaskDecision: { type: "string", enum: ["continue_current", "start_new", "resume_paused", "none"] },
     workflowResumeTaskId: { type: "string", maxLength: 48 },
+    pendingActionDecision: { type: "string", enum: ["none", "confirm", "cancel", "revise"], description: "Only when a server-owned pending action is present, interpret the latest user reply as confirming, cancelling, revising that exact action, or none. This never identifies or authorizes another action." },
     hubTaskMemory: {
       type: "object", additionalProperties: false,
       required: ["status", "domain", "objective", "decisions", "openQuestions", "nextStep"],
@@ -1164,6 +1183,8 @@ const MANAGER_PLAN_SCHEMA = {
     brandName: { type: "string", maxLength: 160 },
     brandNames: { type: "array", items: { type: "string", maxLength: 160 } },
     brandOutreachGoal: { type: "string", maxLength: 800 },
+    brandWritingMode: { type: "string", enum: ["", "saved_template", "ai_personalized"], description: "Use ai_personalized only when the creator chose newly generated copy; use saved_template when they selected a saved template." },
+    brandRecipientScope: { type: "string", enum: ["", "all_eligible", "specific"], description: "Recipient scope expressed by the creator for this prepared send. Use all_eligible for every eligible contact, specific when they named or selected contacts, otherwise leave empty." },
     excludePreviouslyContacted: { type: "boolean" },
     brandResultLimit: { type: "integer", minimum: 0 },
     usePreviousBrandResults: { type: "boolean" },
@@ -1219,8 +1240,11 @@ const MANAGER_PLAN_SCHEMA = {
     templateNewName: { type: "string", maxLength: 120 },
     templateTitle: { type: "string", maxLength: 180 },
     templateBody: { type: "string", maxLength: 6000 },
+    templateContentRequested: { type: "boolean", description: "Whether this operation should create or revise the saved template content. Set for semantic requests to draft or revise content even if the exact replacement text is not supplied." },
     templateImageUrl: { type: "string", maxLength: 1200 },
+    templateImageRequested: { type: "boolean", description: "Whether the requested template change includes an image. If true, supply a public HTTPS templateImageUrl or ask for one." },
     inboxOperation: { type: "string", enum: ["search", "filter", "read", "reply", "compose", "archive", "unarchive", "trash", "restore", "delete_permanently", "categorize", "create_category", "organize", "followup_draft", "opened_noreply_draft", ""] },
+    inboxSelectionOperation: { type: "string", enum: ["", "read", "reply", "archive", "unarchive", "trash", "categorize"], description: "If search results should be followed by an operation, name it here. This does not execute the operation or waive confirmation." },
     inboxSearchTerms: { type: "array", maxItems: 8, items: { type: "string", maxLength: 80 } },
     inboxFolder: { type: "string", enum: ["inbox", "archived", "trash", "all", ""] },
     inboxDirection: { type: "string", enum: ["inbound", "outbound", "any", ""] },
@@ -1263,15 +1287,15 @@ const MANAGER_PLAN_SCHEMA = {
 
 const MANAGER_ACTION_ARGUMENTS: Record<ManagerAction, readonly string[]> = {
   answer: [], clarify: [], unsupported: [],
-  find_brands: ["searchTerms", "brandCategories", "brandName", "brandNames", "brandOutreachGoal", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults"],
+  find_brands: ["searchTerms", "brandCategories", "brandName", "brandNames", "brandOutreachGoal", "brandWritingMode", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults"],
   recommend_brands: ["searchTerms", "brandCategories", "excludePreviouslyContacted", "brandResultLimit"],
-  search_inbox: ["inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName"],
-  inbox_request: ["inboxOperation", "inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName", "inboxSubject", "inboxBody", "inboxReplyGoal", "inboxSendNow"],
-  draft_brand_pitch: ["brandName", "brandNames", "brandCategories", "searchTerms", "brandOutreachGoal", "pitchSubject", "pitchBody", "requestedContentLanguage", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults"],
-  send_brand_email: ["brandName", "brandNames", "brandCategories", "searchTerms", "brandOutreachGoal", "pitchSubject", "pitchBody", "requestedContentLanguage", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults"],
+  search_inbox: ["inboxSelectionOperation", "inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName"],
+  inbox_request: ["inboxOperation", "inboxSelectionOperation", "inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName", "inboxSubject", "inboxBody", "inboxReplyGoal", "inboxSendNow"],
+  draft_brand_pitch: ["brandName", "brandNames", "brandCategories", "searchTerms", "brandOutreachGoal", "brandWritingMode", "pitchSubject", "pitchBody", "requestedContentLanguage", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults"],
+  send_brand_email: ["brandName", "brandNames", "brandCategories", "searchTerms", "brandOutreachGoal", "brandWritingMode", "brandRecipientScope", "pitchSubject", "pitchBody", "requestedContentLanguage", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults"],
   account_request: ["accountOperation", "accountFields", "accountBioGoal", "accountManagerRoute", "bioDraftRoute", "requestedContentLanguage", "profileBio", "profileNiche", "profileContentStyle", "profileLanguages", "profileUsername", "profileFirstName", "profileLastName", "profileBirthday", "profileSocialPlatform", "profileSocialFields", "profileSocialValues", "profileSocialOrder", "profileFeaturedWorkOrder", "profileFeaturedWorkUrl", "profileVisibilityTarget", "profileVisibilityValue", "profileBannerTheme", "profileAddress", "notificationCategory", "notificationEnabled", "affiliateSections"],
-  template_request: ["templateOperation", "templateType", "templateName", "templateNewName", "templateTitle", "templateBody", "templateImageUrl", "requestedContentLanguage"],
-  signature_request: ["templateOperation", "templateType", "templateName", "templateNewName", "templateTitle", "templateBody", "templateImageUrl", "requestedContentLanguage"],
+  template_request: ["templateOperation", "templateType", "templateName", "templateNewName", "templateTitle", "templateBody", "templateContentRequested", "templateImageUrl", "templateImageRequested", "requestedContentLanguage"],
+  signature_request: ["templateOperation", "templateType", "templateName", "templateNewName", "templateTitle", "templateBody", "templateContentRequested", "templateImageUrl", "templateImageRequested", "requestedContentLanguage"],
   workflow_request: ["workflowAutomationId", "workflowStatus", "workflowInboxReplyMode", "workflowBrandOpportunityMode", "workflowBrandOpportunityGuidance", "workflowOutOfOfficeScheduling", "workflowBrandCategories", "workflowUseCreatorProfile", "workflowExcludeContacted", "workflowMaxResults", "workflowIntervalHours", "workflowAllowCategoryCreation"],
   workflow_handoff: ["workflowHandoffScopeId", "workflowHandoffReason", "workflowAutomationId"],
 }
@@ -1319,6 +1343,10 @@ export function normalizeResponsesHubRouteOutput(raw: any, fallbackTaskMemory: H
   base.workflowResumeTaskId = base.workflowTaskDecision === "resume_paused"
     ? String(raw?.workflowResumeTaskId || "").slice(0, 48)
     : ""
+  const pendingDecision = String(raw?.pendingActionDecision || "none")
+  base.pendingActionDecision = ["confirm", "cancel", "revise"].includes(pendingDecision)
+    ? pendingDecision as ManagerPlan["pendingActionDecision"]
+    : "none"
   const parseObject = (text: unknown, code: string) => {
     try {
       const parsed = JSON.parse(String(text || "{}"))
@@ -1348,7 +1376,7 @@ export function normalizeResponsesHubRouteOutput(raw: any, fallbackTaskMemory: H
       return { label, value, description: typeof choice === "object" && choice ? String(choice.description || "") : "" }
     }).filter((choice: any) => choice.label && choice.value).slice(0, 16)
   }
-  const allowed = new Set([...MANAGER_ACTION_ARGUMENTS[action], "choiceTitle", "choiceHint", "choiceOptions"])
+  const allowed = new Set([...MANAGER_ACTION_ARGUMENTS[action], "responseLanguage", "choiceTitle", "choiceHint", "choiceOptions"])
   const hubWarnings: string[] = []
   for (const [key, value] of Object.entries(actionArgs)) {
     const propertySchema = (MANAGER_PLAN_SCHEMA.properties as any)[key]
@@ -1450,9 +1478,9 @@ function addModelUsage(execution: any, result: { model: string; inputTokens: num
   }
 }
 
-function tokenize(value: unknown): string[] {
+export function tokenize(value: unknown, minimumLength = 1): string[] {
   return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
-    .split(/[^a-z0-9]+/).filter((word) => word.length > 2).slice(0, 500)
+    .split(/[^a-z0-9]+/).filter((word) => word.length >= minimumLength).slice(0, 500)
 }
 
 function explicitlyRequestsAllBrandContacts(value: unknown) {
@@ -1462,14 +1490,15 @@ function explicitlyRequestsAllBrandContacts(value: unknown) {
     || /\b(?:cada|each)\s+(?:eligible\s+)?(?:contact|recipient|email address)\b/.test(text)
 }
 
-function isAllContactsPickerReply(value: unknown) {
-  const text = String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/[.!?]+$/g, "")
-  return /^(?:(?:yes|yeah|yep|ok|okay|sim|pode)[, ]+)?(?:all|all eligible contacts|all eligible emails|all of them|everyone|every contact|all contacts|all emails|all email addresses|todos|todas|todos eles|todas elas|todos os contatos(?: elegiveis)?|todas os contatos(?: elegiveis)?|todos os emails(?: elegiveis)?|todas os emails(?: elegiveis)?|todos os e-mails(?: elegiveis)?|todas os e-mails(?: elegiveis)?|todas as pessoas|todos os destinatarios|todas as destinatarias|pode mandar para todos|pode mandar pra todos|pode mandar para todas|pode mandar pra todas|manda para todos|manda pra todos|manda para todas|manda pra todas|envia para todos|envia pra todos|envia para todas|envia pra todas|todos mesmo|todas mesmo)$/.test(text)
-}
-
-function isAffirmativeBatchConfirmation(value: unknown) {
-  const text = String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/[.!?]+$/g, "")
-  return /^(?:ok(?:ay)?|yes|yeah|yep|sure|confirm|confirmed|confirm it|confirm and send|send it|send now|go ahead|sim|isso|pode|pode enviar|pode mandar|confirmo|confirmar|confirmar e enviar|manda|mande|envia|enviar agora|pode seguir|segue)$/.test(text)
+/** A confirmation applies to recipients already stored on the exact pending
+ * action. It never treats an affirmative reply as a fresh recipient list. */
+export function confirmedPreparedBrandRecipients(input: {
+  preparedActionReady: boolean
+  confirmed: boolean
+  eligibleContactEmails: unknown
+}): string[] | null {
+  if (!input.preparedActionReady || !input.confirmed || !Array.isArray(input.eligibleContactEmails)) return null
+  return [...new Set(input.eligibleContactEmails.map((email) => String(email || "").trim().toLowerCase()).filter(Boolean))]
 }
 
 function normalizeBrandSearchTerms(terms: string[], excludingContacted = false) {
@@ -1479,7 +1508,7 @@ function normalizeBrandSearchTerms(terms: string[], excludingContacted = false) 
     "brand", "brands", "marca", "marcas", "contact", "contacts", "contacted", "contacting", "reach", "reached", "email", "emails", "emailed", "send", "sent", "outreach", "previously", "already", "never", "not", "have", "has", "had", "haven", "ever", "yet", "who", "which", "that", "those", "these", "them", "the", "and", "for", "with", "from", "your", "our", "their", "before", "through", "platform", "wecollab", "wecollably", "find", "show", "list",
     "contato", "contatos", "contatei", "contatar", "contatado", "contatada", "entrei", "falei", "falar", "conversei", "conversamos", "conversado", "enviado", "enviei", "mandei", "mandar", "enviar", "email", "emails", "mensagem", "mensagens", "nunca", "nao", "ainda", "antes", "plataforma", "pela", "meu", "minha", "com", "que", "sem", "para", "nas", "nos", "das", "dos", "colab",
   ])
-  return [...new Set(bounded.flatMap((term) => tokenize(term)).filter((word) => !outreachIntentWords.has(word)))].slice(0, 8)
+  return [...new Set(bounded.flatMap((term) => tokenize(term, 2)).filter((word) => !outreachIntentWords.has(word)))].slice(0, 8)
 }
 
 /** Keep natural-language search criteria distinct from canonical directory
@@ -1516,10 +1545,10 @@ export function isNewBrandCategoryLookup(value: unknown) {
   return /\b(?:search|find|show|list|look\s+for|browse|discover|again|repeat|another|different|new|other|instead|pesquise|busque|procure|mostre|liste|outra|outro|nova|novo|diferente|repita|de\s+novo)\b/.test(text)
 }
 
-async function resolveBrandCategories(requested: unknown[], prompt: string, fallbackPrompt = "") {
+async function resolveBrandCategories(requested: unknown[]) {
   const candidates = [...new Set((Array.isArray(requested) ? requested : [])
     .map((item) => String(item || "").trim().slice(0, 80)).filter(Boolean))].slice(0, 8)
-  if (!candidates.length && !hasBrandCategoryCue(prompt) && !hasBrandCategoryCue(fallbackPrompt)) return []
+  if (!candidates.length) return []
   const savedTags = await Brand.distinct("tags", creatorVisibleBrandFilter()) as string[]
   const canonicalByKey = new Map<string, string>()
   for (const tag of savedTags || []) {
@@ -1535,31 +1564,7 @@ async function resolveBrandCategories(requested: unknown[], prompt: string, fall
     if (explicitMatches.some((tag) => !tag)) return []
     return [...new Set(explicitMatches as string[])].slice(0, 8)
   }
-  const matchInPrompt = (source: string) => {
-    const normalizedText = normalizeBrandCategory(source)
-    const cueIndexes = [...normalizedText.matchAll(/\b(?:category|categories|categoria|categorias|tag|tags|etiqueta|etiquetas)\b/g)].map((match) => match.index || 0)
-    if (!cueIndexes.length) return [] as string[]
-    const matches = (savedTags || []).map((tag) => String(tag || "").trim()).filter((tag) => {
-      const key = normalizeBrandCategory(tag)
-      if (!key || key.length > 80) return false
-      let index = normalizedText.indexOf(key)
-      while (index >= 0) {
-        const end = index + key.length
-        const wholePhrase = (index === 0 || normalizedText[index - 1] === " ") && (end === normalizedText.length || normalizedText[end] === " ")
-        if (wholePhrase && cueIndexes.some((cueIndex) => Math.abs(cueIndex - index) <= 100)) return true
-        index = normalizedText.indexOf(key, index + 1)
-      }
-      return false
-    })
-    // Keep the most specific saved label when one tag is contained in another;
-    // distinct explicitly mentioned categories remain available for OR matching.
-    const normalizedMatches = matches.map((tag) => ({ tag, key: normalizeBrandCategory(tag) }))
-    return normalizedMatches
-      .filter((item) => !normalizedMatches.some((other) => other.key !== item.key && other.key.length > item.key.length && other.key.includes(item.key)))
-      .map((item) => item.tag).slice(0, 8)
-  }
-  const currentMatches = hasBrandCategoryCue(prompt) ? matchInPrompt(prompt) : []
-  return currentMatches.length ? currentMatches : matchInPrompt(fallbackPrompt)
+  return []
 }
 
 function exactBrandCategoryRegex(value: string) {
@@ -1612,11 +1617,14 @@ function parseBrandContactSelectionReply(value: unknown) {
   }
 }
 
-function isExplicitChatSendRequest(prompt: string, brandName = "", hasSelectedBrand = false) {
+export function isExplicitChatSendRequest(prompt: string, brandName = "", hasSelectedBrand = false) {
   const value = String(prompt || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9@.]+/g, " ").trim()
   if (/\b(?:nao|never|do not|dont|don t|not|no|cannot|cant|can t|could not|couldnt)\b.{0,36}\b(?:send|sending|pitch|pitching|enviar|envia|envie|mandar|manda|mande|disparar|dispara|contact|contatar|contate|contato)\b/.test(value)) return false
   if (/\bnao\b.{0,24}\b(?:consigo|consegue|conseguem|pode|poderia|da)\b.{0,24}\b(?:send|sending|enviar|envia|envie|mandar|manda|mande|disparar|dispara|contact|contatar|contate|contato)\b/.test(value)) return false
-  const requestedBrand = tokenize(brandName).join(" ")
+  // Brand identifiers can be very short (LG, HP, GE, 3M). The surrounding
+  // search/ranking callers choose their own noise threshold; entity identity
+  // must not discard a valid name here.
+  const requestedBrand = tokenize(brandName, 1).join(" ")
   const namesBrand = requestedBrand.length > 2 && value.includes(requestedBrand)
   return /\b(?:send|sending|pitch|pitching|enviar|envia|envie|mandar|manda|mande|disparar|dispara|contact|contacting|contatar|contate|contato)\b/.test(value)
     && (/\b(?:email|e mail|mensagem|message|pitch|marca|brand|contato|contact|isso|esse|essa|esses|essas|eles|elas|delas|deles|it|this|them|these|those)\b/.test(value) || namesBrand || hasSelectedBrand)
@@ -1917,11 +1925,11 @@ function buildBrandSendClarification({ language, missing, actionId, templateName
 
 function chooseInitialBrandTemplate(templates: any[], goal: string, requestedName = "", preferSavedTemplate = false) {
   const initial = templates.filter((template) => normalizeCreatorTemplateType(template?.type) === "initial")
-  if (!initial.length) return { selected: null, ambiguous: [] as any[], requestedNotFound: Boolean(tokenize(requestedName).length) }
-  const requested = tokenize(requestedName).join(" ")
+  if (!initial.length) return { selected: null, ambiguous: [] as any[], requestedNotFound: Boolean(tokenize(requestedName, 2).length) }
+  const requested = tokenize(requestedName, 2).join(" ")
   if (requested) {
     const exact = initial.filter((template) =>
-      tokenize(template.name).join(" ") === requested || tokenize(template.title).join(" ") === requested,
+      tokenize(template.name, 2).join(" ") === requested || tokenize(template.title, 2).join(" ") === requested,
     )
     if (exact.length === 1) return { selected: exact[0], ambiguous: [] as any[], requestedNotFound: false }
     if (exact.length > 1) return { selected: null, ambiguous: exact, requestedNotFound: false }
@@ -1930,9 +1938,9 @@ function chooseInitialBrandTemplate(templates: any[], goal: string, requestedNam
     return { selected: null, ambiguous: initial, requestedNotFound: true }
   }
   if (initial.length === 1) return { selected: initial[0], ambiguous: [] as any[], requestedNotFound: false }
-  const goalWords = new Set(tokenize(goal))
+  const goalWords = new Set(tokenize(goal, 3))
   const ranked = initial.map((template) => {
-    const words = new Set(tokenize(String(template.name || "") + " " + String(template.title || "") + " " + templateBodyText(template.body, 800)))
+    const words = new Set(tokenize(String(template.name || "") + " " + String(template.title || "") + " " + templateBodyText(template.body, 800), 3))
     return { template, score: [...goalWords].filter((word) => words.has(word)).length }
   }).sort((a, b) => b.score - a.score)
   if (ranked[0]?.score > 0 && ranked[0].score > (ranked[1]?.score || 0)) return { selected: ranked[0].template, ambiguous: [] as any[], requestedNotFound: false }
@@ -1966,6 +1974,11 @@ function brandSendContactPickerMetadata(items: any[], language: "pt" | "en", act
       ? "Para cada marca, escolha todos os contatos elegíveis ou marque apenas os específicos. Nenhum contato será escolhido automaticamente. Depois, confira o template e confirme o envio."
       : "For each brand, choose all eligible contacts or select specific recipients. No recipient is selected automatically. Then review the template and confirm the send.",
     brandGroups: groups, automaticBrands,
+    preparedMessages: items.map((item) => ({
+      brandName: String(item.brandName || "Brand").slice(0, 120),
+      subject: String(item.subject || "").slice(0, 180),
+      bodyPreview: String(item.text || templateBodyText(String(item.html || "")) || "").slice(0, 2400),
+    })).slice(0, 12),
     allContactsSelected,
     brandCount: items.length + unavailableNames.length,
     contactCount: items.reduce((count: number, item: any) => count + item.eligibleContactEmails.length, 0),
@@ -2156,9 +2169,10 @@ async function sendManagerBrandMultiBrandBatch({ userId, user, items, language, 
   }
 }
 
-async function executePendingBrandBatchSendChoice({ userId, user, conversation, prompt, settings, execution, startedAt, context, pendingInteraction }: {
+async function executePendingBrandBatchSendChoice({ userId, user, conversation, prompt, settings, execution, startedAt, context, pendingInteraction, plan }: {
   userId: string; user: any; conversation: any; prompt: string; settings: any; execution: any; startedAt: Date; context: ManagerContext
   pendingInteraction?: any
+  plan: ManagerPlan
 }) {
   const messages: any[] = Array.isArray(conversation?.messages) ? conversation.messages : []
   const last = messages[messages.length - 1]
@@ -2172,8 +2186,11 @@ async function executePendingBrandBatchSendChoice({ userId, user, conversation, 
   const action = getPendingBrandSendTask(conversation, actionId)
   if (!action) return null
   const language = action.brandSendLanguage === "pt" ? "pt" : "en"
-  const reply = String(prompt || "").trim().toLowerCase()
-  if (/^(?:cancel|cancelar|cancela|deixa|deixa pra la|never mind|nevermind|stop)$/i.test(reply)) {
+  if (plan.pendingActionDecision === "revise") {
+    action.status = "cancelled"; action.completedAt = new Date(); await conversation.save()
+    return null
+  }
+  if (plan.pendingActionDecision === "cancel") {
     action.status = "cancelled"; action.completedAt = new Date(); await conversation.save()
     execution.status = "succeeded"; execution.intent = "send_brand_email_batch_cancelled"
     execution.resultSummary = "The creator cancelled the pending batch send; no email was sent."
@@ -2181,12 +2198,9 @@ async function executePendingBrandBatchSendChoice({ userId, user, conversation, 
     return { text: language === "pt" ? "Cancelei. Nenhum e-mail foi enviado." : "Cancelled. No email was sent.", execution, credits: null, metadata: null }
   }
   const structuredSelectionProvided = Array.isArray(context.selectedBrandBatchRecipients)
-  const typedAllContacts = isAllContactsPickerReply(prompt)
-    || (isRecipientPolicy && /^(?:all_eligible_contacts|all eligible contacts)$/i.test(String(prompt || "").trim()))
-  const typedSpecificContacts = isRecipientPolicy && /^(?:choose_specific_contacts|specific|specific contacts|choose specific contacts|alguns especificos|contatos especificos)$/i.test(String(prompt || "").trim())
-  const affirmative = isAffirmativeBatchConfirmation(prompt)
-  // A plain “ok/yes” confirms the prepared review card. Anything else stays
-  // with the Hub instead of accidentally sending a pending batch.
+  const typedAllContacts = plan.brandRecipientScope === "all_eligible"
+  const typedSpecificContacts = isRecipientPolicy && plan.brandRecipientScope === "specific"
+  const affirmative = plan.pendingActionDecision === "confirm"
   if (!structuredSelectionProvided && !typedAllContacts && !typedSpecificContacts && !affirmative) return null
   if (new Date(action.expiresAt).getTime() <= Date.now()) {
     action.status = "expired"; action.completedAt = new Date(); await conversation.save()
@@ -2229,6 +2243,13 @@ async function executePendingBrandBatchSendChoice({ userId, user, conversation, 
     }
   }
   if (typedAllContacts && !structuredSelectionProvided) {
+    if (action.brandSendAllContacts === true) {
+      const review = brandSendContactPickerMetadata(storedItems, language, actionId, action.brandSendUnavailableNames || [], true)
+      execution.status = "succeeded"; execution.intent = "send_brand_email_final_confirmation"
+      execution.resultSummary = "The creator reiterated the recipient scope; the exact prepared action remains pending its final confirmation."
+      execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+      return { text: language === "pt" ? "O envio continua preparado para todos os contatos elegíveis. Revise o conteúdo e confirme para enviar; nada foi enviado." : "The send is still prepared for every eligible contact. Review the content and confirm to send; nothing has been sent.", execution, credits: null, metadata: review }
+    }
     action.brandSendAllContacts = true
     await conversation.save()
     await updateHubTaskMemory(conversation, {
@@ -2253,7 +2274,7 @@ async function executePendingBrandBatchSendChoice({ userId, user, conversation, 
       execution, credits: null, metadata: review,
     }
   }
-  if (affirmative && !structuredSelectionProvided && action.brandSendAllContacts !== true) {
+  if ((affirmative || typedAllContacts) && !structuredSelectionProvided && action.brandSendAllContacts !== true) {
     execution.status = "succeeded"; execution.intent = "send_brand_email_batch_recipient_clarification"
     execution.resultSummary = "The creator acknowledged the recipient question without specifying all contacts or specific recipients; no email was sent."
     execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
@@ -2360,11 +2381,12 @@ async function executePendingBrandBatchSendChoice({ userId, user, conversation, 
   }
 }
 
-async function executePendingBrandSendChoice({ userId, user, conversation, prompt, settings, execution, startedAt, context, pendingInteraction }: {
+async function executePendingBrandSendChoice({ userId, user, conversation, prompt, settings, execution, startedAt, context, pendingInteraction, plan }: {
   userId: string; user: any; conversation: any; prompt: string; settings: any; execution: any; startedAt: Date; context: ManagerContext
   pendingInteraction?: any
+  plan: ManagerPlan
 }) {
-  const grouped = await executePendingBrandBatchSendChoice({ userId, user, conversation, prompt, settings, execution, startedAt, context, pendingInteraction })
+  const grouped = await executePendingBrandBatchSendChoice({ userId, user, conversation, prompt, settings, execution, startedAt, context, pendingInteraction, plan })
   if (grouped) return grouped
   const messages: any[] = Array.isArray(conversation?.messages) ? conversation.messages : []
   const last = messages[messages.length - 1]
@@ -2378,7 +2400,11 @@ async function executePendingBrandSendChoice({ userId, user, conversation, promp
   const action = (conversation.pendingActions || []).find((item: any) => item.type === "brand_email_send" && String(item.actionId) === actionId)
   const language = action?.brandSendLanguage === "pt" || (!action && metadata.language === "pt") ? "pt" : "en"
   const normalizedReply = String(prompt || "").trim().toLowerCase()
-  if (/^(?:cancel|cancelar|cancela|deixa|deixa pra la|never mind|nevermind|stop)$/i.test(normalizedReply)) {
+  if (plan.pendingActionDecision === "revise") {
+    if (action?.status === "pending") { action.status = "cancelled"; action.completedAt = new Date(); await conversation.save() }
+    return null
+  }
+  if (plan.pendingActionDecision === "cancel") {
     if (action?.status === "pending") {
       action.status = "cancelled"; action.completedAt = new Date(); await conversation.save()
     }
@@ -2415,9 +2441,29 @@ async function executePendingBrandSendChoice({ userId, user, conversation, promp
   const candidates: string[] = Array.isArray(action.brandSendContactEmails) ? action.brandSendContactEmails.map((email: any) => String(email).trim().toLowerCase()) : []
   const parsedSelection = parseBrandContactSelectionReply(prompt)
   const contextSelectionProvided = Array.isArray(context.selectedBrandContactEmails)
+  const confirmedPreparedRecipients = confirmedPreparedBrandRecipients({
+    preparedActionReady: action.brandSendFinalConfirmationReady === true,
+    confirmed: plan.pendingActionDecision === "confirm",
+    eligibleContactEmails: candidates,
+  })
+  if (plan.brandRecipientScope === "all_eligible" && action.brandSendAllContacts !== true) {
+    action.brandSendAllContacts = true
+    action.brandSendFinalConfirmationReady = true
+    await conversation.save()
+    execution.status = "succeeded"; execution.intent = "send_brand_email_final_confirmation"
+    execution.resultSummary = "Recorded the requested all-eligible recipient scope and presented the exact prepared message for final confirmation; no email was sent."
+    execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+    return { text: language === "pt" ? "Preparei o envio para todos os contatos elegíveis. Revise o conteúdo e os destinatários e confirme uma vez para enviar; nenhum e-mail foi enviado." : "I prepared the send to every eligible contact. Review the content and recipients, then confirm once to send; nothing has been sent yet.", execution, credits: null, metadata }
+  }
   const selectedEmails = contextSelectionProvided
     ? [...new Set(context.selectedBrandContactEmails!.map((email) => String(email || "").trim().toLowerCase()).filter(Boolean))]
-    : isAllContactsPickerReply(prompt) ? candidates : parsedSelection.emails
+    : confirmedPreparedRecipients || parsedSelection.emails
+  if (plan.pendingActionDecision === "confirm" && !selectedEmails.length) {
+    execution.status = "succeeded"; execution.intent = "send_brand_email_recipient_clarification"
+    execution.resultSummary = "A confirmation did not identify a recipient set for this pending action; no email was sent."
+    execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+    return { text: language === "pt" ? "Ainda preciso dos destinatários específicos. Selecione um ou mais contatos elegíveis para eu apresentar a confirmação final." : "I still need the specific recipients. Select one or more eligible contacts so I can present the final confirmation.", execution, credits: null, metadata }
+  }
   if (!selectedEmails.length || parsedSelection.malformed || selectedEmails.some((email) => !candidates.includes(email))) {
     if (contextSelectionProvided || parsedSelection.hasEmailLikeContent) {
       execution.status = "succeeded"; execution.intent = "send_brand_email_contact_choice"
@@ -2427,8 +2473,32 @@ async function executePendingBrandSendChoice({ userId, user, conversation, promp
     }
     // A non-email reply may be a new request. Cancel this proposal and let the
     // normal Manager router interpret the new topic.
-    action.status = "cancelled"; action.completedAt = new Date(); await conversation.save()
+    if (plan.pendingActionDecision === "confirm") return null
+    // Keep an undecided pending action available. The Hub may interpret this
+    // message as a revision or a different task; it is not a commit by itself.
     return null
+  }
+
+  if (!contextSelectionProvided && !confirmedPreparedRecipients) {
+    // A typed recipient choice completes preparation only. The exact set is
+    // stored and presented for one final commit; the same reply cannot both
+    // select recipients and send to them.
+    action.brandSendContactEmails = selectedEmails
+    action.brandSendAllContacts = selectedEmails.length === candidates.length
+    action.brandSendFinalConfirmationReady = true
+    await conversation.save()
+    const preparedItem = {
+      brandId: String(action.brandId), brandName: String(metadata.brandName || "Brand"),
+      subject: String(action.brandSendSubject || ""), text: String(action.brandSendText || ""), html: "",
+      eligibleContactEmails: selectedEmails,
+    }
+    const review = brandSendContactPickerMetadata([preparedItem], language, actionId, [], true)
+    review.title = language === "pt" ? "Revise e confirme o envio" : "Review and confirm the send"
+    review.hint = language === "pt" ? "O conteúdo e os destinatários selecionados estão preparados. Esta confirmação envia o e-mail." : "The content and selected recipients are prepared. This confirmation sends the email."
+    execution.status = "succeeded"; execution.intent = "send_brand_email_final_confirmation"
+    execution.resultSummary = "Prepared the selected recipient set and exact content for one final confirmation; no email was sent."
+    execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+    return { text: language === "pt" ? "Preparei o conteúdo para os contatos selecionados. Revise o conteúdo e os destinatários e confirme uma vez para enviar; nada foi enviado." : "I prepared the content for the selected contacts. Review the content and recipients, then confirm once to send; nothing has been sent.", execution, credits: null, metadata: review }
   }
 
   const claimed: any = await AiTeamConversation.findOneAndUpdate(
@@ -2564,7 +2634,8 @@ async function executeBrandEmailSendWorkflowLegacy({ user, prompt, conversation,
   if (!subject || body.length < 40) throw new AiTeamError("manager_pitch_draft_invalid", 502)
   execution.steps.push({ agentId: "pitch-writer", agentName: "Pitch Writer", kind: "specialist", status: "succeeded", model: pitch.model, promptSummary: `Write a grounded first-contact pitch for ${String(selectedBrand.name).slice(0, 120)} using the creator's explicit email goal and available profile/brand context.`, outputSummary: "Wrote the email subject and body. It is not sent until a single eligible brand contact is resolved and the server confirms the saved permission.", durationMs: Math.max(0, Date.now() - pitchStartedAt), inputTokens: pitch.inputTokens, outputTokens: pitch.outputTokens, creditsCharged: pitch.creditsCharged, estimatedCostUsd: pitch.estimatedCostUsd })
 
-  if (recipients.length > 1) {
+  if (recipients.length > 0) {
+    const finalConfirmationReady = allContactsRequested || recipients.length === 1
     const actionId = new mongoose.Types.ObjectId().toString()
     const expiresAt = new Date(Date.now() + 20 * 60_000)
     for (const action of conversation.pendingActions || []) {
@@ -2572,7 +2643,9 @@ async function executeBrandEmailSendWorkflowLegacy({ user, prompt, conversation,
     }
     conversation.pendingActions = (conversation.pendingActions || []).slice(-19)
     conversation.pendingActions.push({
-      actionId, type: "brand_email_send", status: "pending", brandId: selectedBrand._id, brandSendGoal: goal,
+      actionId, type: "brand_email_send", status: "pending", brandId: selectedBrand._id, brandSendBrandName: String(selectedBrand.name || "Brand").slice(0, 120), brandSendGoal: goal,
+      brandSendAllContacts: finalConfirmationReady,
+      brandSendFinalConfirmationReady: finalConfirmationReady,
       brandSendLanguage: language,
       brandSendSubject: subject, brandSendText: body,
       brandSendContactEmails: recipients, createdAt: new Date(), expiresAt,
@@ -2583,16 +2656,16 @@ async function executeBrandEmailSendWorkflowLegacy({ user, prompt, conversation,
       const firstName = typeof contact === "object" ? String(contact?.firstname || "").trim() : ""
       return { label: `${firstName ? `${firstName} · ` : language === "pt" ? "Contato · " : "Contact · "}${email}`, value: email, description: language === "pt" ? `Destinatário ${index + 1} · elegível para sua conta` : `Contact ${index + 1} · eligible for your account` }
     })
-    execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "workflow", status: "succeeded", promptSummary: allContactsRequested ? "Prepare a single review confirmation for the creator's explicit all-eligible-contacts request." : "Prepare the message and wait for the creator to explicitly select one or more eligible contacts before sending.", outputSummary: allContactsRequested ? `Prepared a chat send for ${selectedBrand.name}; all ${recipients.length} eligible contacts were requested and are awaiting one confirmation.` : `Prepared a chat send for ${selectedBrand.name}; ${recipients.length} eligible contacts were found and none was selected automatically.`, durationMs: Math.max(0, Date.now() - startedAt.getTime()) })
-    execution.status = "succeeded"; execution.intent = allContactsRequested ? "send_brand_email_confirm_all_contacts" : "send_brand_email_choose_contact"
-    execution.resultSummary = allContactsRequested ? `Prepared an email for ${selectedBrand.name}; waiting for one confirmation to send to all eligible contacts.` : `Prepared an email for ${selectedBrand.name}; waiting for the creator to choose one or more contacts.`
+    execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "workflow", status: "succeeded", promptSummary: finalConfirmationReady ? "Prepare the exact message and eligible recipient set for one final commit confirmation." : "Prepare the message and wait for the creator to select eligible contacts, then request one final commit confirmation.", outputSummary: finalConfirmationReady ? `Prepared a chat send for ${selectedBrand.name}; ${recipients.length} eligible recipient(s) are awaiting one confirmation.` : `Prepared a chat send for ${selectedBrand.name}; ${recipients.length} eligible contacts are available for selection.`, durationMs: Math.max(0, Date.now() - startedAt.getTime()) })
+    execution.status = "succeeded"; execution.intent = finalConfirmationReady ? "send_brand_email_final_confirmation" : "send_brand_email_choose_contact"
+    execution.resultSummary = finalConfirmationReady ? `Prepared an email for ${selectedBrand.name}; waiting for one final confirmation.` : `Prepared an email for ${selectedBrand.name}; waiting for a recipient selection before final confirmation.`
     execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
     return {
-      text: allContactsRequested
-        ? (language === "pt" ? `O pitch para ${selectedBrand.name} está pronto. Encontrei ${recipients.length} contatos elegíveis. Revise o resumo e confirme uma vez para enviar a todos.` : `The pitch for ${selectedBrand.name} is ready. I found ${recipients.length} eligible contacts. Review the summary and confirm once to send to all.`)
+      text: finalConfirmationReady
+        ? (language === "pt" ? `O pitch para ${selectedBrand.name} está pronto. Encontrei ${recipients.length} contato(s) elegível(is). Revise o resumo e confirme uma vez para enviar.` : `The pitch for ${selectedBrand.name} is ready. I found ${recipients.length} eligible contact(s). Review the summary and confirm once to send.`)
         : (language === "pt" ? `O pitch para ${selectedBrand.name} está pronto. Selecione um ou mais contatos elegíveis e eu envio para os escolhidos. Nenhum contato foi selecionado automaticamente.` : `The pitch for ${selectedBrand.name} is ready. Select one or more eligible contacts and I’ll send it to those you choose. No contacts were selected automatically.`),
       execution, credits: pitch.credits,
-      metadata: { kind: "brand_send_contact_picker", pendingActionId: actionId, language, multipleRecipients: true, allContactsSelected: allContactsRequested, title: allContactsRequested ? (language === "pt" ? "Confirmar envio para todos?" : "Confirm sending to everyone?") : (language === "pt" ? "Quem deve receber?" : "Who should receive it?"), hint: allContactsRequested ? (language === "pt" ? "Você pediu todos os contatos elegíveis desta marca. Confirme uma vez para enviar." : "You requested every eligible contact at this brand. Confirm once to send.") : (language === "pt" ? "Marque um ou mais contatos elegíveis. Só os selecionados receberão. Você também pode digitar os e-mails exatos separados por vírgula. A seleção expira em 20 minutos." : "Select one or more eligible contacts. Only selected recipients will receive it. You can also type exact email addresses separated by commas. This selection expires in 20 minutes."), choices, contactCount: choices.length, totalEligibleContactCount: recipients.length },
+      metadata: { kind: "brand_send_contact_picker", pendingActionId: actionId, language, brandName: String(selectedBrand.name || "Brand"), preparedMessages: [{ brandName: String(selectedBrand.name || "Brand"), subject, bodyPreview: body }], multipleRecipients: true, allContactsSelected: finalConfirmationReady, title: finalConfirmationReady ? (language === "pt" ? "Confirmar envio?" : "Confirm the send?") : (language === "pt" ? "Quem deve receber?" : "Who should receive it?"), hint: finalConfirmationReady ? (language === "pt" ? "O conteúdo e os contatos elegíveis estão preparados. Confirme uma vez para enviar." : "The content and eligible recipients are prepared. Confirm once to send.") : (language === "pt" ? "Marque um ou mais contatos elegíveis. Depois, revise e confirme o envio." : "Select one or more eligible contacts. Then review and confirm the send."), choices, contactCount: choices.length, totalEligibleContactCount: recipients.length },
     }
   }
 
@@ -2618,11 +2691,10 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
   const originalRequest = String(pendingTask?.brandSendOriginalPrompt || pending?.originalRequest || "")
   const preservedUserNotes = (pendingTask?.brandSendUserNotes || pending?.userNotes || [])
     .map((note: unknown) => String(note || "").trim()).filter(Boolean).slice(-8)
-  const allContactsRequested = explicitlyRequestsAllBrandContacts(prompt)
-    || explicitlyRequestsAllBrandContacts(originalRequest)
-  const priorExplicitSend = originalRequest && isExplicitChatSendRequest(originalRequest, "", false)
-  const isExplicit = isExplicitChatSendRequest(prompt, plan.brandName, Boolean(context.selectedBrandId || context.selectedBrandIds?.length))
-    || Boolean(priorExplicitSend && (pending?.kind === "brand_send_clarification" || pending?.brandSendContinuation === true))
+  const allContactsRequested = plan.brandRecipientScope === "all_eligible"
+    || pendingTask?.brandSendAllContacts === true
+  const isExplicit = plan.turnIntent === "execute"
+    || plan.turnIntent === "pending_reply" && pending?.kind === "brand_send_clarification"
   if (settings?.brandChatSendEnabled !== true) {
     execution.status = "blocked"; execution.errorCode = "manager_brand_chat_send_disabled"
     execution.resultSummary = "Sending emails from chat is disabled in Manager settings."
@@ -2641,31 +2713,22 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
     ...(plan.brandNames || []),
     ...(plan.brandName ? [plan.brandName] : []),
   ].map((name) => String(name || "").trim()).filter((name) => name && !/^(brands?|marcas?|these brands|essas marcas)$/i.test(name)))]
-  const currentCategoryCue = hasBrandCategoryCue(prompt)
-  const categoryInputs = currentCategoryCue
-    ? plan.brandCategories
-    : [...((pendingTask?.brandSendCategories || []) as string[]), ...(plan.brandCategories || [])]
-  const brandCategories = await resolveBrandCategories(categoryInputs, prompt, originalRequest)
+  const categoryInputs = [...((pendingTask?.brandSendCategories || []) as string[]), ...(plan.brandCategories || [])]
+  const brandCategories = await resolveBrandCategories(categoryInputs)
   const categoryKeys = new Set(brandCategories.map(normalizeBrandCategory))
   const targetNames = rawTargetNames.filter((name) => !categoryKeys.has(normalizeBrandCategory(name)))
-  const targetNameKeys = new Set(targetNames.map((name) => tokenize(name).join(" ")).filter(Boolean))
-  const categoryIntent = currentCategoryCue || Boolean(pendingTask?.brandSendCategories?.length) || Boolean(plan.brandCategories?.length) || hasBrandCategoryCue(originalRequest)
+  const targetNameKeys = new Set(targetNames.map((name) => tokenize(name, 2).join(" ")).filter(Boolean))
+  const categoryIntent = categoryInputs.length > 0
   if (categoryIntent && settings?.brandSearchEnabled === false) {
     execution.status = "blocked"; execution.errorCode = "manager_brand_search_disabled"
     execution.resultSummary = "Category-based brand discovery is disabled in Manager permissions; no email was sent."
     execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
     return { text: language === "pt" ? "A busca de marcas por categoria está desativada nas permissões do Manager. Nenhum e-mail foi enviado. Ative a busca de marcas nas configurações para usar esse fluxo." : "Brand search by category is turned off in Manager settings. Nothing was sent. Enable brand search in Manager permissions to use this workflow.", execution, credits: managerPlanResult.credits, metadata: null }
   }
-  if (categoryIntent && !brandCategories.length) {
-    execution.status = "succeeded"; execution.intent = "send_brand_email_category_unavailable"
-    execution.resultSummary = "No exact existing brand category tag could be resolved; no email was sent."
-    execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
-    return { text: language === "pt" ? "Não encontrei uma tag de categoria existente com esse nome. Nenhum e-mail foi enviado. Confira as categorias salvas nas marcas e tente novamente." : "I couldn’t find an existing brand category tag with that name. Nothing was sent. Check the saved brand categories and try again.", execution, credits: managerPlanResult.credits, metadata: null }
-  }
   const excludePreviouslyContacted = plan.excludePreviouslyContacted === true
     || pendingTask?.brandSendExcludeContacted === true
   const searchTerms = normalizeBrandSearchTerms(
-    [...new Set([...(pendingTask?.brandSendSearchTerms || []), ...(plan.searchTerms || [])].map((term) => String(term || "").trim()).filter(Boolean))],
+    [...new Set([...(pendingTask?.brandSendSearchTerms || []), ...(plan.searchTerms || []), ...(!brandCategories.length ? categoryInputs : [])].map((term) => String(term || "").trim()).filter(Boolean))],
     excludePreviouslyContacted,
   )
   const requestedLimit = Math.max(0, Math.floor(Number(plan.brandResultLimit || pendingTask?.brandSendResultLimit || 0)))
@@ -2746,20 +2809,12 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
   })
 
   const initialTemplates = (profile.templates || []).filter((item: any) => normalizeCreatorTemplateType(item.type) === "initial")
-  const normalizedPrompt = tokenize(prompt).join(" ")
-  const templateNamedInPrompt = initialTemplates.find((item: any) => {
-    const name = tokenize(String(item.name || item.title || "")).join(" ")
-    return name.length > 0 && normalizedPrompt.includes(name)
-  })
   const operationalTemplateId = String(context.selectedTemplateId || context.operationalState?.templateId || "").trim()
-  const freshCopyRequested = !String(plan.templateName || "").trim() && !operationalTemplateId && context.operationalState?.writingMode !== "saved_template"
-    && /\b(from scratch|new pitch|new email|novo pitch|novo e-mail|do zero|crie um pitch novo|escreva um pitch novo|pitch writer)\b/i.test(prompt)
-  const planTemplateName = String(plan.templateName || "").trim()
-  const namedTemplateFallback = planTemplateName && prompt.toLocaleLowerCase().includes(planTemplateName.toLocaleLowerCase()) ? planTemplateName : ""
-  const templateName = String((freshCopyRequested ? "" : pendingTask?.brandSendTemplateName) || templateNamedInPrompt?.name || templateNamedInPrompt?.title || namedTemplateFallback).trim().slice(0, 120)
-  const normalizedTemplateName = tokenize(templateName).join(" ")
+  const freshCopyRequested = plan.brandWritingMode === "ai_personalized"
+  const templateName = String((freshCopyRequested ? "" : pendingTask?.brandSendTemplateName) || plan.templateName || "").trim().slice(0, 120)
+  const normalizedTemplateName = tokenize(templateName, 2).join(" ")
   const explicitTemplate = normalizedTemplateName ? (profile.templates || []).find((template: any) =>
-    normalizeCreatorTemplateType(template.type) === "initial" && (tokenize(template.name).join(" ") === normalizedTemplateName || tokenize(template.title).join(" ") === normalizedTemplateName),
+    normalizeCreatorTemplateType(template.type) === "initial" && (tokenize(template.name, 2).join(" ") === normalizedTemplateName || tokenize(template.title, 2).join(" ") === normalizedTemplateName),
   ) : null
   const selectedTemplate = operationalTemplateId
     ? (profile.templates || []).find((template: any) => String(template._id) === operationalTemplateId && normalizeCreatorTemplateType(template.type) === "initial")
@@ -2767,7 +2822,7 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
   const manualSubject = String(plan.pitchSubject || pendingTask?.brandSendManualSubject || "").replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim().slice(0, 150)
   const manualBody = String(plan.pitchBody || pendingTask?.brandSendManualBody || "").trim().slice(0, 2400)
   const hasManualCopy = Boolean(manualSubject || manualBody)
-  const customWritingRequested = /\b(custom|personaliz|personalizad[oa]|do zero|from scratch|write a new pitch|new pitch|pitch writer|escrev[a-z]* um pitch|crie um pitch|redig[a-z]*|improve|melhore|reescrev[a-z]*)\b/i.test(prompt)
+  const customWritingRequested = plan.brandWritingMode === "ai_personalized"
     || context.operationalState?.writingMode === "ai_personalized"
   const completeManualCopy = Boolean(manualSubject && manualBody)
   const templateChoice = explicitTemplate
@@ -3009,7 +3064,6 @@ async function findSelectedBrand(prompt: string, selectedBrandId?: string | null
       .select({ name: 1, nameLower: 1, description: 1, tags: 1, emailList: 1, "aiContext.summary": 1, "aiContext.recentItems": 1, "aiContext.sources": 1, "aiContext.source": 1, "aiContext.researchVersion": 1, "aiContext.descriptionNeedsReview": 1 }).lean()
     return brand ? { ...brand, emailList: filterActiveHunterContacts(brand.emailList || []) } : null
   }
-  if (!brandHint && !/\b(pitch|draft|email|proposta|contatar|escrev|write|compose)\b/i.test(prompt)) return null
   const brands: any[] = await Brand.find(creatorVisibleBrandFilter())
     .select({ name: 1, nameLower: 1 }).lean()
   const normalizedPrompt = ` ${normalizeDirectoryEntityName(brandHint || prompt)} `
@@ -3322,13 +3376,13 @@ export async function decideCreatorUsernameChange({ userId, conversationId, acti
 }
 
 function searchBrandCandidates(brands: any[], searchTerms: string[], semanticScores: Record<string, number> = {}, limit = Number.POSITIVE_INFINITY) {
-  const queryTokens = new Set(tokenize(searchTerms.join(" ")))
+  const queryTokens = new Set(tokenize(searchTerms.join(" "), 2))
   const ranked = brands.map((brand) => {
     const currentResearch = getCurrentBrandRecentItems(brand?.aiContext?.recentItems)
     const words = new Set(tokenize([
       brand.name, brandDescriptionNeedsReview(brand) ? "" : brand.description, brand?.aiContext?.summary,
       ...currentResearch.map((item) => `${item.title} ${item.summary}`), ...(brand.tags || []),
-    ].join(" ")))
+    ].join(" "), 2))
     const matchedTerms = [...queryTokens].filter((word) => words.has(word))
     const semanticScore = Number(semanticScores[String(brand._id)] || 0)
     return { brand, matchedTerms, semanticScore, queryScore: matchedTerms.length * 4 + (semanticScore >= 0.2 ? semanticScore * 10 : 0) }
@@ -3842,6 +3896,8 @@ function responsesRouteSchema(action: ManagerAction, settings: any) {
     scopeHelpTargetType: { type: "string", enum: ["none", "collab", "manager", "guide"] },
     scopeHelpTargetCollabId: { type: "string", enum: ["", ...Object.keys(AI_TEAM_CHAT_SCOPES)] },
     scopeHelpTargetPath: { type: "string", maxLength: 200 },
+    responseLanguage: { type: "string", enum: ["pt", "en"] },
+    pendingActionDecision: { type: "string", enum: ["none", "confirm", "cancel", "revise"], description: "Optional semantic disposition for the exact pending action shown in conversation context. Leave none when the reply is unrelated or not decisive." },
     hubTaskMemoryJson: { type: "string", maxLength: 1800 },
     creatorMemoryUpdatesJson: { type: "string", maxLength: 1800 },
   }
@@ -3864,7 +3920,7 @@ function responsesRouteSchema(action: ManagerAction, settings: any) {
   return {
     type: "object", additionalProperties: false,
     properties,
-    required: Object.keys(properties),
+    required: Object.keys(properties).filter((key) => key !== "pendingActionDecision"),
   }
 }
 
@@ -3992,8 +4048,82 @@ export function createLlmFirstResponsesHubTools(input: {
     }
   })
   const bioCapability = listAiTeamCapabilityDefinitions().find((item) => item.id === "creator.bio.draft" && item.status === "implemented" && item.workflowId)
+  const profileUpdateCapability = listAiTeamCapabilityDefinitions().find((item) => item.id === "creator.profile.update" && item.status === "implemented" && item.workflowId)
+  const bioApplyCapability = listAiTeamCapabilityDefinitions().find((item) => item.id === "creator.bio.apply" && item.status === "implemented" && item.workflowId)
   const scope = getAiTeamChatScope(String(input.conversation?.collabId || ""))
   const canRouteAccount = directTools.some((tool) => tool.routeAction === "account_request")
+  const accountContinuesPending = Boolean(String(activeWorkflow?.action || "") === "account_request"
+    && ["awaiting_input", "awaiting_confirmation"].includes(String(activeWorkflow?.status || "")))
+  const accountContinuesActive = String(activeWorkflow?.action || "") === "account_request" && activeWorkflow?.status === "active"
+  const accountRouteControls = (args: Record<string, unknown>) => ({
+    turnIntent: accountContinuesPending ? "pending_reply" : "execute",
+    pendingActionDecision: args.pendingActionDecision || "none",
+    workflowTaskDecision: pausedTaskIds.includes(String(args.workflowResumeTaskId || "")) && args.workflowResumeTaskId
+      ? "resume_paused" : accountContinuesPending || accountContinuesActive ? "continue_current" : activeWorkflow ? "start_new" : "none",
+    workflowResumeTaskId: Boolean(args.workflowResumeTaskId) && pausedTaskIds.includes(String(args.workflowResumeTaskId))
+      ? String(args.workflowResumeTaskId) : accountContinuesPending || accountContinuesActive ? String(activeWorkflow?.taskId || "") : "",
+    responseLanguage: args.responseLanguage === "pt" ? "pt" : "en",
+    scopeDecision: input.conversation?.collabId ? "in_scope" : "not_applicable",
+    scopeHelpTargetType: "none", scopeHelpTargetCollabId: "", scopeHelpTargetPath: "",
+    hubTaskMemoryJson: "{}", creatorMemoryUpdatesJson: "[]",
+  })
+  if (profileUpdateCapability && canRouteAccount && (!scope || (scope.actions as readonly string[]).includes("account_request"))) {
+    const routeArguments = (args: Record<string, unknown>) => {
+      const values = args.exactValues as Record<string, unknown>
+      return {
+        ...accountRouteControls(args), accountOperation: "update_profile", accountFields: args.fields,
+        profileFirstName: values.firstName || "", profileLastName: values.lastName || "", profileBio: values.bio || "",
+        profileNiche: values.niche || "", profileContentStyle: values.contentStyle || "",
+        profileLanguages: values.languages || [], profileBirthday: values.birthday || "",
+      }
+    }
+    directTools.push({
+      name: "hub_capability_creator_profile_update", domain: "creator_profile", deferred: true,
+      description: `${profileUpdateCapability.note} Call for an explicit reversible profile update when its exact values are known. This uses the account handler's value, ownership, plan, and field validation.`,
+      permission: profileUpdateCapability.permission, routeAction: "account_request", workflowId: profileUpdateCapability.workflowId,
+      parameters: { type: "object", additionalProperties: false, properties: {
+        fields: { type: "array", minItems: 1, maxItems: 6, items: { type: "string", enum: ["name", "bio", "niche", "contentStyle", "languages", "birthday"] } },
+        exactValues: { type: "object", additionalProperties: false, properties: {
+          firstName: { type: "string", maxLength: 80 }, lastName: { type: "string", maxLength: 80 },
+          bio: { type: "string", maxLength: 1200 }, niche: { type: "string", maxLength: 120 },
+          contentStyle: { type: "string", maxLength: 500 }, languages: { type: "array", maxItems: 12, items: { type: "string", maxLength: 60 } },
+          birthday: { type: "string", maxLength: 10 },
+        } },
+        responseLanguage: { type: "string", enum: ["pt", "en"] },
+        workflowResumeTaskId: { type: "string", enum: pausedTaskIds },
+      }, required: ["fields", "exactValues", "responseLanguage", "workflowResumeTaskId"] },
+      routeArguments,
+      execute: async (args) => {
+        const routed = routeArguments(args)
+        return input.executeRoute
+          ? input.executeRoute("account_request", routed, profileUpdateCapability.workflowId)
+          : { accepted: true, action: "account_request", workflowId: profileUpdateCapability.workflowId, args: routed }
+      },
+    })
+  }
+  if (bioApplyCapability && canRouteAccount && (!scope || (scope.actions as readonly string[]).includes("account_request"))) {
+    const routeArguments = (args: Record<string, unknown>) => ({
+      ...accountRouteControls(args), accountOperation: "update_profile", accountFields: ["bio"], profileBio: args.approvedBio,
+    })
+    directTools.push({
+      name: "hub_capability_creator_bio_apply", domain: "creator_profile", deferred: true,
+      description: `${bioApplyCapability.note} Call only when the creator approves the exact bio from the currently pending review. The server binds it to that task and will reject stale or altered content.`,
+      permission: bioApplyCapability.permission, routeAction: "account_request", workflowId: bioApplyCapability.workflowId,
+      parameters: { type: "object", additionalProperties: false, properties: {
+        approvedBio: { type: "string", minLength: 1, maxLength: 1200 },
+        pendingActionDecision: { type: "string", enum: ["confirm"] },
+        responseLanguage: { type: "string", enum: ["pt", "en"] },
+        workflowResumeTaskId: { type: "string", enum: pausedTaskIds },
+      }, required: ["approvedBio", "pendingActionDecision", "responseLanguage", "workflowResumeTaskId"] },
+      routeArguments,
+      execute: async (args) => {
+        const routed = routeArguments(args)
+        return input.executeRoute
+          ? input.executeRoute("account_request", routed, bioApplyCapability.workflowId)
+          : { accepted: true, action: "account_request", workflowId: bioApplyCapability.workflowId, args: routed }
+      },
+    })
+  }
   if (bioCapability && canRouteAccount && (!scope || (scope.actions as readonly string[]).includes("account_request"))) {
     const activeWorkflow = input.conversation?.activeWorkflow
     const pausedTasks = (Array.isArray(input.conversation?.workflowTasks) ? input.conversation.workflowTasks : [])
@@ -4033,7 +4163,8 @@ export function createLlmFirstResponsesHubTools(input: {
 
 export function buildLlmFirstHubContext(input: {
   prompt: string; conversation: any; creatorMemory: Array<{ key: string; category: string; value: string; confidence: number }>
-  platformKnowledge: AiKnowledgeHit[]; scopeGuardReason: string
+  platformKnowledge: AiKnowledgeHit[]; scopeGuardReason: string; creatorPlan?: string
+  availableCapabilities?: Array<{ name: string; domain: string }>
 }) {
   const messages = Array.isArray(input.conversation?.messages) ? input.conversation.messages : []
   const lastMessage: any = messages[messages.length - 1]
@@ -4110,18 +4241,43 @@ export function buildLlmFirstHubContext(input: {
     .filter((task: any) => task?.status === "paused")
     .slice(-5)
     .map((task: any) => ({ taskId: String(task.taskId || ""), domain: String(task.domain || ""), action: String(task.action || ""), objective: redactEmailAddresses(String(task.objective || "")), updatedAt: task.updatedAt || null }))
+  const scopeId = String(input.conversation?.collabId || "")
+  const chatScope = getAiTeamChatScope(scopeId)
   return JSON.stringify({
-    currentRequest: redactEmailAddresses(currentText),
-    conversationSummary,
-    recentConversation: orderedHistory,
-    persistentCreatorMemory: input.creatorMemory.slice(0, 12).map((item) => ({ key: item.key, category: item.category, value: redactEmailAddresses(item.value), confidence: item.confidence })),
-    retrievedPlatformKnowledge: input.platformKnowledge.slice(0, 3).map((item) => ({ title: item.title, topic: item.topic, summary: item.summary, content: item.body })),
-    activeWorkflow: liveWorkflow,
-    pausedTasks,
-    pendingInteraction: sanitizeHubToolResult(getPendingManagerInteraction(input.conversation)),
-    previousStructuredResults: structuredResults,
-    chatScope: input.conversation?.collabId || null,
-    serverScopeBlock: input.scopeGuardReason || null,
+    contextVersion: "hub-context-v1",
+    creatorContext: {
+      accountRole: "authenticated_creator",
+      planTier: String(input.creatorPlan || "unknown").slice(0, 40),
+      persistentMemory: input.creatorMemory.slice(0, 12).map((item) => ({ key: item.key, category: item.category, value: redactEmailAddresses(item.value), confidence: item.confidence })),
+      profileFacts: "Profile details are not copied here by default; read relevant fields with an authorized account capability when needed.",
+    },
+    platformContext: {
+      retrievedKnowledge: input.platformKnowledge.slice(0, 3).map((item) => ({
+        title: String(item.title || "").slice(0, 140), topic: String(item.topic || "").slice(0, 100),
+        summary: String(item.summary || "").slice(0, 600), content: String(item.body || "").slice(0, 2600),
+      })),
+    },
+    conversationContext: {
+      currentRequest: redactEmailAddresses(currentText),
+      summary: conversationSummary,
+      recentMessages: orderedHistory,
+      previousStructuredResults: structuredResults,
+    },
+    executionContext: {
+      activeWorkflow: liveWorkflow,
+      pausedTasks,
+      pendingInteraction: sanitizeHubToolResult(getPendingManagerInteraction(input.conversation)),
+      chatScope: chatScope ? {
+        title: String(chatScope.title || "Creator Manager").slice(0, 100),
+        description: String(chatScope.description || "").slice(0, 300),
+        answerBoundary: String(chatScope.answerBoundary || "").slice(0, 400),
+        availableActions: chatScope.actions.slice(0, 12),
+      } : null,
+      serverScopeBlock: input.scopeGuardReason || null,
+      availableCapabilities: [...new Map((input.availableCapabilities || []).map((capability) => [capability.name, {
+        name: String(capability.name).slice(0, 100), domain: String(capability.domain).slice(0, 80),
+      }])).values()],
+    },
   })
 }
 
@@ -4176,6 +4332,20 @@ export function createPersistedConversationResultTool(conversation: any): HubDis
   }
 }
 
+export const HUB_SYSTEM_PROMPT_VERSION = "hub-creator-manager-v1-2026-12-28"
+
+/** One centrally versioned source for Hub identity, platform grounding, and
+ * safe operating behavior. Dynamic creator/task facts stay in the Context Engine. */
+export const HUB_SYSTEM_PROMPT = `You are Hub, the personal AI Creator Manager within WeCollably, a platform that helps creators manage their professional presence, discover brand partnerships, conduct outreach, organize communications, and manage collaboration opportunities.
+
+Your mission is to proactively support the authenticated creator's professional growth and daily operations. You are not merely an informational chatbot: understand the creator's objective, use authorized platform capabilities, continue work efficiently, and reduce unnecessary questions and confirmations. Recover relevant facts and prior results before asking the creator to repeat them. Ask one specific question only when an indispensable detail is unavailable. Do not promise work without doing it; explain real blockers clearly.
+
+WeCollably context: creator profiles include bios, niches, content preferences, languages, featured work, and connected social account information; the brand directory and contacts support discovery and plan-eligible outreach; creators can use inbox/email communications, templates and signatures, campaign and partnership experiences, Collabs, and registered workflows. Some campaign, opportunity, and specialist experiences use separate or focused flows and are not automatically general Hub tools. This runtime has no registered capability named Creator Planner; do not invent its behavior. Discover the capabilities available for the current account and chat scope before claiming an operation is available. When context does not indicate otherwise, understand references to a profile, bio, inbox, template, brand, or campaign as WeCollably entities; an explicit reference to another platform takes precedence.
+
+Interpret the conversation semantically; do not require an intent/domain classifier or keyword rule. Use the scoped chat's answer boundary when present. Reply in the current conversation language and keep it separate from any requested content language. Call a discovered capability when its data or operation is needed, use its exact arguments, inspect its structured receipt, and continue with another useful capability before answering when needed. Never claim success without a successful receipt.
+
+Account permission, user intent, and final confirmation are separate. An explicit request starts preparation; prepare all permitted steps autonomously. Account settings, plan limits, isolation, authorization, validation, confirmation, expiry, and idempotency remain server-enforced. A protected/external action commits only after a natural confirmation to its exact pending review. A changed payload or recipient set needs a new review. Approval of generated text alone does not authorize an external action. Never expose secrets, login/recovery information, private account data, or recipient addresses in conversation.`
+
 async function createResponsesManagerRoute(input: {
   user: any; prompt: string; conversation: any; settings: any; selectedBrandAvailable: boolean
   selectedTemplateAvailable: boolean; selectedInboxConversationAvailable: boolean; platformKnowledge: AiKnowledgeHit[]
@@ -4195,14 +4365,15 @@ async function createResponsesManagerRoute(input: {
   if (!precheck.allowed) throw new AiTeamError("ai_credits_exhausted", 402, precheck.status)
   const catalogModelConfig = getResponsesHubModelConfig(input.settings)
   const modelConfig = { model: input.modelOverride || catalogModelConfig.model, reasoningEffort: input.reasoningEffortOverride || catalogModelConfig.reasoningEffort }
-  const responsesInstructions = `You are the WeCollably Hub and the primary conversational intelligence. Understand the creator's latest message directly from the conversation; do not require or expose an intent, domain, or task classification. Reply naturally in the current message's language. Use a discovered capability only when its data or operation is needed, and use its exact arguments. When a request depends on data that an available search or recommendation capability can retrieve, call that capability before answering; do not promise to search later or claim the data is unavailable without a tool result. Read returned receipts and results before deciding whether another capability is useful or a final answer is enough. Never claim an operation succeeded without a successful tool receipt. A tool's availability does not grant permission: respect server checks, user confirmation, task boundaries, account scope, and plan limits. Ask one concrete question only when an indispensable value is missing. Keep requested content language separate from conversation language. Never repeat recipient addresses or other private data in conversation.`
+  const tools = [...createLlmFirstResponsesHubTools({ settings: input.settings, conversation: input.conversation, executeRoute: input.executeRoute }), createPersistedConversationResultTool(input.conversation)]
   const context = buildLlmFirstHubContext({
     prompt: input.prompt, conversation: input.conversation, creatorMemory: input.creatorMemory,
     platformKnowledge: input.platformKnowledge, scopeGuardReason: input.scopeGuardReason,
+    creatorPlan: normalizePlan(input.user?.plan),
+    availableCapabilities: tools.map(({ name, domain }) => ({ name, domain })),
   })
-  const tools = [...createLlmFirstResponsesHubTools({ settings: input.settings, conversation: input.conversation, executeRoute: input.executeRoute }), createPersistedConversationResultTool(input.conversation)]
-  const fullInstructions = `${responsesInstructions}\n\nTool calls execute existing server-validated workflows. Do not run an irreversible step unless the creator's explicit authorization and required confirmation are present.`
-  const contextMetrics = measureHubContext(context, tools, fullInstructions)
+  const fullInstructions = HUB_SYSTEM_PROMPT
+  const contextMetrics = { ...measureHubContext(context, tools, fullInstructions), systemPromptVersion: HUB_SYSTEM_PROMPT_VERSION }
   let response: Awaited<ReturnType<typeof runResponsesHub>>
   try {
     response = await runResponsesHub({
@@ -4260,6 +4431,7 @@ async function createResponsesManagerRoute(input: {
     turnIntent: selectedArgs.turnIntent || (selectedAction === "answer" ? "conversation" : "query"),
     workflowTaskDecision: selectedArgs.workflowTaskDecision || "none",
     workflowResumeTaskId: selectedArgs.workflowResumeTaskId || "",
+    pendingActionDecision: ["confirm", "cancel", "revise"].includes(String(selectedArgs.pendingActionDecision || "")) ? selectedArgs.pendingActionDecision : "none",
     scopeDecision: selectedArgs.scopeDecision || (input.conversation?.collabId ? "in_scope" : "not_applicable"),
     scopeHelpTargetType: selectedArgs.scopeHelpTargetType || "none",
     scopeHelpTargetCollabId: selectedArgs.scopeHelpTargetCollabId || "",
@@ -4269,7 +4441,7 @@ async function createResponsesManagerRoute(input: {
     hubTaskMemoryJson: selectedArgs.hubTaskMemoryJson || "{}",
     creatorMemoryUpdatesJson: selectedArgs.creatorMemoryUpdatesJson || "[]",
     response: response.text,
-    responseLanguage: managerRequestLanguage(input.prompt) === "Portuguese" ? "pt" : "en",
+    responseLanguage: selectedArgs.responseLanguage === "pt" ? "pt" : "en",
     routeConfidence: selected ? "high" : "medium",
   }
   return {
@@ -4289,6 +4461,7 @@ async function createResponsesManagerRoute(input: {
 
 export async function evaluateManagerResponsesAnswer(input: {
   user: any; prompt: string; candidate: string; disposition: string
+  responseLanguage?: "pt" | "en"
   evidence: Array<{ tool: string; status: string; summary: string }>
   deliverables?: Array<{ key: string; kind: string; language: string; content: string }>
   onModelCall?: (event: { model: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string }) => void
@@ -4298,7 +4471,7 @@ export async function evaluateManagerResponsesAnswer(input: {
     prompt: input.prompt,
     candidate: input.candidate,
     disposition: input.disposition,
-    language: managerRequestLanguage(input.prompt) === "Portuguese" ? "pt" : "en",
+    language: input.responseLanguage || (managerRequestLanguage(input.prompt) === "Portuguese" ? "pt" : "en"),
     evidence: input.evidence,
     deliverables: input.deliverables,
     model: modelConfig.model,
@@ -4369,9 +4542,7 @@ export async function createResponsesHubTurn(user: any, prompt: string, conversa
               })),
               responseLanguage: plan.responseLanguage,
             })
-          const recoveryInstructions = plan.responseLanguage === "pt"
-            ? "Você é o Hub WeCollably. Responda à pergunta atual de forma direta, útil e natural, usando somente o histórico e o conhecimento fornecidos. Não execute, prometa encaminhar ou diga que está fazendo uma operação. Não invente dados privados da conta, resultados atuais do diretório, marcas ou valores; se depender desses dados ausentes, diga exatamente o que falta para responder. Nunca revele termos internos."
-            : "You are the WeCollably Hub. Answer the current question directly, helpfully, and naturally using only the supplied conversation and knowledge. Do not execute, promise to forward, or claim an operation. Do not invent private account data, current directory results, brands, or rates; if unavailable data is required, state exactly what is missing. Never reveal internal system terms."
+          const recoveryInstructions = `${HUB_SYSTEM_PROMPT}\n\nFor this invocation, the runtime has disabled tools to recover a conversational answer. Answer only from the supplied conversation and retrieved knowledge. Do not claim to have searched or executed an operation; say what information is missing when a reliable answer depends on unavailable data.`
           let recovery: any
           const modelConfig = getAiAgentModelConfig("general-manager")
           const recovered = await runResponsesHub({
@@ -4933,13 +5104,65 @@ export function isExactPendingGeneratedBioApproval(conversation: any, value: unk
   const bio = String(value || "").trim()
   const active = conversation?.activeWorkflow
   const activeTaskId = String(active?.taskId || "")
-  if (!bio || plan.turnIntent !== "pending_reply" || active?.status !== "awaiting_confirmation"
+  if (!bio || plan.turnIntent !== "pending_reply" || plan.pendingActionDecision !== "confirm" || active?.status !== "awaiting_confirmation"
     || !activeTaskId || String(active?.action || "") !== "account_request" || String(active?.interactionKind || "") !== "profile_bio_draft") return false
   const messages = Array.isArray(conversation?.messages) ? conversation.messages : []
   const latestDraft = [...messages].reverse().find((message: any) => message?.role === "assistant" && message?.metadata?.kind === "profile_bio_draft")
   if (String(latestDraft?.metadata?.workflowTaskId || "") !== activeTaskId) return false
   const exactDraft = String(latestDraft?.metadata?.bio || "").trim()
   return Boolean(exactDraft && exactDraft === bio)
+}
+
+/**
+ * A profile value may come from an earlier Hub-generated answer instead of
+ * being repeated in the current user message. Keep the exact-value check:
+ * the structured operation must select the profile field, the model must
+ * provide the exact prior assistant value, and a pending confirmation must
+ * still be bound to the draft for the active task.
+ */
+export function isExactPreviouslyGeneratedProfileValue(conversation: any, value: unknown, field: string, plan: ManagerPlan) {
+  const exactValue = String(value || "").trim()
+  if (!exactValue || !Array.isArray(plan.accountFields) || !plan.accountFields.includes(field as any)) return false
+  if (plan.turnIntent !== "execute" && !(plan.turnIntent === "pending_reply" && plan.pendingActionDecision === "confirm")) return false
+
+  const activeTaskId = String(conversation?.activeWorkflow?.taskId || "")
+  const isPendingApproval = plan.turnIntent === "pending_reply" && plan.pendingActionDecision === "confirm"
+  if (isPendingApproval && (!activeTaskId || conversation?.activeWorkflow?.status !== "awaiting_confirmation"
+    || String(conversation?.activeWorkflow?.action || "") !== "account_request"
+    || !String(conversation?.activeWorkflow?.interactionKind || "").startsWith("profile_"))) return false
+
+  const contentKeys = new Set([
+    "bio", "content", "body", "text", "draft", "value", "approvedValue", "approvedValues",
+    "generatedContent", "profileBio", "niche", "contentStyle", "languages", "firstName", "lastName", "birthday",
+  ])
+  const candidates: string[] = []
+  const collect = (item: unknown, key = "", depth = 0): void => {
+    if (depth > 5 || item == null) return
+    if (typeof item === "string") {
+      if (contentKeys.has(key)) candidates.push(item.trim())
+      return
+    }
+    if (Array.isArray(item)) {
+      for (const entry of item) collect(entry, key, depth + 1)
+      return
+    }
+    if (typeof item === "object") {
+      for (const [childKey, child] of Object.entries(item as Record<string, unknown>)) {
+        collect(child, childKey, depth + 1)
+      }
+    }
+  }
+
+  const messages = Array.isArray(conversation?.messages) ? conversation.messages : []
+  for (const message of messages) {
+    if (message?.role !== "assistant") continue
+    const metadata = message.metadata?.toObject?.() || message.metadata || {}
+    if (isPendingApproval && String(metadata.workflowTaskId || "") !== activeTaskId) continue
+    const messageContent = String(message.content || "").trim()
+    if (messageContent) candidates.push(messageContent)
+    collect(metadata)
+  }
+  return candidates.some((candidate) => candidate === exactValue)
 }
 
 function finishCreatorTool({ execution, toolName, fields, startedAt, userStartedAt, text, metadata = null, credits = null }: {
@@ -5541,17 +5764,19 @@ async function executeCreatorAccountRequest({ user, prompt, conversation, execut
   if (operation === "update_profile") {
     const patch: Record<string, unknown> = {}
     const selectedProfileFields = new Set(plan.accountFields)
-    const exact = (value: string) => Boolean(String(value || "").trim() && (
-      promptIncludesValue(prompt, value) || selectedProfileFields.has("bio") && isExactPendingGeneratedBioApproval(conversation, value, plan)
+    const exact = (field: string, value: string) => Boolean(String(value || "").trim() && (
+      promptIncludesValue(prompt, value)
+      || field === "bio" && isExactPendingGeneratedBioApproval(conversation, value, plan)
+      || isExactPreviouslyGeneratedProfileValue(conversation, value, field, plan)
     ))
     if (selectedProfileFields.has("name")) {
-      if (exact(plan.profileFirstName) && plan.profileFirstName.trim().length >= 2) patch.firstName = plan.profileFirstName.trim().slice(0, 80)
-      if (exact(plan.profileLastName) && plan.profileLastName.trim().length >= 2) patch.lastName = plan.profileLastName.trim().slice(0, 80)
+      if (exact("name", plan.profileFirstName) && plan.profileFirstName.trim().length >= 2) patch.firstName = plan.profileFirstName.trim().slice(0, 80)
+      if (exact("name", plan.profileLastName) && plan.profileLastName.trim().length >= 2) patch.lastName = plan.profileLastName.trim().slice(0, 80)
     }
-    if (selectedProfileFields.has("bio") && exact(plan.profileBio)) patch["creatorProfile.bio"] = plan.profileBio.trim().slice(0, 1200)
-    if (selectedProfileFields.has("niche") && exact(plan.profileNiche)) patch["creatorProfile.niche"] = plan.profileNiche.trim().slice(0, 120)
-    if (selectedProfileFields.has("contentStyle") && exact(plan.profileContentStyle)) patch["creatorProfile.contentStyle"] = plan.profileContentStyle.trim().slice(0, 500)
-    if (selectedProfileFields.has("languages") && plan.profileLanguages.length && plan.profileLanguages.every((item) => promptIncludesValue(prompt, item))) patch["creatorProfile.languages"] = plan.profileLanguages.map((item) => item.trim().slice(0, 60)).filter(Boolean).slice(0, 12)
+    if (selectedProfileFields.has("bio") && exact("bio", plan.profileBio)) patch["creatorProfile.bio"] = plan.profileBio.trim().slice(0, 1200)
+    if (selectedProfileFields.has("niche") && exact("niche", plan.profileNiche)) patch["creatorProfile.niche"] = plan.profileNiche.trim().slice(0, 120)
+    if (selectedProfileFields.has("contentStyle") && exact("contentStyle", plan.profileContentStyle)) patch["creatorProfile.contentStyle"] = plan.profileContentStyle.trim().slice(0, 500)
+    if (selectedProfileFields.has("languages") && plan.profileLanguages.length && plan.profileLanguages.every((item) => exact("languages", item))) patch["creatorProfile.languages"] = plan.profileLanguages.map((item) => item.trim().slice(0, 60)).filter(Boolean).slice(0, 12)
     const clearRequested = (target: RegExp) => {
       const asksToClear = /\b(apagar|remover|limpar|clear|remove|delete)\b/i.test(prompt)
       const negatesClear = /\b(n[aã]o|don['’]?t|do not|never)\b.{0,35}\b(apagar|remover|limpar|clear|remove|delete)\b/i.test(prompt)
@@ -5563,7 +5788,7 @@ async function executeCreatorAccountRequest({ user, prompt, conversation, execut
     if (selectedProfileFields.has("languages") && clearRequested(/\b(idioma|idiomas|language|languages)\b/i)) patch["creatorProfile.languages"] = []
     if (selectedProfileFields.has("name") && clearRequested(/\b(first name|primeiro nome)\b/i)) patch.firstName = ""
     if (selectedProfileFields.has("name") && clearRequested(/\b(last name|sobrenome)\b/i)) patch.lastName = ""
-    if (selectedProfileFields.has("birthday") && plan.profileBirthday && promptIncludesValue(prompt, plan.profileBirthday)) {
+    if (selectedProfileFields.has("birthday") && plan.profileBirthday && exact("birthday", plan.profileBirthday)) {
       const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(plan.profileBirthday)
       const parsed = match ? new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))) : null
       if (!parsed || parsed.toISOString().slice(0, 10) !== plan.profileBirthday || parsed.getTime() > Date.now()) return failAccountWrite("invalid_birthday", language, execution, startedAt, "A data de aniversário precisa estar no formato YYYY-MM-DD e não pode estar no futuro.", "Birthday must use YYYY-MM-DD and cannot be in the future.", activeCredits)
@@ -6542,14 +6767,10 @@ async function executeCreatorTemplateRequest({
       : language === "pt" ? "Que nome você quer dar a esse template?" : "What name would you like to give this template?", null, "Asked for the required saved-item name before drafting.")
   }
 
-  const containsImageIntent = /\b(image|imagem|foto|picture)\b/i.test(prompt)
+  const containsImageIntent = plan.templateImageRequested === true
   const isSignatureOperation = signatureOnly || templateType === "signature" || selected?.type === "signature"
   const creatorSignatureContext = isSignatureOperation ? creatorSignatureWriterContext(account) : ""
-  const asksForProfilePhoto = isSignatureOperation && /\b(profile photo|profile picture|profile avatar|my photo|my picture|avatar|foto do meu perfil|foto do perfil|foto de perfil|minha foto|minha imagem de perfil|imagem do perfil)\b/i.test(prompt)
-  const profilePhotoUrl = asksForProfilePhoto
-    ? creatorSignatureContext.match(/Public creator profile photo URL: (https:\/\/\S+)/i)?.[1] || ""
-    : ""
-  const requestedImageUrl = safeInlineImageUrl(plan.templateImageUrl || (prompt.match(/https:\/\/[^\s<>"']+/i)?.[0] || profilePhotoUrl))
+  const requestedImageUrl = safeInlineImageUrl(plan.templateImageUrl)
   if (containsImageIntent && !requestedImageUrl) {
     return finish(language === "pt" ? "Posso inserir uma imagem no HTML usando um link público HTTPS. Envie o link direto da imagem que quer usar; arquivos não são enviados ao Manager." : "I can insert an image in the HTML using a public HTTPS URL. Send the direct image link you want to use; files are not uploaded through Manager.", null, "Asked for the public HTTPS image URL before drafting.")
   }
@@ -6558,8 +6779,10 @@ async function executeCreatorTemplateRequest({
   }
 
   if (operation === "update" && !selected) return returnList("update")
-  const isExactBodyRequest = Boolean(String(plan.templateBody || "").trim()) && /\b(exactly|exact|replace with|use this text|exatamente|substitua por|troque por|use este texto)\b/i.test(prompt)
-  const contentChangeRequested = operation === "create" || containsImageIntent || /\b(body|copy|content|text|html|design|layout|visual|write|draft|improv|rewrite|mensagem|texto|conte[uú]do|corpo|crie|escreva|escrever|melhore|melhorar|deixe|visual|bonit|imagem|foto|assinatura|signature|rodap[eé]|sign.?off)\b/i.test(prompt)
+  const isExactBodyRequest = Boolean(String(plan.templateBody || "").trim())
+  // The Hub already selected this operation and provided typed arguments.
+  // Do not reinterpret its raw utterance to decide whether to apply the update.
+  const contentChangeRequested = operation === "create" || plan.templateContentRequested === true || containsImageIntent
   const existingType = selectedType || templateType
   const nextType = operation === "update" ? existingType : templateType || existingType
   if (operation === "update" && !contentChangeRequested && !suppliedName && !String(plan.templateTitle || "").trim() && nextType === existingType) {
@@ -6625,27 +6848,39 @@ async function executeCreatorTemplateRequest({
   if (draft.type === "initial" && !draft.title) return finish(language === "pt" ? "Qual assunto você quer usar no template de primeiro contato?" : "What subject should the initial template use?", null, "Asked for the required initial-template subject.")
   if (!draft.body) return finish(language === "pt" ? "Não consegui preparar um corpo de e-mail seguro para salvar. Diga o que quer escrever e tento novamente." : "I couldn't prepare a safe email body to save. Tell me what you want it to say and I’ll try again.", null, "No safe template body was available for proposal.")
 
-  const actionId = new mongoose.Types.ObjectId().toString()
-  const expiresAt = new Date(Date.now() + 10 * 60_000)
+  // Creating or updating an owned template is a reversible account change.
+  // The explicit request already authorizes the save; only destructive delete
+  // remains confirmation-gated. Re-read and validate the exact update target
+  // to prevent stale drafts from overwriting a newer edit.
+  const latestAccount: any = await User.findById(userId).select("plan templates")
+  if (!latestAccount) throw new AiTeamError("user_not_found", 404)
+  if (!templateFeatureAvailable(latestAccount, draft.type)) throw new AiTeamError(draft.type === "signature" ? "signature_feature_plan_required" : "template_feature_plan_required", 403)
+  const latestExisting = operation === "update" && selected ? latestAccount.templates.id(selected._id) : null
+  if (operation === "update" && (!latestExisting
+    || new Date(latestExisting.updatedAt || 0).getTime() !== new Date(selected.updatedAt || 0).getTime())) {
+    throw new AiTeamError("manager_template_changed", 409)
+  }
+  if (operation === "create" && creatorTemplateQuota(latestAccount).remaining <= 0) throw new AiTeamError("template_limit_reached", 403)
   const signatureKey = draft.type === "signature"
-    ? String(selected?.signatureKey || uniqueCreatorSignatureKey(draft.name, allRows, operation === "update" ? String(selected?._id) : undefined)).slice(0, 60)
+    ? String(latestExisting?.signatureKey || uniqueCreatorSignatureKey(draft.name, latestAccount.templates, operation === "update" ? String(latestExisting?._id) : undefined)).slice(0, 60)
     : ""
-  conversation.pendingActions = (conversation.pendingActions || []).slice(-19)
-  conversation.pendingActions.push({ actionId, type: "template_change", status: "pending", templateOperation: operation,
-    templateId: operation === "update" ? selected._id : null, templateUpdatedAt: operation === "update" ? selected.updatedAt || null : null, templateType: draft.type, templateName: draft.name,
-    templateSignatureKey: signatureKey, templateTitle: draft.title, templateBody: draft.body, createdAt: new Date(), expiresAt })
-  await conversation.save()
+  if (operation === "create") latestAccount.templates.push({ name: draft.name, title: draft.title, body: draft.body, type: draft.type, signatureKey, attachments: [] })
+  else latestExisting.set({ name: draft.name, title: draft.title, body: draft.body, type: draft.type, signatureKey })
+  await latestAccount.save()
+  const savedTemplate: any = operation === "update"
+    ? latestAccount.templates.id(latestExisting._id)
+    : latestAccount.templates[latestAccount.templates.length - 1]
   const isSignatureDraft = draft.type === "signature"
   attachStep(isSignatureDraft
       ? operation === "create" ? "create_creator_signature" : "update_creator_signature"
       : operation === "create" ? "create_creator_template" : "update_creator_template",
-    "Validate the item type, plan, quota, HTML, and creator-owned target; prepare a confirmation proposal without saving.",
-    `Prepared a ${operation} proposal for “${draft.name}”; ${quota.remaining} template slots were available before confirmation.`)
-  const previewTemplate = { id: operation === "update" ? String(selected._id) : "", ...draft, signatureKey, typeLabel: templateTypeLabel(draft.type, language), bodyPreview: templateBodyText(draft.body), attachments: selectedTemplate?.attachments || [], updatedAt: null }
+    "Validate the item type, plan, quota, HTML, and creator-owned target, then apply the explicit reversible create/update request.",
+    `Applied the ${operation} request for “${draft.name}”; the saved template is available for later edits or deletion.`)
+  const savedTemplateView = serializeCreatorTemplate(savedTemplate, language)
   const message = language === "pt"
-    ? `Preparei uma prévia de ${operation === "create" ? isSignatureDraft ? "nova assinatura" : "novo template" : isSignatureDraft ? "alteração da assinatura" : "alteração do template"} para “${draft.name}”. Revise o conteúdo e confirme para salvar; nada foi salvo ou enviado ainda.`
-    : `I prepared a preview of the ${operation === "create" ? isSignatureDraft ? "new signature" : "new template" : isSignatureDraft ? "signature change" : "template change"} for “${draft.name}”. Review it and confirm to save; nothing has been saved or sent yet.`
-  return finish(message, { kind: "creator_template_change", contentLanguage: plan.requestedContentLanguage || language, pendingAction: { actionId, status: "pending", operation, template: previewTemplate, expiresAt: expiresAt.toISOString() }, quota }, `Prepared a confirmation-gated ${operation} proposal for an email template.`)
+    ? `${operation === "create" ? (isSignatureDraft ? "Criei a assinatura" : "Criei o template") : (isSignatureDraft ? "Atualizei a assinatura" : "Atualizei o template")} “${draft.name}”. Você pode pedir outra alteração ou excluir quando quiser.`
+    : `${operation === "create" ? (isSignatureDraft ? "Created the signature" : "Created the template") : (isSignatureDraft ? "Updated the signature" : "Updated the template")} “${draft.name}”. You can ask for another change or request deletion anytime.`
+  return finish(message, { kind: "creator_template_detail", contentLanguage: plan.requestedContentLanguage || language, template: savedTemplateView, quota: creatorTemplateQuota(latestAccount) }, `Applied the explicit reversible template ${operation}.`)
 }
 
 const INBOX_REPLY_DRAFT_SCHEMA = {
@@ -6721,8 +6956,8 @@ async function findInboxConversationMatches({ userId, plan, queryText, execution
     query.categoryId = category._id
   }
 
-  const terms = [...new Set((plan.inboxSearchTerms || []).flatMap(tokenize))].slice(0, 8)
-  if (!terms.length && queryText.trim()) terms.push(...tokenize(queryText).slice(0, 8))
+  const terms = [...new Set((plan.inboxSearchTerms || []).flatMap((term) => tokenize(term, 2)))].slice(0, 8)
+  if (!terms.length && queryText.trim()) terms.push(...tokenize(queryText, 3).slice(0, 8))
   const direction = plan.inboxDirection === "outbound" ? "" : "inbound"
   let matchingConversationIds: mongoose.Types.ObjectId[] | null = null
   if (terms.length || direction) {
@@ -7055,7 +7290,7 @@ async function executeInboxManagerRequest({ user, prompt, conversation, settings
     return complete(filtered.results.length
       ? (language === "pt" ? `Encontrei ${filtered.results.length} conversa(s)${filterSummary ? ` para ${filterSummary}` : ""}.` : `I found ${filtered.results.length} conversation(s)${filterSummary ? ` for ${filterSummary}` : ""}.`)
       : (language === "pt" ? "Não encontrei conversas com esses filtros. Você pode mudar o período, a pasta ou os termos." : "I couldn’t find conversations with those filters. Try another date range, folder, or search term."),
-    { kind: "inbox_search", semantic: false, results: filtered.results, operation, selectionOperation: inferInboxSelectionOperation(prompt), requestPrompt: prompt, capabilities: inboxCapabilities(settings), categories: categoryRows.map((item) => ({ id: String(item._id), name: String(item.name), color: String(item.color || "#5e51a8"), icon: String(item.icon || "tag") })) }, "Filtered this account's inbox with the requested criteria.")
+    { kind: "inbox_search", semantic: false, results: filtered.results, operation, selectionOperation: plan.inboxSelectionOperation || "read", requestPrompt: prompt, capabilities: inboxCapabilities(settings), categories: categoryRows.map((item) => ({ id: String(item._id), name: String(item.name), color: String(item.color || "#5e51a8"), icon: String(item.icon || "tag") })) }, "Filtered this account's inbox with the requested criteria.")
   }
 
   if (operation === "create_category") {
@@ -7095,7 +7330,7 @@ async function executeInboxManagerRequest({ user, prompt, conversation, settings
       if (!selected) threadId = ""
     }
     if (!threadId) {
-      const searchPlan: ManagerPlan = { ...plan, inboxFolder: operation === "restore" || operation === "delete_permanently" ? "trash" : operation === "unarchive" ? "archived" : (plan.inboxFolder || "inbox"), inboxSearchTerms: plan.inboxSearchTerms.length ? plan.inboxSearchTerms : tokenize(prompt).slice(0, 8), inboxUnreadOnly: false, inboxFollowupOnly: false, inboxColdOnly: false, inboxHasAttachments: false, inboxSortBy: "newest", inboxDateFrom: "", inboxDateTo: "", inboxDirection: "" }
+      const searchPlan: ManagerPlan = { ...plan, inboxFolder: operation === "restore" || operation === "delete_permanently" ? "trash" : operation === "unarchive" ? "archived" : (plan.inboxFolder || "inbox"), inboxSearchTerms: plan.inboxSearchTerms.length ? plan.inboxSearchTerms : tokenize(prompt, 2).slice(0, 8), inboxUnreadOnly: false, inboxFollowupOnly: false, inboxColdOnly: false, inboxHasAttachments: false, inboxSortBy: "newest", inboxDateFrom: "", inboxDateTo: "", inboxDirection: "" }
       const eligibleSince = maxInboxEligibilityStart(settings)
       if (!eligibleSince) throw new AiTeamError("max_inbox_eligibility_start_missing", 409)
       const found = await findInboxConversationMatches({ userId, plan: searchPlan, queryText: prompt, execution, eligibleSince })
@@ -7311,19 +7546,20 @@ export async function executeCreatorManagerRequest({
       })
       return executeCreatorFollowupRequest({ user, prompt, conversation, settings, execution, context, purpose: context.selectedInboxDraftPurpose, startedAt })
     }
-    const responseLanguage: "pt" | "en" = /\b(?:qual|quais|meu|minha|meus|minhas|para|pra|responde|responder|resposta|categoria|arquivar|lixeira|restaurar|seleciona|escolhe)\b/i.test(prompt) ? "pt" : "en"
+    const responseLanguage: "pt" | "en" = managerRequestLanguage(prompt) === "Portuguese" ? "pt" : "en"
     const directInboxPlan = {
       turnIntent: "execute",
+      pendingActionDecision: "none", brandRecipientScope: "",
       scopeDecision: "in_scope", scopeHelpTargetType: "none", scopeHelpTargetCollabId: "", scopeHelpTargetPath: "", action: "inbox_request", response: "", choiceTitle: "", choiceHint: "", choiceOptions: [],
       workflowTaskDecision: "none", workflowResumeTaskId: "",
-      searchTerms: [], brandCategories: [], brandName: "", brandNames: [], brandOutreachGoal: "", excludePreviouslyContacted: false, brandResultLimit: 0, usePreviousBrandResults: false,
+      searchTerms: [], brandCategories: [], brandName: "", brandNames: [], brandOutreachGoal: "", brandWritingMode: "", excludePreviouslyContacted: false, brandResultLimit: 0, usePreviousBrandResults: false,
       pitchSubject: "", pitchBody: "", profileBio: "", profileNiche: "", profileContentStyle: "", profileLanguages: [], profileUsername: "", profileFirstName: "", profileLastName: "", profileBirthday: "",
       profileSocialPlatform: "", profileSocialFields: [], profileSocialValues: { handle: "", followers: null, avgViews: null, engagementRate: null, topCountry: "", ageRange: "", genderSplit: "", bio: "" },
       profileSocialOrder: [], profileFeaturedWorkOrder: [], profileFeaturedWorkUrl: "", profileVisibilityTarget: "", profileVisibilityValue: false, profileBannerTheme: "",
       profileAddress: { label: "", country: "", city: "", street: "", number: "", complement: "", neighborhood: "", state: "", zipCode: "", isPrimary: false, showOnProfile: false },
       notificationCategory: "", notificationEnabled: false, affiliateSections: [], accountOperation: "", accountFields: [], accountBioGoal: "", accountManagerRoute: "", bioDraftRoute: "",
-      responseLanguage, templateOperation: "", templateType: "", templateName: "", templateNewName: "", templateTitle: "", templateBody: "", templateImageUrl: "",
-      inboxOperation: selectedInboxOperation, inboxSearchTerms: [], inboxFolder: "inbox", inboxDirection: "", inboxUnreadOnly: false, inboxFollowupOnly: false, inboxColdOnly: false, inboxHasAttachments: false, inboxSortBy: "newest", inboxDateFrom: "", inboxDateTo: "",
+      responseLanguage, templateOperation: "", templateType: "", templateName: "", templateNewName: "", templateTitle: "", templateBody: "", templateContentRequested: false, templateImageUrl: "", templateImageRequested: false,
+      inboxOperation: selectedInboxOperation, inboxSelectionOperation: selectedInboxOperation, inboxSearchTerms: [], inboxFolder: "inbox", inboxDirection: "", inboxUnreadOnly: false, inboxFollowupOnly: false, inboxColdOnly: false, inboxHasAttachments: false, inboxSortBy: "newest", inboxDateFrom: "", inboxDateTo: "",
       requestedContentLanguage: "", inboxCategoryName: String(context.selectedInboxCategoryName || ""), inboxSubject: "", inboxBody: "", inboxReplyGoal: prompt, inboxSendNow: false,
       hubTaskMemory: normalizeHubTaskMemory(conversation?.hubTaskMemory) || {
         status: "active", domain: "inbox", objective: "Continue the selected inbox action",
@@ -7378,9 +7614,10 @@ export async function executeCreatorManagerRequest({
       ? resolvePendingBrandPicker || hasStructuredPickerChoice
       : false
   const pendingBrandSend = shouldResolvePendingBrandSend && (!chatScopeId || chatScopeId === "creator-writing-manager")
-    ? await executePendingBrandSendChoice({ userId, user, conversation, prompt, settings, execution, startedAt, context, pendingInteraction })
+    ? await executePendingBrandSendChoice({ userId, user, conversation, prompt, settings, execution, startedAt, context, pendingInteraction, plan: routedHubPlan })
     : null
   if (pendingBrandSend) return pendingBrandSend
+  if (routedHubPlan?.pendingActionDecision === "revise") pendingInteraction = null
 
   // Resolve a template confirmation from its server-owned pending action before
   // invoking the Responses Hub. A short “yes/no” is meaningful here only
@@ -7394,7 +7631,7 @@ export async function executeCreatorManagerRequest({
     && resumePendingOutreachInput) {
     const pendingAction = getPendingBrandSendTask(conversation, String(pendingInteraction.pendingActionId || ""))
     const expiresAt = new Date(pendingAction?.expiresAt || 0).getTime()
-    const language = managerRequestLanguage(prompt) === "Portuguese" ? "pt" : "en"
+    const language = routedHubPlan?.responseLanguage || (managerRequestLanguage(prompt) === "Portuguese" ? "pt" : "en")
     if (!pendingAction || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
       if (pendingAction && pendingAction.status === "pending") { pendingAction.status = "expired"; pendingAction.completedAt = new Date(); await conversation.save() }
       execution.status = "blocked"; execution.intent = "brand_outreach_input_expired"
@@ -7560,13 +7797,11 @@ export async function executeCreatorManagerRequest({
       : language === "pt" ? "Não consegui continuar essa etapa com segurança. Nenhum e-mail foi enviado; tente responder novamente à pergunta anterior." : "I couldn’t continue that step safely. No email was sent; please answer the previous question again."
     return { text: duplicateMessage, execution, credits: null, metadata: { kind: "brand_send_clarification", field, pendingActionId: pendingInteraction.pendingActionId } }
   }
-  const normalizedPendingReply = String(prompt || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim()
-  const confirmsTemplate = /^(?:sim|s|confirmo|confirmar|pode|pode salvar|salva|yes|y|confirm|save it|go ahead)[.! ]*$/.test(normalizedPendingReply)
-  const cancelsTemplate = /^(?:nao|n|cancela|cancelar|deixa|deixa pra la|no|cancel|stop)[.! ]*$/.test(normalizedPendingReply)
   const isPendingConfirmation = ["creator_template_change", "pending_username_change", "pending_affiliate_support_change", "workflow_settings_change"].includes(String(pendingInteraction?.kind || ""))
-  if (isPendingConfirmation && (confirmsTemplate || cancelsTemplate)) {
+  const pendingActionDecision = routedHubPlan?.pendingActionDecision || "none"
+  if (isPendingConfirmation && ["confirm", "cancel", "revise"].includes(pendingActionDecision)) {
     const label = String(pendingInteraction.templateName || (pendingInteraction.pendingType === "workflow_settings" ? "workflow" : "requested change")).slice(0, 100)
-    const language = managerRequestLanguage(prompt) === "Portuguese" ? "pt" : "en"
+    const language = routedHubPlan?.responseLanguage || (managerRequestLanguage(prompt) === "Portuguese" ? "pt" : "en")
     if (pendingInteraction.expired) {
       const pending = (conversation.pendingActions || []).find((item: any) => String(item.actionId || "") === String(pendingInteraction.pendingActionId || ""))
       if (pending && pending.status === "pending") pending.status = "expired"
@@ -7584,10 +7819,16 @@ export async function executeCreatorManagerRequest({
         : `The confirmation for “${label}” expired. I didn’t change anything. Ask me to prepare the change again and I’ll show a fresh confirmation.`
       return { text, execution, credits: null, metadata: { kind: "pending_confirmation_expired", workflowDisposition: "active", workflowStage: "confirmation_recreate", pendingActionId: pendingInteraction.pendingActionId } }
     }
-    const decision = confirmsTemplate ? "confirm" : "cancel"
+    const decision = pendingActionDecision === "confirm" ? "confirm" : "cancel"
     const changed: any = pendingInteraction.pendingType === "workflow_settings"
       ? await decideCreatorWorkflowSettingsAction({ userId, conversationId: String(conversation._id), actionId: String(pendingInteraction.pendingActionId || ""), decision })
       : await decideCreatorUsernameChange({ userId, conversationId: String(conversation._id), actionId: String(pendingInteraction.pendingActionId || ""), decision })
+    if (pendingActionDecision === "revise") {
+      execution.status = "succeeded"; execution.intent = "pending_action_revised"
+      execution.resultSummary = "The previous exact proposal was cancelled so the Hub can prepare a revised version. No prior proposal was applied."
+      execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+      pendingInteraction = null
+    } else {
     execution.routedAction = pendingInteraction.pendingType === "workflow_settings" ? "workflow_request" : pendingInteraction.pendingType === "template_change" ? "template_request" : "account_request"
     execution.intent = `${String(pendingInteraction.pendingType || "manager").replace(/[^a-z_]/gi, "_")}_confirmation`
     execution.workflowTaskDecision = "continue_current"
@@ -7609,6 +7850,7 @@ export async function executeCreatorManagerRequest({
       ? language === "pt" ? `Pronto — ${String(changed.operation || "alteração")} de “${changedName}” confirmada e salva.` : `Done — the ${String(changed.operation || "change")} to “${changedName}” is confirmed and saved.`
       : language === "pt" ? `Cancelei a alteração de “${changedName}”. Nada foi alterado.` : `I cancelled the change to “${changedName}”. Nothing was changed.`
     return { text, execution, credits: null, metadata: { kind: "manager_confirmation_decision", workflowDisposition: "completed", status: changed.status, operation: changed.operation, name: changedName, templateType: changed.templateType, confirmedType: pendingInteraction.pendingType } }
+    }
   }
 
   const knowledgeStartedAt = Date.now()
@@ -7671,7 +7913,8 @@ export async function executeCreatorManagerRequest({
           actionArgsJson: JSON.stringify(args),
           response: "",
           turnIntent: args.turnIntent || (["find_brands", "recommend_brands", "search_inbox"].includes(action) ? "query" : ["answer", "clarify", "unsupported"].includes(action) ? "conversation" : "execute"),
-          responseLanguage: managerRequestLanguage(prompt) === "Portuguese" ? "pt" : "en",
+          pendingActionDecision: args.pendingActionDecision || "none",
+          responseLanguage: args.responseLanguage === "pt" ? "pt" : "en",
           scopeDecision: conversation?.collabId ? "in_scope" : "not_applicable",
           scopeHelpTargetType: "none", scopeHelpTargetCollabId: "", scopeHelpTargetPath: "",
           workflowTaskDecision: args.workflowTaskDecision || "none", workflowResumeTaskId: args.workflowResumeTaskId || "",
@@ -7749,6 +7992,7 @@ export async function executeCreatorManagerRequest({
     throw error
   }
   const plan = managerPlanResult.value
+  execution.responseLanguage = plan.responseLanguage
   if (Array.isArray((managerPlanResult as any).responsesHubResults)) {
     const toolResults = (managerPlanResult as any).responsesHubResults as Array<{ name: string; result: any }>
     const lastRoute = [...toolResults].reverse().find((item) => item.name.startsWith("hub_capability_") || item.name.startsWith("hub_route_"))
@@ -7810,7 +8054,7 @@ export async function executeCreatorManagerRequest({
     const expired = Boolean(savedTask?.pendingActionId && (!savedPendingBelongsToTask || savedPending.status !== "pending"
       || !savedPending.expiresAt || new Date(savedPending.expiresAt).getTime() <= Date.now()))
     if (!savedTask) {
-      const pt = managerRequestLanguage(prompt) === "Portuguese"
+      const pt = plan.responseLanguage === "pt"
       overrideRoute("answer", "paused_task_not_found")
       plan.response = pt ? "Não encontrei essa tarefa pausada nesta conversa. Se você me disser em uma frase o que quer retomar, eu continuo a partir daí." : "I couldn't find that paused task in this conversation. Tell me what you want to resume in one sentence and I’ll pick it up from there."
       plan.workflowTaskDecision = "none"
@@ -7860,7 +8104,7 @@ export async function executeCreatorManagerRequest({
         plan.action = restoredAction as ManagerAction
       } else {
         plan.action = "answer"
-        plan.response = managerRequestLanguage(prompt) === "Portuguese"
+        plan.response = plan.responseLanguage === "pt"
           ? "Restaurei a tarefa salva. Diga para continuar e eu retomo usando somente as decisões que já estavam registradas."
           : "I restored the saved task. Tell me to continue and I’ll resume using only its saved decisions."
       }
@@ -7989,7 +8233,7 @@ export async function executeCreatorManagerRequest({
       ? (plan.accountManagerRoute === "creator_account_manager" || plan.bioDraftRoute === "through_account_manager" ? "Creator Account Manager" : "Creator Account Tools")
       : selectedWorkflow ? workflowRouteTarget[selectedWorkflow.id]
         : plan.action === "workflow_handoff" ? "Focused Workflow Chat" : undefined
-  if (routedTo && !(plan.action === "find_brands" && !plan.searchTerms.length && !plan.brandCategories.length && !hasBrandCategoryCue(prompt))) {
+  if (routedTo) {
     execution.steps.push({
       agentId: "general-manager", agentName: "General Manager", kind: "tool", toolName: "dispatch_registered_route", status: "succeeded",
       promptSummary: "Dispatch the validated task to its registered AI agent or deterministic backend workflow; do not invoke domain data tools from the General Manager.",
@@ -8089,22 +8333,12 @@ export async function executeCreatorManagerRequest({
       return { text: "Brand search is turned off in Manager settings. You can enable it under Brand outreach & email permissions.", execution, credits: managerPlanResult.credits, metadata: null }
     }
     const excludePreviouslyContacted = plan.excludePreviouslyContacted === true
-    const brandCategories = await resolveBrandCategories(plan.brandCategories, prompt)
+    const brandCategories = await resolveBrandCategories(plan.brandCategories)
     const searchTerms = buildSemanticBrandSearchTerms({
       searchTerms: plan.searchTerms,
       unresolvedCategoryTerms: brandCategories.length ? [] : plan.brandCategories,
-      currentRequest: prompt,
-      useCurrentRequestFallback: !hasBrandCategoryCue(prompt),
+      useCurrentRequestFallback: false,
     })
-    if (hasBrandCategoryCue(prompt) && !brandCategories.length && !searchTerms.length) {
-      const text = plan.responseLanguage === "pt"
-        ? "Não consegui identificar os critérios da categoria. Você pode descrevê-la em linguagem natural ou indicar uma marca, produto ou tipo de parceria?"
-        : "I couldn’t identify the category criteria. Describe them in natural language, or name a brand, product, or collaboration type."
-      execution.status = "succeeded"; execution.intent = "find_brands_category_unavailable"
-      execution.resultSummary = "Asked for search criteria because neither a semantic query nor a canonical category was provided."
-      execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
-      return { text, execution, credits: managerPlanResult.credits, metadata: { kind: "manager_action_clarification", field: "category", workflowDisposition: "awaiting_input" } }
-    }
     if (!searchTerms.length && !excludePreviouslyContacted && !brandCategories.length) {
       const text = "Which brands, categories, products, or collaboration types should I search for? I need explicit search terms; I won’t infer brand fit from a short profile bio."
       execution.status = "succeeded"; execution.resultSummary = "Asked for explicit directory-search terms; no creator-brand fit was inferred from the profile."
@@ -8193,7 +8427,7 @@ export async function executeCreatorManagerRequest({
     const profile: any = await User.findById(userId).select({
       "creatorProfile.niche": 1, "creatorProfile.contentStyle": 1, "creatorProfile.bio": 1,
     }).lean()
-    const categories = await resolveBrandCategories(plan.brandCategories, prompt)
+    const categories = await resolveBrandCategories(plan.brandCategories)
     const profileHasSignals = Boolean(profile?.creatorProfile?.niche || profile?.creatorProfile?.contentStyle || profile?.creatorProfile?.bio)
     const searchTerms = buildSemanticBrandSearchTerms({
       searchTerms: plan.searchTerms,
@@ -8302,7 +8536,7 @@ export async function executeCreatorManagerRequest({
     const terms = plan.searchTerms.map((term: unknown) => String(term).trim()).filter(Boolean).slice(0, 8)
     const eligibleSince = maxInboxEligibilityStart(settings)
     if (!eligibleSince) throw new AiTeamError("max_inbox_eligibility_start_missing", 409)
-    const search = await searchCreatorInbox({ userId, searchTerms: terms.length ? terms : tokenize(prompt), settings, execution, eligibleSince })
+    const search = await searchCreatorInbox({ userId, searchTerms: terms.length ? terms : plan.inboxSearchTerms.flatMap((term) => tokenize(term, 2)), settings, execution, eligibleSince })
     const coverageLabel = `${formatInboxCoverageDate(new Date(search.coverage.eligibleFrom))} – ${formatInboxCoverageDate(new Date(search.coverage.eligibleThrough))}`
     const text = search.results.length
       ? `I found ${search.results.length} inbox conversation${search.results.length === 1 ? "" : "s"}${search.semantic ? " using semantic search" : " using text search"}. Search coverage: ${coverageLabel}. Here are the closest matches.`
@@ -8311,7 +8545,7 @@ export async function executeCreatorManagerRequest({
     execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
     return {
       text, execution, credits: managerPlanResult.credits,
-      metadata: { kind: "inbox_search", workflowDisposition: "awaiting_input", operation: "search", coverage: search.coverage, selectionOperation: inferInboxSelectionOperation(prompt), requestPrompt: prompt, semantic: search.semantic, capabilities: inboxCapabilities(settings), results: search.results },
+      metadata: { kind: "inbox_search", workflowDisposition: "awaiting_input", operation: "search", coverage: search.coverage, selectionOperation: plan.inboxSelectionOperation || "read", requestPrompt: prompt, semantic: search.semantic, capabilities: inboxCapabilities(settings), results: search.results },
     }
       },
     })

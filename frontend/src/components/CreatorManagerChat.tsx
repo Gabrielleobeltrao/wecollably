@@ -1992,16 +1992,20 @@ function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandO
   const [visibleBrandResultCount, setVisibleBrandResultCount] = useState(5)
   const [feedback, setFeedback] = useState<"helpful" | "needs_improvement" | null>(message.execution?.userOutcome || null)
   const [feedbackSaving, setFeedbackSaving] = useState(false)
+  const [feedbackStatus, setFeedbackStatus] = useState<"" | "saved" | "failed">("")
   useEffect(() => setVisibleBrandResultCount(5), [message.id])
   useEffect(() => setFeedback(message.execution?.userOutcome || null), [message.id, message.execution?.userOutcome])
   const saveFeedback = async (outcome: "helpful" | "needs_improvement") => {
     if (!message.execution?.id || feedbackSaving) return
     setFeedbackSaving(true)
+    setFeedbackStatus("")
     try {
       const result = await submitCreatorManagerExecutionFeedback(message.execution.id, outcome)
       setFeedback(result.outcome)
+      setFeedbackStatus("saved")
     } catch (error) {
       console.warn("Could not save Manager response feedback", error)
+      setFeedbackStatus("failed")
     } finally {
       setFeedbackSaving(false)
     }
@@ -2075,7 +2079,13 @@ function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandO
     {message.metadata?.kind === "email_draft_created" && message.metadata.draftId && <div className="mt-3 rounded-xl border border-emerald-100 bg-emerald-50/70 p-2.5"><p className="text-[11px] font-bold text-emerald-800">Draft ready · {message.metadata.brandName}</p>{message.metadata.subject && <p className="mt-1 truncate text-[12px] text-emerald-800/80">{message.metadata.subject}</p>}<p className="mt-1 text-[12px] leading-4 text-emerald-800/75">No contact is preselected. Review the copy, choose recipients, and set attachments or follow-ups.</p><button type="button" disabled={!!brandComposerLoadingId} onClick={() => onOpenDraft?.(String(message.metadata?.draftId))} className="mt-2 inline-flex h-7 items-center gap-1 rounded-full bg-white px-2.5 text-[12px] font-bold text-[#5e51a8] shadow-sm hover:bg-[#faf8fd] disabled:opacity-50">{brandComposerLoadingId === String(message.metadata.draftId) ? <LoaderCircle size={10} className="animate-spin" /> : <Mail size={10} />} Review email and finish setup <ArrowUpRight size={10} /></button></div>}
     {message.metadata?.kind === "profile_updated" && <div className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-2 text-[12px] font-semibold text-emerald-800">Updated: {(message.metadata.fields || []).join(", ")}</div>}
     {bioDraft && <section className="mt-3 rounded-xl border border-[#e5dcef] bg-[#faf8fd] p-2.5"><p className="text-[12px] font-extrabold text-[#514786]">Bio draft · review before applying</p><p className="mt-1.5 whitespace-pre-wrap text-[11px] leading-4 text-[#514a66]">{bioDraft}</p><button type="button" disabled={actionDisabled} onClick={() => onApplyBioDraft?.(bioDraft)} className="mt-2 inline-flex h-7 items-center gap-1 rounded-full gradient-brand px-3 text-[12px] font-bold text-white disabled:opacity-50"><Check size={10} /> Use this bio</button></section>}
-    {execution?.id && <div className="mt-3 flex flex-wrap items-center justify-end gap-1.5 border-t border-[#f0edf5] pt-2"><span className="mr-auto text-[10px] text-[#9690a4]">{feedback ? "Thanks for the feedback." : "Was this response useful?"}</span><button type="button" disabled={feedbackSaving} aria-label="Mark response as helpful" aria-pressed={feedback === "helpful"} onClick={() => void saveFeedback("helpful")} className={`grid h-7 w-7 place-items-center rounded-full border transition disabled:opacity-50 ${feedback === "helpful" ? "border-[#cfc4e4] bg-[#f2eff8] text-[#5e51a8]" : "border-[#eeeaf4] bg-white text-[#9690a4] hover:bg-[#f8f5fc] hover:text-[#5e51a8]"}`}><ThumbsUp size={12} /></button><button type="button" disabled={feedbackSaving} aria-label="Mark response as needing improvement" aria-pressed={feedback === "needs_improvement"} onClick={() => void saveFeedback("needs_improvement")} className={`grid h-7 w-7 place-items-center rounded-full border transition disabled:opacity-50 ${feedback === "needs_improvement" ? "border-[#e8c8d1] bg-[#fff4f6] text-[#a54661]" : "border-[#eeeaf4] bg-white text-[#9690a4] hover:bg-[#fff4f6] hover:text-[#a54661]"}`}><ThumbsDown size={12} /></button></div>}
+    {execution?.id && <div className="mt-2 flex min-h-7 items-center justify-end gap-1 border-t border-[#f0edf5] pt-1.5">
+      <span role="status" aria-live="polite" className={`mr-auto text-[10px] ${feedbackStatus === "failed" ? "text-rose-600" : "text-[#9690a4]"}`}>
+        {feedbackStatus === "saved" ? "Feedback saved" : feedbackStatus === "failed" ? "Couldn’t save feedback. Try again." : feedbackSaving ? "Saving…" : ""}
+      </span>
+      <button type="button" disabled={feedbackSaving} title="This response was useful" aria-label="This response was useful" aria-pressed={feedback === "helpful"} onClick={() => void saveFeedback("helpful")} className={`grid h-7 w-7 place-items-center rounded-full transition disabled:opacity-50 ${feedback === "helpful" ? "bg-[#f2eff8] text-[#5e51a8]" : "text-[#aaa4b5] hover:bg-[#f8f5fc] hover:text-[#5e51a8]"}`}><ThumbsUp size={13} /></button>
+      <button type="button" disabled={feedbackSaving} title="This response needs improvement" aria-label="This response needs improvement" aria-pressed={feedback === "needs_improvement"} onClick={() => void saveFeedback("needs_improvement")} className={`grid h-7 w-7 place-items-center rounded-full transition disabled:opacity-50 ${feedback === "needs_improvement" ? "bg-[#fff4f6] text-[#a54661]" : "text-[#aaa4b5] hover:bg-[#fff4f6] hover:text-[#a54661]"}`}><ThumbsDown size={13} /></button>
+    </div>}
     {execution?.steps?.length ? <ExecutionTeamTrace steps={execution.steps} /> : null}
   </div></div>
 }
@@ -2434,9 +2444,17 @@ function BrandSendContactPicker({ metadata, disabled, sourceMessageId, onSelect 
         </span>
       </div>
       {!!metadata.unavailableBrandNames?.length && <p className="mb-2 rounded-lg border border-amber-100 bg-amber-50 px-2.5 py-2 text-[11px] leading-4 text-amber-800">{language === "pt" ? "Sem contato elegível e serão ignoradas: " : "No eligible contact and will be skipped: "}{metadata.unavailableBrandNames.join(", ")}</p>}
+      {!!metadata.preparedMessages?.length && <div className="mb-2 max-h-64 space-y-2 overflow-y-auto rounded-lg border border-[#eeeaf4] bg-white p-2.5">
+        <p className="text-[11px] font-extrabold uppercase tracking-wide text-[#776398]">{language === "pt" ? "Conteúdo que será enviado" : "Content to be sent"}</p>
+        {metadata.preparedMessages.map((item, index) => <article key={`${item.brandName}-${index}`} className="rounded-lg bg-[#fbfaff] p-2.5">
+          <p className="text-[12px] font-bold text-[#514786]">{item.brandName}</p>
+          {item.subject && <p className="mt-1 text-[11px] font-semibold text-[#514a66]">{language === "pt" ? "Assunto: " : "Subject: "}{item.subject}</p>}
+          <p className="mt-1 whitespace-pre-wrap break-words text-[11px] leading-4 text-[#77718f]">{item.bodyPreview}</p>
+        </article>)}
+      </div>}
       {allContactsSelected
         ? <div className="max-h-72 space-y-1.5 overflow-y-auto rounded-lg border border-[#eeeaf4] bg-white p-2.5">
-          {groups.map((group) => <div key={group.brandId} className="flex items-center justify-between gap-3 rounded-lg bg-[#fbfaff] px-3 py-2"><span className="min-w-0 truncate text-[12px] font-bold text-[#514786]">{group.brandName}</span><span className="shrink-0 text-[11px] font-semibold text-[#77718f]">{group.choices.length} {language === "pt" ? "contatos" : "contacts"}</span></div>)}
+          {groups.map((group) => <div key={group.brandId} className="rounded-lg bg-[#fbfaff] px-3 py-2"><div className="flex items-center justify-between gap-3"><span className="min-w-0 truncate text-[12px] font-bold text-[#514786]">{group.brandName}</span><span className="shrink-0 text-[11px] font-semibold text-[#77718f]">{group.choices.length} {language === "pt" ? "contatos" : "contacts"}</span></div><p className="mt-1 break-all text-[11px] leading-4 text-[#77718f]">{group.choices.map((choice) => choice.label).join(", ")}</p></div>)}
           {(metadata.automaticBrands || []).map((brandName) => <div key={brandName} className="flex items-center justify-between gap-3 rounded-lg bg-[#fbfaff] px-3 py-2"><span className="min-w-0 truncate text-[12px] font-bold text-[#514786]">{brandName}</span><span className="shrink-0 text-[11px] font-semibold text-[#77718f]">1 {language === "pt" ? "contato" : "contact"}</span></div>)}
         </div>
         : <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
@@ -2722,11 +2740,26 @@ function agentRoleForStep(kind: string, agentId: string, identity?: StepCollabId
 }
 
 function TypingIndicator() {
-  return <div role="status" aria-live="polite" aria-label="Manager is thinking" className="mb-3 flex items-end gap-2 pl-9">
-    <span className="flex items-center gap-1 rounded-2xl rounded-bl-md border border-[#eeeaf4] bg-white px-3 py-2.5 shadow-[0_2px_8px_rgba(35,28,64,0.035)]">
-      <i className="manager-chat-typing-dot" />
-      <i className="manager-chat-typing-dot" style={{ animationDelay: "160ms" }} />
-      <i className="manager-chat-typing-dot" style={{ animationDelay: "320ms" }} />
+  const [elapsedSeconds, setElapsedSeconds] = useState(0)
+  useEffect(() => {
+    const startedAt = Date.now()
+    const timer = window.setInterval(() => setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000)), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const activity = elapsedSeconds >= 8
+    ? "Still working on your response…"
+    : elapsedSeconds >= 2
+      ? "Understanding your request and preparing a response…"
+      : "Reading your message…"
+  return <div role="status" aria-live="polite" aria-label={activity} className="mb-3 flex items-end gap-2 pl-9">
+    <span className="flex max-w-[min(100%,340px)] min-w-0 items-center gap-2.5 rounded-2xl rounded-bl-md border border-[#eeeaf4] bg-white px-3 py-2.5 shadow-[0_2px_8px_rgba(35,28,64,0.035)]">
+      <span className="flex shrink-0 items-center gap-1" aria-hidden="true">
+        <i className="manager-chat-typing-dot" />
+        <i className="manager-chat-typing-dot" style={{ animationDelay: "160ms" }} />
+        <i className="manager-chat-typing-dot" style={{ animationDelay: "320ms" }} />
+      </span>
+      <span className="min-w-0 truncate text-[11px] leading-4 text-[#81798f]">{activity}</span>
+      <span aria-hidden="true" className="shrink-0 text-[10px] tabular-nums text-[#aaa4b5]">{elapsedSeconds}s</span>
     </span>
   </div>
 }

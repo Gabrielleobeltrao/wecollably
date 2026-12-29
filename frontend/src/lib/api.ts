@@ -1708,6 +1708,7 @@ export type AiTeamChatMessage = {
     hint?: string
     choices?: Array<{ label: string; value: string; description?: string }>
     brandGroups?: Array<{ brandId: string; brandName: string; choices: Array<{ label: string; value: string; description?: string }> }>
+    preparedMessages?: Array<{ brandName: string; subject: string; bodyPreview: string }>
     automaticBrands?: string[]
     unavailableBrandNames?: string[]
     brandCount?: number

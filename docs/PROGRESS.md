@@ -1,5 +1,23 @@
 # Progresso e checkpoints
 
+## Nomes curtos e valores de perfil reaproveitados (2026-12-28)
+
+- `tokenize` agora mantém palavras curtas por padrão; chamadas de ranking textual declaram explicitamente o mínimo de 3. A detecção de entidade/send usa tokens completos, e testes cobrem LG, HP, GE e 3M em termos, correspondência exata e IDs anteriores.
+- Valores de perfil ainda passam por igualdade exata. Uma capability pode reutilizar um valor presente em mensagem anterior do Hub quando o turno seleciona explicitamente o campo; uma confirmação pendente fica limitada ao draft da tarefa de perfil ativa.
+- Build backend passou e 31 testes focados de Manager/Responses Hub passaram. Execução direta via `node --test` não suporta estes testes TypeScript; foram rodados com `tsx`. Nenhuma chamada real à API.
+
+## Execução de capabilities (2026-12-28)
+
+- A ação de envio individual persiste a decisão de “todos os contatos”; uma confirmação curta agora reutiliza a lista elegível salva na mesma ação, em vez de procurar uma nova seleção. A revalidação de contatos, permissão e idempotência continua no envio.
+- Expostas capabilities diretas de atualizar perfil com valores exatos e aplicar uma bio aprovada, ambas sobre o handler/Registry existentes. A aplicação valida o draft pendente exato; alterações simples continuam sujeitas a autorização e validação server-side.
+- Build do backend passou; testes direcionados de Manager, adapter e workflow passaram (35/35). Aviso Mongoose preexistente de índice duplicado `relationshipId`; sem chamadas reais à API.
+
+## Revisão estática de heurísticas conversacionais (2026-12-28)
+
+- Removida a releitura lexical do prompt para idioma, modo de escrita de template, operação seguinte da inbox e intenção de imagem em template; esses dados agora vêm de campos estruturados do Hub. Categorias sem correspondência exata no catálogo permanecem critérios semânticos de busca.
+- Mantidas as validações de autorização, escopo, confirmação, destinatários, valores exatos, URLs e datas. A política ainda bloqueia mutações quando o Hub classifica o turno como conversa/consulta; isso continua sendo uma barreira operacional.
+- Build do backend passou; testes focados de policy, Manager e adapter: 36/36 passaram. Sem chamadas reais à API ou benchmarks. Commit/deploy não realizados.
+
 ## Correções de continuidade/observabilidade do Hub (2026-12-28)
 
 - Corrigida a leitura determinística falsa de identidade de email que interceptava pedidos de conteúdo para uso próprio; perguntas reais sobre identidade continuam na leitura account-scoped.
@@ -191,3 +209,23 @@ Release note: no deployment or commit has been made. The backend suite passed; p
 - Pendência operacional: `https://api.wecollably.com/health/runtime` respondeu `status=ok`, mas `commitSha=unknown`; não foi possível confirmar o deploy do SHA novo. Não declarar as correções ativas até o endpoint retornar `a39c0be69a52799d482445f4dc5a3155d0154d72`.
 - A configuração temporária da conta demo está salva como `gpt-6.1-sol` / `medium`, com expiração em 2027-01-05 03:25 UTC. Só terá efeito após o runtime novo estar ativo.
 - Próximo passo: executar o deploy pelo painel Render (indisponível nesta sessão) e verificar `/health/runtime`; depois confirmar que uma chamada real da conta demo registra Sol/medium.
+
+## Confirmation at Commit (2026-12-28)
+
+- Hub decisions for confirm/cancel/revise are semantic and only apply to the server-owned pending action ID. Permission remains an independent server check.
+- Template create/update and exact profile writes now apply directly after validation because they are reversible; destructive deletion, protected settings, and external email retain a final confirmation.
+- Brand email preparation saves the exact message and recipient set. Textual recipient selection returns a review instead of sending; one natural Hub confirmation commits the saved version. The review card displays message content and eligible recipients. Content/recipient changes require a new pending review.
+- Validation: backend build passed; focused tests passed **57/57**; frontend build passed. No live API calls, external sends, production changes, commit, push, or deploy.
+
+## Creator Manager popup feedback (2026-12-28)
+
+- Kept the three-dot typing animation and added a short status caption plus elapsed seconds; copy stays generic because the current message API does not stream backend tool progress.
+- Removed the long feedback question from the message footer. Compact thumbs buttons remain, and feedback save now displays success or retryable failure. The authenticated feedback endpoint persists the selected outcome by execution ID.
+- Frontend build passed; existing Vite chunk/import warnings remain. No commit or deploy.
+
+## Hub identity and context (2026-12-28)
+
+- Added a single versioned `HUB_SYSTEM_PROMPT` for Creator Manager identity, compact WeCollably product grounding, semantic platform references, proactive tool use, continuity, and existing Confirmation at Commit/security rules.
+- Context is grouped into creator, platform, conversation, and execution payloads; identity is the fifth component in the system prompt. Dynamic creator memory, retrieved knowledge, task/results/scope, and available capability names remain separated; full deferred schemas stay on native tool search.
+- Account profile details are not copied by default; an authorized account capability is the source when relevant. Registry inspection found no Hub capability named Creator Planner, so the prompt records that limit instead of inventing a feature.
+- Backend build passed and the focused context/Manager tests passed **29/29**. No live API calls, production data, commit, push, or deploy.

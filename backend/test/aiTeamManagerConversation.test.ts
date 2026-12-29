@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test, { afterEach, beforeEach } from "node:test"
-import { buildSemanticBrandSearchTerms, createResponsesHubTurn, isExactPendingGeneratedBioApproval, normalizeResponsesHubRouteOutput, recommendBrandsForCreator } from "../src/services/aiTeamManager.js"
+import { buildSemanticBrandSearchTerms, createResponsesHubTurn, isExactPendingGeneratedBioApproval, isExactPreviouslyGeneratedProfileValue, normalizeResponsesHubRouteOutput, recommendBrandsForCreator } from "../src/services/aiTeamManager.js"
 
 const originalApiKey = process.env.OPENAI_API_KEY
 beforeEach(() => { process.env.OPENAI_API_KEY = "test-key" })
@@ -33,17 +33,73 @@ test("action-argument deliverable language survives router normalization", () =>
   assert.equal(plan.pitchBody, "Bonjour.")
 })
 
+test("Hub arguments control language, template edits, and inbox follow-up operation", () => {
+  const template = normalizeResponsesHubRouteOutput({
+    action: "template_request",
+    responseLanguage: "pt",
+    actionArgsJson: JSON.stringify({
+      responseLanguage: "pt", templateOperation: "update", templateName: "Launch note",
+      templateBody: "New exact body", templateContentRequested: true, templateImageRequested: false,
+    }),
+    hubTaskMemoryJson: "{}", creatorMemoryUpdatesJson: "[]",
+  })
+  assert.equal(template.responseLanguage, "pt")
+  assert.equal(template.templateOperation, "update")
+  assert.equal(template.templateBody, "New exact body")
+  assert.equal(template.templateContentRequested, true)
+  assert.equal(template.templateImageRequested, false)
+
+  const inbox = normalizeResponsesHubRouteOutput({
+    action: "search_inbox",
+    responseLanguage: "en",
+    actionArgsJson: JSON.stringify({ responseLanguage: "en", inboxSelectionOperation: "archive", inboxSearchTerms: ["PR"] }),
+    hubTaskMemoryJson: "{}", creatorMemoryUpdatesJson: "[]",
+  })
+  assert.equal(inbox.inboxSelectionOperation, "archive")
+  assert.deepEqual(inbox.inboxSearchTerms, ["PR"])
+})
+
 test("a profile write may reuse only the exact persisted bio from the matching pending draft", () => {
   const conversation = {
     activeWorkflow: { taskId: "bio-task-1", status: "awaiting_confirmation", action: "account_request", interactionKind: "profile_bio_draft" },
     messages: [{ role: "assistant", metadata: { kind: "profile_bio_draft", workflowTaskId: "bio-task-1", bio: "A ceramics creator focused on thoughtful home pieces." } }],
   }
-  const pendingReply = { turnIntent: "pending_reply" } as any
+  const pendingReply = { turnIntent: "pending_reply", pendingActionDecision: "confirm" } as any
   assert.equal(isExactPendingGeneratedBioApproval(conversation, "A ceramics creator focused on thoughtful home pieces.", pendingReply), true)
   assert.equal(isExactPendingGeneratedBioApproval(conversation, "A different bio.", pendingReply), false)
   assert.equal(isExactPendingGeneratedBioApproval(conversation, "A ceramics creator focused on thoughtful home pieces.", { turnIntent: "conversation" } as any), false)
+  assert.equal(isExactPendingGeneratedBioApproval(conversation, "A ceramics creator focused on thoughtful home pieces.", { turnIntent: "pending_reply", pendingActionDecision: "none" } as any), false)
   assert.equal(isExactPendingGeneratedBioApproval({ ...conversation, activeWorkflow: { ...conversation.activeWorkflow, taskId: "bio-task-2" } }, "A ceramics creator focused on thoughtful home pieces.", pendingReply), false)
   assert.equal(isExactPendingGeneratedBioApproval({ ...conversation, messages: [{ role: "assistant", metadata: { ...conversation.messages[0]?.metadata, workflowTaskId: "bio-task-2" } }] }, "A ceramics creator focused on thoughtful home pieces.", pendingReply), false)
+})
+
+test("an explicitly requested profile write can reuse an exact earlier Hub-generated value", () => {
+  const conversation = {
+    messages: [
+      { role: "assistant", content: "Thoughtful skincare reviews for a Gen Z audience." },
+      { role: "assistant", content: "Here is the approved wording.", metadata: { generatedContent: { niche: "beauty and skincare" } } },
+    ],
+  }
+  const execute = { turnIntent: "execute", accountFields: ["niche"] } as any
+  assert.equal(isExactPreviouslyGeneratedProfileValue(conversation, "beauty and skincare", "niche", execute), true)
+  assert.equal(isExactPreviouslyGeneratedProfileValue(conversation, "beauty and skincare ", "niche", execute), true)
+  assert.equal(isExactPreviouslyGeneratedProfileValue(conversation, "beauty and skincare for everyone", "niche", execute), false)
+  assert.equal(isExactPreviouslyGeneratedProfileValue(conversation, "beauty and skincare", "bio", execute), false)
+  assert.equal(isExactPreviouslyGeneratedProfileValue(conversation, "beauty and skincare", "niche", { ...execute, turnIntent: "conversation" } as any), false)
+})
+
+test("a pending profile approval only reuses generated content bound to its active task", () => {
+  const conversation = {
+    activeWorkflow: { taskId: "profile-task-9", status: "awaiting_confirmation", action: "account_request", interactionKind: "profile_bio_draft" },
+    messages: [
+      { role: "assistant", metadata: { kind: "profile_bio_draft", workflowTaskId: "profile-task-8", bio: "Stale draft" } },
+      { role: "assistant", metadata: { kind: "profile_bio_draft", workflowTaskId: "profile-task-9", bio: "Exact approved bio" } },
+    ],
+  }
+  const confirm = { turnIntent: "pending_reply", pendingActionDecision: "confirm", accountFields: ["bio"] } as any
+  assert.equal(isExactPreviouslyGeneratedProfileValue(conversation, "Exact approved bio", "bio", confirm), true)
+  assert.equal(isExactPreviouslyGeneratedProfileValue(conversation, "Stale draft", "bio", confirm), false)
+  assert.equal(isExactPreviouslyGeneratedProfileValue(conversation, "Exact approved bio edited", "bio", confirm), false)
 })
 
 test("brand recommendation accepts natural-language criteria with an empty creator profile", async () => {

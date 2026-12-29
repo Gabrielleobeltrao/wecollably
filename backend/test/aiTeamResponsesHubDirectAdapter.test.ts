@@ -1,6 +1,19 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { buildLlmFirstHubContext, createLlmFirstResponsesHubTools, createPersistedConversationResultTool, matchesDirectoryEntityName, previousBrandResultIds, toolPayloadForMetrics } from "../src/services/aiTeamManager.js"
+import { buildLlmFirstHubContext, buildSemanticBrandSearchTerms, confirmedPreparedBrandRecipients, createLlmFirstResponsesHubTools, createPersistedConversationResultTool, HUB_SYSTEM_PROMPT, HUB_SYSTEM_PROMPT_VERSION, isExplicitChatSendRequest, matchesDirectoryEntityName, previousBrandResultIds, tokenize, toolPayloadForMetrics } from "../src/services/aiTeamManager.js"
+
+test("one confirmation reuses the exact recipient set saved on a prepared pending action", () => {
+  const eligibleContactEmails = ["One@Example.test", "two@example.test", "one@example.test"]
+  assert.deepEqual(confirmedPreparedBrandRecipients({
+    preparedActionReady: true, confirmed: true, eligibleContactEmails,
+  }), ["one@example.test", "two@example.test"])
+  assert.equal(confirmedPreparedBrandRecipients({
+    preparedActionReady: false, confirmed: true, eligibleContactEmails,
+  }), null)
+  assert.equal(confirmedPreparedBrandRecipients({
+    preparedActionReady: true, confirmed: false, eligibleContactEmails,
+  }), null)
+})
 
 test("experimental direct capability schema omits model-authored route and intent sidecars", async () => {
   let dispatched: any = null
@@ -109,6 +122,31 @@ test("Bio Writer is exposed as its own Registry capability and dispatches the re
   assert.equal(dispatched.args.requestedContentLanguage, "English")
 })
 
+test("profile update and approved bio have direct Registry capability contracts over the existing account handler", async () => {
+  const dispatched: any[] = []
+  const tools = createLlmFirstResponsesHubTools({
+    settings: {}, conversation: { messages: [], pendingActions: [], workflowTasks: [] },
+    executeRoute: async (action, args, workflowId) => { dispatched.push({ action, args, workflowId }); return { ok: true } },
+  })
+  const update = tools.find((item) => item.name === "hub_capability_creator_profile_update")
+  const applyBio = tools.find((item) => item.name === "hub_capability_creator_bio_apply")
+  assert.ok(update)
+  assert.ok(applyBio)
+  assert.equal(update.workflowId, "creator.account")
+  assert.equal(applyBio.workflowId, "creator.bio.apply")
+
+  await update.execute({ fields: ["niche"], exactValues: { niche: "ceramics" }, responseLanguage: "en", workflowResumeTaskId: "" })
+  assert.equal(dispatched[0].action, "account_request")
+  assert.equal(dispatched[0].args.accountOperation, "update_profile")
+  assert.deepEqual(dispatched[0].args.accountFields, ["niche"])
+  assert.equal(dispatched[0].args.profileNiche, "ceramics")
+
+  await applyBio.execute({ approvedBio: "The exact approved ceramics bio.", responseLanguage: "en", workflowResumeTaskId: "" })
+  assert.equal(dispatched[1].args.accountOperation, "update_profile")
+  assert.deepEqual(dispatched[1].args.accountFields, ["bio"])
+  assert.equal(dispatched[1].args.profileBio, "The exact approved ceramics bio.")
+})
+
 test("direct capability can resume only a server-listed paused task", async () => {
   let dispatched: any = null
   const tools = createLlmFirstResponsesHubTools({
@@ -145,25 +183,46 @@ test("LLM-first context preserves complete recent turns and structured result re
   const context = JSON.parse(buildLlmFirstHubContext({
     prompt: "Can you revise that saved draft?", conversation: { messages: [message, { role: "assistant", content: longContent }], activeWorkflow: null },
     creatorMemory: [{ key: "niche", category: "preference", value: "ceramics", confidence: 1 }], platformKnowledge: [], scopeGuardReason: "",
+    availableCapabilities: [{ name: "hub_capability_template_request", domain: "templates" }],
   }))
-  assert.equal(context.recentConversation[1].content, longContent)
-  assert.equal(context.persistentCreatorMemory[0].value, "ceramics")
-  assert.equal(context.previousStructuredResults[0].reference, "result-1")
-  assert.ok(context.previousStructuredResults[0].deliverables.some((item: any) => item.path === "metadata.subject" && item.content === "A subject"))
-  assert.ok(context.previousStructuredResults[0].deliverables.some((item: any) => item.path === "metadata.body" && item.content === "The complete generated email body."))
-  assert.ok(context.previousStructuredResults[0].deliverables.some((item: any) => item.path === "metadata.pendingAction.template.title" && item.content === "Nested saved title"))
-  assert.ok(context.previousStructuredResults[0].deliverables.some((item: any) => item.path === "metadata.pendingAction.template.body" && item.content === "Nested saved template content."))
+  assert.equal(context.contextVersion, "hub-context-v1")
+  assert.equal(context.conversationContext.recentMessages[1].content, longContent)
+  assert.equal(context.creatorContext.persistentMemory[0].value, "ceramics")
+  assert.equal(context.executionContext.availableCapabilities[0].name, "hub_capability_template_request")
+  assert.equal(context.conversationContext.previousStructuredResults[0].reference, "result-1")
+  assert.ok(context.conversationContext.previousStructuredResults[0].deliverables.some((item: any) => item.path === "metadata.subject" && item.content === "A subject"))
+  assert.ok(context.conversationContext.previousStructuredResults[0].deliverables.some((item: any) => item.path === "metadata.body" && item.content === "The complete generated email body."))
+  assert.ok(context.conversationContext.previousStructuredResults[0].deliverables.some((item: any) => item.path === "metadata.pendingAction.template.title" && item.content === "Nested saved title"))
+  assert.ok(context.conversationContext.previousStructuredResults[0].deliverables.some((item: any) => item.path === "metadata.pendingAction.template.body" && item.content === "Nested saved template content."))
 })
 
 test("plain Hub-generated content is addressable as a persisted conversation result", () => {
   const messages = [{ _id: "assistant-content-1", role: "assistant", content: "Hello, Armani Beauty. I create thoughtful skincare reviews.", metadata: null }]
   const context = JSON.parse(buildLlmFirstHubContext({ prompt: "Make that a reusable template", conversation: { messages }, creatorMemory: [], platformKnowledge: [], scopeGuardReason: "" }))
-  assert.equal(context.previousStructuredResults[0].reference, "assistant-content-1")
-  assert.equal(context.previousStructuredResults[0].kind, "conversation_output")
-  assert.equal(context.previousStructuredResults[0].deliverables[0].content, messages[0].content)
+  assert.equal(context.conversationContext.previousStructuredResults[0].reference, "assistant-content-1")
+  assert.equal(context.conversationContext.previousStructuredResults[0].kind, "conversation_output")
+  assert.equal(context.conversationContext.previousStructuredResults[0].deliverables[0].content, messages[0].content)
   const tool = createPersistedConversationResultTool({ messages })
   assert.equal((tool.execute as any) instanceof Function, true)
   return tool.execute({ reference: "assistant-content-1" }).then((result: any) => assert.equal(result.text, messages[0].content))
+})
+
+test("Hub has one versioned Creator Manager identity and separates permanent grounding from live context", () => {
+  const context = JSON.parse(buildLlmFirstHubContext({
+    prompt: "Update my bio", conversation: { messages: [], collabId: "creator-account-manager" },
+    creatorMemory: [], platformKnowledge: [{ id: "kb-1", title: "Profile guide", topic: "profile", summary: "Profile settings", body: "Published profile help", kind: "guide", steps: [], version: 1, updatedAt: new Date() } as any],
+    scopeGuardReason: "", creatorPlan: "plus", availableCapabilities: [{ name: "hub_capability_creator_profile_update", domain: "creator_profile" }],
+  }))
+  assert.match(HUB_SYSTEM_PROMPT_VERSION, /^hub-creator-manager-v1-/)
+  assert.ok(HUB_SYSTEM_PROMPT.length < 3000, "permanent Hub identity and platform grounding should stay compact")
+  assert.match(HUB_SYSTEM_PROMPT, /personal AI Creator Manager/)
+  assert.match(HUB_SYSTEM_PROMPT, /explicit reference to another platform takes precedence/)
+  assert.equal(context.creatorContext.accountRole, "authenticated_creator")
+  assert.equal(context.creatorContext.planTier, "plus")
+  assert.equal(context.platformContext.retrievedKnowledge[0].title, "Profile guide")
+  assert.equal(context.executionContext.chatScope.title, "Profile & Account")
+  assert.equal(context.executionContext.availableCapabilities[0].domain, "creator_profile")
+  assert.equal(Object.hasOwn(context.executionContext, "loginEmail"), false)
 })
 
 test("deferred capability schemas are counted outside the initial model context", () => {
@@ -177,8 +236,15 @@ test("deferred capability schemas are counted outside the initial model context"
 })
 
 test("short exact names and IDs from prior brand results remain resolvable", () => {
-  assert.equal(matchesDirectoryEntityName("Write a pitch for LG", "LG"), true)
+  const shortNames = ["LG", "HP", "GE", "3M"]
+  for (const name of shortNames) {
+    assert.deepEqual(tokenize(name), [name.toLowerCase()])
+    assert.equal(matchesDirectoryEntityName(`Write a pitch for ${name}`, name), true)
+    assert.equal(isExplicitChatSendRequest(`Send an email to ${name}`, name), true)
+    assert.deepEqual(buildSemanticBrandSearchTerms({ searchTerms: [name] }), [name])
+  }
   assert.equal(matchesDirectoryEntityName("Write a pitch for LG", "LGE"), false)
-  const id = "507f1f77bcf86cd799439011"
-  assert.deepEqual(previousBrandResultIds([{ role: "assistant", metadata: { kind: "brand_recommendations", results: [{ brandId: id, name: "LG" }] } }], "LG"), [id])
+  const ids = ["507f1f77bcf86cd799439011", "507f1f77bcf86cd799439012", "507f1f77bcf86cd799439013", "507f1f77bcf86cd799439014"]
+  const messages = [{ role: "assistant", metadata: { kind: "brand_recommendations", results: shortNames.map((name, index) => ({ brandId: ids[index], name })) } }]
+  for (const [index, name] of shortNames.entries()) assert.deepEqual(previousBrandResultIds(messages, name), [ids[index]])
 })

@@ -1538,7 +1538,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
       execution.status = registeredOutcome.disposition
       execution.errorCode = registeredOutcome.errorCode || "workflow_completion_evidence_missing"
       result.errorCode = execution.errorCode
-      result.text = presentHubOperationalFallback({ responseLanguage: managerRequestLanguage(executionPrompt) === "Portuguese" ? "pt" : "en", disposition: "failed", errorCode: execution.errorCode })
+      result.text = presentHubOperationalFallback({ responseLanguage: execution.responseLanguage || (managerRequestLanguage(executionPrompt) === "Portuguese" ? "pt" : "en"), disposition: "failed", errorCode: execution.errorCode })
       await execution.save()
     }
   }
@@ -1555,7 +1555,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
           : previousWorkflow?.domain || "account",
       ).slice(0, 60) || "account",
     }
-    result.text = presentHubOperationalFallback({ responseLanguage: managerRequestLanguage(executionPrompt) === "Portuguese" ? "pt" : "en", disposition: "awaiting_input" })
+    result.text = presentHubOperationalFallback({ responseLanguage: execution.responseLanguage || (managerRequestLanguage(executionPrompt) === "Portuguese" ? "pt" : "en"), disposition: "awaiting_input" })
   } else if (structuredDisposition === "active") {
     result.metadata = { kind: "manager_workflow_active", workflowDisposition: "active", workflowStage: "execution" }
   }
@@ -1564,7 +1564,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     // into a focused natural question. Keep a deterministic field-specific
     // fallback only if the model/adapter produced no user-facing text.
     result.text = presentHubClarification({
-      responseLanguage: managerRequestLanguage(executionPrompt) === "Portuguese" ? "pt" : "en",
+      responseLanguage: execution.responseLanguage || (managerRequestLanguage(executionPrompt) === "Portuguese" ? "pt" : "en"),
       field: String(result.metadata.field || result.metadata.operation || ""),
     })
   }
@@ -1573,7 +1573,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
       || structuredDisposition === "failed" || structuredDisposition === "blocked"
       ? structuredDisposition : "completed"
     result.text = presentHubOperationalFallback({
-      responseLanguage: managerRequestLanguage(executionPrompt) === "Portuguese" ? "pt" : "en",
+      responseLanguage: execution.responseLanguage || (managerRequestLanguage(executionPrompt) === "Portuguese" ? "pt" : "en"),
       disposition: fallbackDisposition,
       errorCode: execution.errorCode || result.errorCode || null,
     })
@@ -1597,6 +1597,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
         prompt: executionPrompt,
         candidate: String(result.text || ""),
         disposition: structuredDisposition,
+      responseLanguage: execution.responseLanguage || undefined,
         evidence: executionSteps.map((step: any) => ({
           tool: String(step.toolName || step.agentName || step.agentId || "operation").slice(0, 80),
           status: String(step.status || "unknown").slice(0, 30),

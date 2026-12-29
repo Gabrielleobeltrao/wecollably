@@ -26,14 +26,22 @@ test("a side question during a pending outreach conversation does not consume or
   assert.notEqual(result.action, "send_brand_email")
 })
 
-test("a conversational turn keeps the pending operation checkpoint available", () => {
+test("a conversational turn can explicitly start a separate task", () => {
   const result = applyHubConversationalPolicy(plan({
     turnIntent: "conversation", action: "answer", workflowTaskDecision: "start_new",
   }), { hasActiveTask: true, hasPendingInteraction: true })
 
   assert.equal(result.action, "answer")
-  assert.equal(result.workflowTaskDecision, "continue_current")
+  assert.equal(result.workflowTaskDecision, "start_new")
   assert.equal(result.workflowResumeTaskId, "")
+})
+
+test("a Hub-selected new task is not rewritten into continuation by conversation policy", () => {
+  const result = applyHubConversationalPolicy(plan({
+    turnIntent: "query", action: "search_inbox", workflowTaskDecision: "start_new",
+  }), { hasActiveTask: true, hasPendingInteraction: true })
+  assert.equal(result.action, "search_inbox")
+  assert.equal(result.workflowTaskDecision, "start_new")
 })
 
 test("a question or opinion misrouted as send is answered without dispatch", () => {
