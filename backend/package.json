@@ -17,6 +17,8 @@
     "migrate:legacy-talent-outreach": "node dist/scripts/migrateLegacyTalentOutreach.js",
     "migrate:affiliate-withdrawals": "tsx src/scripts/migrateAffiliateWithdrawals.ts",
     "migrate:platform-email-handles": "tsx src/scripts/migratePlatformEmailHandles.ts",
+    "backfill:brand-vectors": "tsx src/scripts/backfillBrandVectorEmbeddings.ts",
+    "verify:atlas-vectors": "tsx src/scripts/verifyAtlasVectorSearch.ts",
     "start": "node dist/server.js"
   },
   "keywords": [],

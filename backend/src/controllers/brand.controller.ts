@@ -3,7 +3,7 @@ import { Brand } from "../models/brand.js"
 import { HunterAudit } from "../models/hunterAudit.js"
 import { HunterReview } from "../models/hunterReview.js"
 import { BusinessCampaign } from "../models/businessCampaign.js"
-import { getBrandAiContext, getCurrentBrandRecentItems, fetchBrandSummary, brandDescriptionNeedsReview, recordBrandResearchExecution } from "../services/brandAiContext.js"
+import { getBrandAiContext, getCurrentBrandRecentItems, fetchBrandSummary, brandDescriptionNeedsReview, recordBrandResearchExecution, buildBrandKnowledgeText, ensureBrandAiContextEmbedding } from "../services/brandAiContext.js"
 import { imageUploadMiddleware, processImageUpload } from "../services/imageUpload.js"
 import { syncBusinessBrandListings } from "../services/businessBrandSync.js"
 import { BRAND_DESCRIPTION_MAX_LENGTH } from "../lib/brandDescription.js"
@@ -408,6 +408,11 @@ export async function createBrand(req: Request, res: Response) {
       creatorDirectoryVisibilityOverride: typeof visibleToCreators === "boolean" ? visibleToCreators : null,
       ...(descriptionGeneratedByAi === true ? { aiContext: { descriptionNeedsReview: true, descriptionHiddenFromCreators: true } } : {}),
     })
+    try {
+      await ensureBrandAiContextEmbedding(String(createdDoc._id), { force: true, userId: String((req as any).user?._id || "") })
+    } catch (error: any) {
+      console.warn("[brand.controller] initial brand embedding failed", error?.name || "embedding_error")
+    }
 
     if (emails.some((email: any) => email.source === "hunter")) {
       try {
@@ -440,11 +445,14 @@ export async function createBrand(req: Request, res: Response) {
 export async function updateBrand(req: Request, res: Response) {
   try {
     const existingBrand: any = await Brand.findById(req.params.id).select({
+      name: 1,
+      tags: 1,
       sourceWorkspaceId: 1,
       description: 1,
       "aiContext.source": 1,
       "aiContext.researchVersion": 1,
       "aiContext.summary": 1,
+      "aiContext.recentItems": 1,
       "aiContext.descriptionNeedsReview": 1,
     }).lean()
     const requestedKeys = Object.keys(req.body || {})
@@ -533,6 +541,14 @@ export async function updateBrand(req: Request, res: Response) {
 
     if (!updated) {
       return res.status(404).json({ error: "Brand not found" })
+    }
+
+    if (buildBrandKnowledgeText(existingBrand) !== buildBrandKnowledgeText(updated)) {
+      try {
+        await ensureBrandAiContextEmbedding(String(updated._id), { force: true, userId: String((req as any).user?._id || "") })
+      } catch (error: any) {
+        console.warn("[brand.controller] refreshed brand embedding failed", error?.name || "embedding_error")
+      }
     }
 
     return res.json(serializeBrand(updated, { includeBounced: true, includeHunterMetadata: true }))

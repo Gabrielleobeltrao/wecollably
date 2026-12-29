@@ -5,7 +5,7 @@ const DEFAULT_MODEL = "voyage-4-lite"
 
 export type VoyageInputType = "document" | "query"
 export type VoyageEmbedding = { vector: number[]; model: string; dimensions: number }
-export type VoyageUsageContext = { userId?: string | null; operation?: string }
+export type VoyageUsageContext = { userId?: string | null; operation?: string; onUsage?: (tokens: number, model: string) => void }
 
 export function getVoyageEmbeddingModel() {
   return process.env.VOYAGE_EMBEDDING_MODEL?.trim() || DEFAULT_MODEL
@@ -128,6 +128,7 @@ export async function createVoyageEmbeddings(inputs: string[], inputType: Voyage
       unit: "token",
       quantity: totalTokens,
     })
+    context.onUsage?.(totalTokens, String(data?.model || model))
   }
   return texts.map((_text, index) => {
     const vector = data?.data?.[index]?.embedding
