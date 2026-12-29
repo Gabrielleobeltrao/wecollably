@@ -2,6 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import {
   acceptedAiTeamResultKinds,
+  preserveAiTeamResultReferenceOrder,
   resolveAiTeamConversationResult,
   summarizeAiTeamResultCollections,
 } from "../src/services/aiTeamConversationResultResolver.js"
@@ -21,6 +22,12 @@ const brandRows = [
   { id: "507f1f77bcf86cd799439013", name: "Morrow", fit: "fashion" },
   { id: "507f1f77bcf86cd799439014", name: "Daylily", fit: "wellness" },
 ]
+
+test("resolved item order survives database result reordering", () => {
+  const requested = [brandRows[0]!.id, brandRows[1]!.id, brandRows[2]!.id]
+  const databaseRows = [brandRows[2]!, brandRows[0]!, brandRows[1]!]
+  assert.deepEqual(preserveAiTeamResultReferenceOrder(requested, databaseRows, (row) => row.id), brandRows.slice(0, 3))
+})
 
 function fixture(overrides: Record<string, unknown> = {}) {
   return {

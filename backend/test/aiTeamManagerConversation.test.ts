@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test, { afterEach, beforeEach } from "node:test"
-import { buildSemanticBrandSearchTerms, createResponsesHubTurn, isExactPendingGeneratedBioApproval, isExactPreviouslyGeneratedProfileValue, normalizeResponsesHubRouteOutput, recommendBrandsForCreator } from "../src/services/aiTeamManager.js"
+import { buildSemanticBrandSearchTerms, createResponsesHubTurn, isExactPendingGeneratedBioApproval, isExactPreviouslyGeneratedProfileValue, normalizeResponsesHubRouteOutput, recommendBrandsForCreator, reconcileHubCapabilityReceipts } from "../src/services/aiTeamManager.js"
 
 const originalApiKey = process.env.OPENAI_API_KEY
 beforeEach(() => { process.env.OPENAI_API_KEY = "test-key" })
@@ -128,6 +128,33 @@ test("brand recommendation accepts natural-language criteria with an empty creat
   assert.equal(searchCalls[0].brandCategories, undefined)
   assert.deepEqual(searchCalls[0].searchTerms, searchTerms)
   assert.equal(results[0].name, "Northstar Mobile")
+})
+
+test("explicit recommendation criteria are not diluted by generic profile text", async () => {
+  const searchCalls: any[] = []
+  await recommendBrandsForCreator({
+    user: { _id: "creator-profile" },
+    profile: { niche: "fashion", bio: "ideas for new lifestyle products", contentStyle: "casual and creative" },
+    searchTerms: ["tecnologia"], brandCategories: [], excludePreviouslyContacted: false, limit: 5, execution: { steps: [] },
+  }, {
+    findBrands: async (input) => { searchCalls.push(input); return [] },
+    getBrandIntelligenceRows: async () => [],
+  })
+  assert.equal(searchCalls.length, 1)
+  assert.deepEqual(searchCalls[0].searchTerms, ["tecnologia"])
+})
+
+test("a later failed capability preserves the earlier successful receipt as partial execution", () => {
+  const execution: any = { status: "failed", errorCode: null, resultSummary: "later failure" }
+  const partial = reconcileHubCapabilityReceipts(execution, [
+    { name: "hub_capability_draft_brand_pitch", result: { ok: true, disposition: "completed", evidenceSteps: [{ toolName: "save_email_draft", status: "succeeded" }] } },
+    { name: "hub_capability_draft_brand_pitch", result: { ok: true, disposition: "failed", errorCode: "workflow_completion_evidence_missing" } },
+  ], { type: "Error", code: "provider_error", param: null, message: "sanitized" })
+  assert.equal(partial, true)
+  assert.equal(execution.status, "partial")
+  assert.equal(execution.errorCode, "workflow_completion_evidence_missing")
+  assert.equal(execution.failureStage, "hub_capability_followup")
+  assert.equal(execution.failureDetails.message, "sanitized")
 })
 
 test("brand recommendation falls back to a broad eligible search without inventing profile criteria", async () => {

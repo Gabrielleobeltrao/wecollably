@@ -43,6 +43,8 @@ const AiTeamExecutionSchema = new Schema({
   requestSummary: { type: String, default: "", maxlength: 1200 },
   resultSummary: { type: String, default: "", maxlength: 2000 },
   errorCode: { type: String, default: null, maxlength: 100 },
+  // Sanitized provider/handler exception labels only; never raw request data.
+  failureDetails: { type: Schema.Types.Mixed, default: null },
   routedAction: { type: String, default: null, maxlength: 80 },
   routeOverrides: { type: [AiTeamRouteOverrideSchema], default: [] },
   promptVersion: { type: String, default: null, maxlength: 80 },
@@ -57,6 +59,7 @@ const AiTeamExecutionSchema = new Schema({
   runtimeCommitSha: { type: String, default: null, maxlength: 64 },
   architectureVersion: { type: String, default: null, maxlength: 40 },
   modelCalls: { type: [Schema.Types.Mixed], default: [] },
+  modelCallCount: { type: Number, min: 0, default: 0 },
   contextMetrics: { type: Schema.Types.Mixed, default: null },
   capabilityEvents: { type: [Schema.Types.Mixed], default: [] },
   toolDiscoveryEvents: { type: [Schema.Types.Mixed], default: [] },

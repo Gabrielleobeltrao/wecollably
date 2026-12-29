@@ -17,6 +17,7 @@ import { EmailDraft } from "../models/emailDraft.js"
 import { Brand } from "../models/brand.js"
 import { AI_AGENT_MODEL_CONFIG, AI_MANAGER_HANDOFF_AGENT_IDS, AI_TEAM_AGENT_TAGS, AI_TEAM_AGENTS, AI_TEAM_AUTOMATION_TAGS, AI_TEAM_AUTOMATIONS, AI_TEAM_COLLAB_IDENTITIES, AI_TEAM_DEPARTMENTS, AI_TEAM_TOOL_TAGS, AI_TEAM_TOOLS, canonicalAiAgentId, getAiAgentInputContract, getAiAgentModelConfig, getAiTeamCollabIdentity } from "../services/aiTeamCatalog.js"
 import { AiTeamError, decideCreatorUsernameChange, decideCreatorWorkflowSettingsAction, ensureMaxInboxAutoIndexSettings, evaluateManagerResponsesAnswer, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, isCreatorWorkspaceAccount, summarizeManagerConversation, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox, sanitizeManagerEmailHtml, isNewBrandCategoryLookup, managerRequestLanguage } from "../services/aiTeamManager.js"
+import { sanitizeAiHubException } from "../services/aiTeamResponsesHub.js"
 import { aiTeamWorkflowMemory, buildAiTeamTaskCheckpoint, isAiTeamWorkflowCancellation, mergeAiTeamTaskOperationalState, transitionAiTeamWorkflow } from "../services/aiTeamWorkflowState.js"
 import { classifyAiTeamDomainOutcome } from "../services/aiTeamAgentLoop.js"
 import { buildAiTeamRegisteredChecklist, resolveAiTeamRegisteredOutcome } from "../services/aiTeamWorkflowEngine.js"
@@ -1506,6 +1507,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     )
     execution.status = deliveryRecorded ? "partial" : "failed"
     execution.errorCode = String(error?.code || "ai_execution_failed").slice(0, 100)
+    execution.failureDetails = sanitizeAiHubException(error) || null
     execution.failureStage ||= "manager_execution"
     execution.resultSummary = deliveryRecorded
       ? "Execution ended after the outreach service recorded successful delivery; final response or conversation-state persistence failed."
@@ -1525,6 +1527,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
       architectureVersion: execution.architectureVersion || getRuntimeIdentity().architectureVersion,
       failureStage: execution.failureStage,
       errorCode: execution.errorCode,
+      failureDetails: execution.failureDetails,
       errorType: String(error?.name || "Error").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 80),
     }))
     const deliveryFollowup = execution.responseLanguage === "pt"

@@ -11,6 +11,8 @@ export type HubDiscoveredTool = {
   /** Server-side route metadata for direct capability tools; never sent as model arguments. */
   routeAction?: string
   workflowId?: string | null
+  /** Registered workflow inputs that identify a new operation payload. */
+  operationInputKeys?: readonly string[]
   routeArguments?(args: Record<string, unknown>): Record<string, unknown>
   execute(args: Record<string, unknown>): Promise<unknown>
 }
@@ -28,7 +30,7 @@ export type ResponsesHubInput = {
   reasoningEffort?: string
   instructions?: string
   onModelCall?(event: { callIndex: number; model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: SanitizedResponsesApiError }): void
-  onCapabilityEvent?(event: { capability: string; action?: string; workflowId?: string | null; status: "started" | "succeeded" | "failed"; durationMs?: number; evidenceToolNames?: string[]; argumentSummary?: Record<string, unknown> }): void
+  onCapabilityEvent?(event: { capability: string; action?: string; workflowId?: string | null; status: "started" | "succeeded" | "failed"; durationMs?: number; evidenceToolNames?: string[]; argumentSummary?: Record<string, unknown>; errorDetails?: SanitizedResponsesApiError }): void
   onToolDiscovery?(event: { callIndex: number; toolNames: string[] }): void
 }
 
@@ -68,6 +70,19 @@ export function sanitizeResponsesApiError(value: unknown): SanitizedResponsesApi
     message: sanitizedProviderMessage(error.message),
   }
   return Object.values(result).some(Boolean) ? result : undefined
+}
+
+/** Keep an exception useful for diagnosis without retaining arbitrary request
+ * payloads, credentials, URLs, or account identifiers. */
+export function sanitizeAiHubException(value: unknown): SanitizedResponsesApiError | undefined {
+  if (!value || typeof value !== "object") return undefined
+  const error = value as Record<string, unknown>
+  return sanitizeResponsesApiError({
+    type: typeof error.name === "string" ? error.name : "Error",
+    code: error.code,
+    param: error.param,
+    message: error.message,
+  })
 }
 
 const TOOL_SEARCH = {
@@ -181,6 +196,44 @@ function responseText(data: any): string {
     .map((item: any) => String(item.text || "")).join("\n").trim()
 }
 
+function isSuccessfulReceipt(result: any): boolean {
+  return Boolean(result && typeof result === "object"
+    && result.ok !== false
+    && !["failed", "blocked", "cancelled"].includes(String(result.disposition || ""))
+    && (result.disposition === "completed" || (Array.isArray(result.evidenceSteps) && result.evidenceSteps.some((step: any) => step?.status === "succeeded"))))
+}
+
+function hasNewOperationInput(tool: HubDiscoveredTool, previous: Record<string, unknown>, current: Record<string, unknown>) {
+  const keys = [...new Set([...(tool.operationInputKeys || []), "sourceResultReference", "sourceResultSelection", "sourceResultCollection", "sourceResultIndexes", "sourceResultItemIds"])]
+  const nonEmpty = (value: unknown) => {
+    if (typeof value === "string") return Boolean(value.trim())
+    if (Array.isArray(value)) return value.length > 0
+    if (value && typeof value === "object") return Object.keys(value as Record<string, unknown>).length > 0
+    return value === true || (typeof value === "number" && value > 0)
+  }
+  return keys.some((key) => nonEmpty(current[key]) && JSON.stringify(current[key]) !== JSON.stringify(previous[key]))
+}
+
+/** For result kinds with an ordered entity collection, render the exact
+ * server-returned rows. The model still chooses and executes the capability;
+ * it cannot add names or reorder the resolver's positional contract. */
+export function groundResponsesHubAnswer(text: string, toolResults: Array<{ result?: any }>) {
+  const receipt = [...toolResults].reverse().map((item) => item.result).find((item) => isSuccessfulReceipt(item)
+    && ["brand_search_results", "email_draft_created"].includes(String(item?.metadata?.kind || "")))
+  if (!receipt?.metadata) return text
+  const metadata = receipt.metadata
+  if (metadata.kind === "brand_search_results" && Array.isArray(metadata.brands)) {
+    const rows = metadata.brands.filter((row: any) => row && String(row.name || "").trim())
+    return [String(receipt.text || "").trim(), rows.map((row: any, index: number) => `${index + 1}. ${String(row.name).trim()}`).join("\n")].filter(Boolean).join("\n\n")
+  }
+  if (metadata.kind === "email_draft_created") {
+    const rows = Array.isArray(metadata.drafts) ? metadata.drafts : metadata.brandName ? [metadata] : []
+    const names = rows.map((row: any) => String(row?.brandName || "").trim()).filter(Boolean)
+    return [String(receipt.text || "").trim(), names.map((name: string, index: number) => `${index + 1}. ${name}`).join("\n")].filter(Boolean).join("\n\n")
+  }
+  return text
+}
+
 /** Bounded Responses API function-calling loop. Tool implementations remain
  * server injected: model output can choose a capability, never grant access. */
 export async function runResponsesHub(input: ResponsesHubInput): Promise<{
@@ -203,6 +256,7 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
   let totalOutput = 0
   let toolCalls = 0
   const toolResults: Array<{ name: string; args: Record<string, unknown>; result: unknown }> = []
+  const successfulResultsByTool = new Map<string, { args: Record<string, unknown>; result: unknown; modelOutput: unknown }>()
   let stopAfterToolResult = false
   let modelCallIndex = 0
   const failWithState = (error: unknown): never => {
@@ -287,7 +341,19 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
       }
       const signature = createHash("sha256").update(`${name}:${JSON.stringify(args)}`).digest("hex")
       if (seenCalls.has(signature)) {
-        conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify({ ok: false, error: "repeated_tool_call_stopped" }) })
+        const prior = successfulResultsByTool.get(name)
+        if (prior) {
+          conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(prior.modelOutput ?? null) })
+          stopAfterToolResult = true
+        } else conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify({ ok: false, error: "repeated_tool_call_stopped" }) })
+        continue
+      }
+      const priorSuccess = successfulResultsByTool.get(name)
+      if (priorSuccess && !hasNewOperationInput(tool, priorSuccess.args, args)) {
+        // A model retry with no new structured target must not execute a
+        // completed write again or replace its receipt with a clarification.
+        conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(priorSuccess.modelOutput ?? null) })
+        stopAfterToolResult = true
         continue
       }
       seenCalls.add(signature)
@@ -302,16 +368,18 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
         const evidence = envelope?.__hubCreatorResult && typeof envelope.__hubCreatorResult === "object" ? envelope.__hubCreatorResult : envelope
         input.onCapabilityEvent?.({ capability: name, action: tool.routeAction, workflowId: tool.workflowId, status: evidence?.ok === false || evidence?.disposition === "failed" || evidence?.disposition === "blocked" ? "failed" : "succeeded", durationMs: Date.now() - capabilityStartedAt, evidenceToolNames: Array.isArray(evidence?.evidenceSteps) ? evidence.evidenceSteps.map((step: any) => String(step?.toolName || "")).filter(Boolean).slice(0, 8) : [], argumentSummary })
       }
-      catch {
-        input.onCapabilityEvent?.({ capability: name, action: tool.routeAction, workflowId: tool.workflowId, status: "failed", durationMs: Date.now() - capabilityStartedAt })
-        executionResult = { ok: false, error: "tool_execution_failed" }
+      catch (error) {
+        const errorDetails = sanitizeAiHubException(error)
+        input.onCapabilityEvent?.({ capability: name, action: tool.routeAction, workflowId: tool.workflowId, status: "failed", durationMs: Date.now() - capabilityStartedAt, errorDetails })
+        executionResult = { ok: false, error: "tool_execution_failed", errorDetails }
       }
       const envelope = executionResult && typeof executionResult === "object" ? executionResult as any : null
       const wrapped = envelope && Object.prototype.hasOwnProperty.call(envelope, "__hubModelOutput")
         && Object.prototype.hasOwnProperty.call(envelope, "__hubCreatorResult")
       const result = wrapped ? envelope.__hubCreatorResult : executionResult
       const modelOutput = wrapped ? envelope.__hubModelOutput : executionResult
-    toolResults.push({ name, args: tool.routeArguments ? tool.routeArguments(args) : args, result, ...(tool.routeAction ? { action: tool.routeAction } : {}) })
+      toolResults.push({ name, args: tool.routeArguments ? tool.routeArguments(args) : args, result, ...(tool.routeAction ? { action: tool.routeAction } : {}) })
+      if (isSuccessfulReceipt(result)) successfulResultsByTool.set(name, { args, result, modelOutput })
       if (result && typeof result === "object" && (result as any).stopLoop === true) stopAfterToolResult = true
       conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(modelOutput ?? null) })
     }

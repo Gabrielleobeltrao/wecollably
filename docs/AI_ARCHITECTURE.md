@@ -262,3 +262,12 @@ Validação desta revisão: build do backend passou; regressões focadas de Engi
 - Perfil detalhado não é copiado automaticamente. O Hub consulta os campos relevantes por capability de conta autorizada; namespaces e nomes disponíveis refletem scope, permissões e plano, enquanto schemas completos permanecem adiados pelo tool search.
 - O código não registra uma capability Creator Planner com esse nome. O prompt não inventa seu comportamento; referências a campanhas, oportunidades e experiências de especialistas respeitam as capabilities e guias efetivamente disponíveis.
 - Regressão unitária valida identidade/versionamento, contexto agrupado, scope legível, capacidade disponível e ausência de PII de login. Build e 29 testes direcionados passaram; nenhuma API real ou dado de produção foi usado.
+
+## Grounding, recibos e contabilização (2026-12-29)
+
+- Respostas para resultados estruturados de marcas e pitches são montadas a partir das linhas do recibo persistido. Nomes e ordem exibidos são os mesmos usados pelo resolver; uma consulta Mongo `$in` é reordenada pelos IDs selecionados antes de preparar qualquer lote.
+- Uma capability já concluída não é chamada novamente quando uma chamada subsequente não traz novos valores nos inputs declarados pelo Registry ou nova referência tipada. O recibo válido volta ao Hub e encerra o ciclo repetido.
+- Se uma etapa posterior falhar após uma capability concluída, o estado de execução é parcial, o recibo bem-sucedido permanece e a resposta não o substitui por uma falha genérica. Exceções persistidas/registradas contêm apenas campos sanitizados (`type`, `code`, `param`, `message`).
+- Cada chamada de modelo incrementa um contador monotônico. Todos os recibos individuais ficam preservados e totais de tokens/custos continuam acumulando inclusive chamadas falhas e execuções parciais.
+- Critérios explícitos de recomendação definem o conjunto candidato antes dos sinais do perfil. O perfil não acrescenta palavras genéricas à busca solicitada. Pesquisa de marca reutiliza briefing dentro do TTL; enriquecimento externo só ocorre quando o contexto armazenado está ausente ou expirado.
+- Validação direcionada: build do backend e testes de Hub, referências tipadas e recomendação passaram. Não houve chamada real à API ou alteração de produção.
