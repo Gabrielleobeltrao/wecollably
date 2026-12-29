@@ -61,6 +61,13 @@ const AiEmailAnalysisSchema = new Schema({
   embeddingModel: { type: String, default: null, maxlength: 100 },
   embeddingDimensions: { type: Number, default: null, min: 1 },
   embeddedAt: { type: Date, default: null },
+  embeddingStatus: { type: String, enum: ["pending", "processing", "succeeded", "failed", "not_requested"], default: "pending" },
+  embeddingAttempts: { type: Number, min: 0, default: 0 },
+  embeddingLastAttemptAt: { type: Date, default: null },
+  embeddingNextAttemptAt: { type: Date, default: null },
+  embeddingLastError: { type: String, default: null, maxlength: 100 },
+  embeddingLeaseId: { type: String, default: null, maxlength: 80, select: false },
+  embeddingLeaseUntil: { type: Date, default: null, index: true, select: false },
 }, { timestamps: true })
 
 // A message/content/model version is analyzed once per account. Reprocessing a
@@ -68,6 +75,7 @@ const AiEmailAnalysisSchema = new Schema({
 // a separate immutable analysis record instead of silently rewriting history.
 AiEmailAnalysisSchema.index({ userId: 1, messageId: 1, contentHash: 1, analysisVersion: 1 }, { unique: true })
 AiEmailAnalysisSchema.index({ userId: 1, analysisVersion: 1, messageId: 1 })
+AiEmailAnalysisSchema.index({ userId: 1, analysisVersion: 1, embeddingStatus: 1, embeddingNextAttemptAt: 1, _id: 1 })
 AiEmailAnalysisSchema.index({ userId: 1, conversationId: 1, analyzedAt: -1 })
 AiEmailAnalysisSchema.index({ userId: 1, intent: 1, analyzedAt: -1 })
 AiEmailAnalysisSchema.index({ "replyTriage.route": 1, "replyTriage.confidence": 1, analyzedAt: -1 })

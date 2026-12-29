@@ -16,7 +16,7 @@ import { Message } from "../models/message.js"
 import { EmailDraft } from "../models/emailDraft.js"
 import { Brand } from "../models/brand.js"
 import { AI_AGENT_MODEL_CONFIG, AI_MANAGER_HANDOFF_AGENT_IDS, AI_TEAM_AGENT_TAGS, AI_TEAM_AGENTS, AI_TEAM_AUTOMATION_TAGS, AI_TEAM_AUTOMATIONS, AI_TEAM_COLLAB_IDENTITIES, AI_TEAM_DEPARTMENTS, AI_TEAM_TOOL_TAGS, AI_TEAM_TOOLS, canonicalAiAgentId, getAiAgentInputContract, getAiAgentModelConfig, getAiTeamCollabIdentity } from "../services/aiTeamCatalog.js"
-import { AiTeamError, decideCreatorUsernameChange, decideCreatorWorkflowSettingsAction, ensureMaxInboxAutoIndexSettings, evaluateManagerResponsesAnswer, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, isCreatorWorkspaceAccount, summarizeManagerConversation, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox, sanitizeManagerEmailHtml, isNewBrandCategoryLookup, managerRequestLanguage } from "../services/aiTeamManager.js"
+import { AiTeamError, decideCreatorUsernameChange, decideCreatorWorkflowSettingsAction, ensureMaxInboxAutoIndexSettings, evaluateManagerResponsesAnswer, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, getInboxEmbeddingMetrics, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, isCreatorWorkspaceAccount, summarizeManagerConversation, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox, sanitizeManagerEmailHtml, isNewBrandCategoryLookup, managerRequestLanguage } from "../services/aiTeamManager.js"
 import { sanitizeAiHubException } from "../services/aiTeamResponsesHub.js"
 import { aiTeamWorkflowMemory, buildAiTeamTaskCheckpoint, isAiTeamWorkflowCancellation, mergeAiTeamTaskOperationalState, transitionAiTeamWorkflow } from "../services/aiTeamWorkflowState.js"
 import { classifyAiTeamDomainOutcome } from "../services/aiTeamAgentLoop.js"
@@ -326,6 +326,9 @@ export async function getCreatorManagerSettings(req: Request, res: Response) {
     vectorPath: "embedding",
     expectedDimensions: getVoyageExpectedEmbeddingDimensions(),
   })
+  const eligibilityStart = settings?.maxInboxDataEligibleSince ? new Date(settings.maxInboxDataEligibleSince) : null
+  const inboxEmbeddingMetrics = await getInboxEmbeddingMetrics(userId, settings,
+    eligibilityStart && Number.isFinite(eligibilityStart.getTime()) ? eligibilityStart : null)
   const assignmentSettings = canAutoIndexInbox && isCreatorAccount
     ? settings
     : { ...settings, inboxAutoIndexEnabled: false, autoCategorizeEnabled: false }
@@ -338,6 +341,12 @@ export async function getCreatorManagerSettings(req: Request, res: Response) {
       inboxEmbeddingEnabled: settings?.inboxEmbeddingEnabled === true,
       inboxAutoIndexEnabled: isCreatorAccount && settings?.inboxAutoIndexEnabled === true,
       inboxAutoIndexIndexedCount: Math.max(indexedCount, Number(settings?.inboxAutoIndexIndexedCount || 0)),
+      inboxEmbeddingPendingCount: inboxEmbeddingMetrics.pending,
+      inboxEmbeddingCompletedCount: inboxEmbeddingMetrics.completed,
+      inboxEmbeddingFailedCount: inboxEmbeddingMetrics.failed,
+      inboxAutoIndexLastCompletedAt: settings?.lastInboxAutoIndexAt || null,
+      inboxAutoIndexNextAttemptAt: settings?.nextInboxAutoIndexAt || null,
+      inboxAutoIndexLastError: String(settings?.lastInboxAutoIndexError || "").slice(0, 100) || null,
       inboxCategoryWriteEnabled: settings?.inboxCategoryWriteEnabled === true,
       autoCategorizeCreateCategoriesEnabled: settings?.autoCategorizeCreateCategoriesEnabled !== false,
       inboxReplyEnabled: settings?.inboxReplyEnabled === true,

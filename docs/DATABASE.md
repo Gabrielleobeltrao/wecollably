@@ -10,4 +10,5 @@ Em `User.creatorProfile.featuredWork`, cada vídeo/post pode ter uma legenda opc
 
 - `brands.brand_ai_context_vector` indexa `aiContext.embedding` (1024 dimensões, cosine). `aiContext.embeddingSourceHash` identifica o texto pesquisável; lease/token internos impedem geração concorrente e não são campos públicos.
 - `aiemailanalyses.ai_email_analysis_vector` indexa `embedding` (1024, cosine) e declara `userScope` como filtro do `$vectorSearch`. O handler também confirma `userId`, consentimento, plano Max e janela elegível após recuperar resultados.
+- `AiEmailAnalysis` guarda status, tentativas, horário de próxima tentativa, erro sanitizado e lease dos embeddings da inbox. A busca de trabalho é escopada pelo dono/versão e valida a mensagem inbound e janela Max via lookup antes de limitar o lote; existe índice composto para os estados de retry.
 - `npm --prefix backend run backfill:brand-vectors` preenche somente vetores ausentes/incompatíveis de marcas visíveis, em lotes controlados. `npm --prefix backend run verify:atlas-vectors` verifica readiness, cobertura, busca semântica e isolamento de conta consentida.

@@ -277,3 +277,10 @@ Validação desta revisão: build do backend passou; regressões focadas de Engi
 - Busca semântica é descoberta pela prontidão real do Atlas; a ausência do índice, incompatibilidade ou erro mantém disponível o fallback textual. O índice de inbox filtra por `userScope`, com validação posterior de owner e consentimento existentes.
 - Marcas recebem fingerprint SHA-256 do texto de busca. Criação, edição relevante e sincronização Business atualizam o vetor automaticamente; leases e comparação de `updatedAt` evitam duplicação e gravações baseadas em conteúdo obsoleto.
 - Backfill executado em lote não toca embeddings válidos da inbox. O estado operacional e os números desta execução estão em `docs/PROGRESS.md`.
+
+## Worker persistente de embeddings da inbox Max (2026-12-29)
+
+- O agendador existente executa no boot e a cada cinco minutos. A conta é protegida por lease Mongo de dez minutos; cada análise tem lease independente de dois minutos, estado `pending/processing/succeeded/failed`, tentativas, código sanitizado e `nextAttemptAt` com backoff de cinco minutos até seis horas.
+- A fila de embeddings consulta diretamente análises do owner e versão atual, faz lookup das mensagens inbound dentro da janela Max e só então aplica o limite do lote. Não depende de uma amostra fixa das primeiras cem mensagens. Falha do Voyage preserva a análise OpenAI e a agenda para retry; não volta a classificar a mesma mensagem.
+- O endpoint de settings do Creator Manager expõe contagens por conta de embeddings pendentes, concluídos e falhos, além do estado/horários do agendador. A consulta respeita consentimento, início da elegibilidade Max e isolamento do usuário.
+- A análise OpenAI permanece no cursor durável principal. Uma resposta parcial que não persiste todas as análises solicitadas agora falha o lote e mantém o cursor para recuperação.
