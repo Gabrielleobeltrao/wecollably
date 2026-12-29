@@ -36,6 +36,14 @@ function routeEnabled(route: RoutedWorkflow, settings: any) {
   return settings?.outreachFollowupWorkflowEnabled === true
 }
 
+export function resolveEnabledInboxWorkflowRoutes(triage: any, settings: any): RoutedWorkflow[] {
+  const targets = new Set<RoutedWorkflow>()
+  const primaryRoute = ROUTES[String(triage?.route || "")]
+  if (primaryRoute && routeEnabled(primaryRoute, settings)) targets.add(primaryRoute)
+  if (triage?.isOutOfOffice === true && routeEnabled("outreach-followup", settings)) targets.add("outreach-followup")
+  return [...targets]
+}
+
 function openingText(route: RoutedWorkflow, analysis: any) {
   const triage = analysis?.replyTriage || {}
   const summary = String(analysis?.summary || "The classifier identified a message that may need your attention.").trim().slice(0, 500)
@@ -162,13 +170,10 @@ export async function enqueueClassifiedInboxWorkflowEvents(input: {
   for (const message of messages) {
     const analysis = analysesByMessage.get(String(message.messageId))
     const triage = analysis?.replyTriage
-    const targets = new Set<RoutedWorkflow>()
-    const primaryRoute = ROUTES[String(triage?.route || "")]
-    if (primaryRoute && routeEnabled(primaryRoute, settings)) targets.add(primaryRoute)
     // An out-of-office signal can coexist with a brand proposal. It gets its
     // own follow-up event/chat instead of being lost behind the primary route.
-    if (triage?.isOutOfOffice === true && routeEnabled("outreach-followup", settings)) targets.add("outreach-followup")
-    if (!targets.size) continue
+    const targets = resolveEnabledInboxWorkflowRoutes(triage, settings)
+    if (!targets.length) continue
     // A low-confidence label never creates a chat automatically. It remains searchable in classifier metadata.
     if (Number(triage?.confidence || 0) < 0.75) continue
 

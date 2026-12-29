@@ -13,6 +13,11 @@ const AiEmailAnalysisSchema = new Schema({
   // Empty-thread analyses can be reused for first messages; reply assessments
   // are refreshed if their available thread context differs.
   replyTriageContextHash: { type: String, default: "", maxlength: 64 },
+  // Category suggestions depend on the live category set and create permission;
+  // semantic metadata and reply triage remain reusable when this hash changes.
+  categoryDecisionContextHash: { type: String, default: "", maxlength: 64 },
+  analysisLeaseId: { type: String, default: null, maxlength: 80, select: false },
+  analysisLeaseUntil: { type: Date, default: null, select: false },
   provider: { type: String, required: true, maxlength: 40 },
   model: { type: String, required: true, maxlength: 100 },
   intent: { type: String, default: "other", maxlength: 60 },

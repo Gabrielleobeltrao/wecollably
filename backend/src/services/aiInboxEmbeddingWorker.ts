@@ -28,6 +28,7 @@ export function inboxEmbeddingText(row: PendingInboxEmbedding) {
 
 export function inboxAnalysisNeedsOpenAi(row: any, options: { requireReplyTriage?: boolean; requiredReplyTriageVersion?: number; requireCurrentThreadContext?: boolean; currentThreadContextHash?: string } = {}) {
   if (!row) return true
+  if (row.provider === "pending") return true
   if (options.requireReplyTriage && Number(row.replyTriage?.triageVersion || 0) < Number(options.requiredReplyTriageVersion || 0)) return true
   if (options.requireCurrentThreadContext && String(row.threadContextHash || "") !== String(options.currentThreadContextHash || "")) return true
   return false
@@ -54,6 +55,7 @@ export function buildPendingInboxEmbeddingPipeline(input: {
     { $match: {
       userId: input.userId,
       analysisVersion: input.analysisVersion,
+      provider: { $ne: "pending" },
       $and: [
         { $or: [
           { embedding: { $exists: false } },
@@ -144,7 +146,7 @@ export async function processInboxEmbeddingCandidates<T extends PendingInboxEmbe
 
 export function buildInboxEmbeddingMetricsPipeline(input: { userId: unknown; eligibleSince: Date; analysisVersion: string; model: string; dimensions: number; messageCollection: string }) {
   return [
-    { $match: { userId: input.userId, analysisVersion: input.analysisVersion } },
+    { $match: { userId: input.userId, analysisVersion: input.analysisVersion, provider: { $ne: "pending" } } },
     { $lookup: { from: input.messageCollection, localField: "messageId", foreignField: "_id", as: "sourceMessage" } },
     { $unwind: "$sourceMessage" },
     { $match: { "sourceMessage.userId": input.userId, "sourceMessage.direction": "inbound", "sourceMessage.createdAt": { $gte: input.eligibleSince } } },
