@@ -184,3 +184,10 @@ Release note: no deployment or commit has been made. The backend suite passed; p
 - Removidas substituições semânticas pós-Hub para edição de template e alguns parâmetros de busca; o modelo mantém a decisão, enquanto escopo, permissão e validações de execução permanecem determinísticos. Dados de login/recuperação não são capability do Hub.
 - Adicionada regressão simulada para “cria um template ... com esse email”: confirma que o corpo gerado anteriormente está no contexto, que a capability `creator.templates` é disponibilizada e que os argumentos chegam ao handler.
 - Validação: `npm --prefix backend run build` passou; `npm --prefix backend test` passou **145/145**; aviso de índice Mongoose duplicado `relationshipId` continua preexistente. Não houve chamada real à API, acesso/escrita em produção, commit, push ou deploy.
+# Checkpoint — Hub demo fixes (2026-12-28)
+
+- Implementação e testes direcionados concluídos no commit `a39c0be69a52799d482445f4dc5a3155d0154d72`; push feito para `developer`, `development` e `main`.
+- Rollback preparado em `rollback-before-hub-demo-fixes-2026-12-28` (`cf5a465`).
+- Pendência operacional: `https://api.wecollably.com/health/runtime` respondeu `status=ok`, mas `commitSha=unknown`; não foi possível confirmar o deploy do SHA novo. Não declarar as correções ativas até o endpoint retornar `a39c0be69a52799d482445f4dc5a3155d0154d72`.
+- A configuração temporária da conta demo está salva como `gpt-6.1-sol` / `medium`, com expiração em 2027-01-05 03:25 UTC. Só terá efeito após o runtime novo estar ativo.
+- Próximo passo: executar o deploy pelo painel Render (indisponível nesta sessão) e verificar `/health/runtime`; depois confirmar que uma chamada real da conta demo registra Sol/medium.
