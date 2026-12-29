@@ -95,7 +95,7 @@ async function guardCreatorManager(req: Request, res: Response) {
   return true
 }
 
-function safeUserMessage(error: any) {
+export function safeUserMessage(error: any, prompt = "") {
   const code = String(error?.code || "")
   if (code === "ai_category_limit_reached") return "You’ve reached the inbox category limit. Remove a category before creating another."
   if (code === "ai_category_name_invalid") return "Use a category name between 2 and 40 characters."
@@ -114,7 +114,14 @@ function safeUserMessage(error: any) {
   if (code === "ai_plan_invalid_action_payload") return "I understood the request, but could not safely validate its action details. No changes were made. Please restate the request with the exact item or choice."
   if (code === "ai_plan_invalid_memory") return "I couldn’t safely preserve the task details for the next step. Nothing was changed; please repeat the last instruction."
   if (code === "ai_invalid_response") return "The AI response could not be validated after one recovery attempt. No email was sent and no account changes were made. Please try again with one clear action."
-  return "I couldn’t complete that request. No email was sent and no account changes were made. Please try again."
+  if (code === "ai_provider_error") {
+    return managerRequestLanguage(prompt) === "Portuguese"
+      ? "O serviço de IA não conseguiu processar essa solicitação. Tente novamente em instantes."
+      : "The AI service couldn’t process that request. Please try again shortly."
+  }
+  return managerRequestLanguage(prompt) === "Portuguese"
+    ? "Não consegui concluir essa solicitação agora. Tente novamente em instantes."
+    : "I couldn’t complete that request. Please try again shortly."
 }
 
 function serializeMessage(message: any, execution?: any) {
@@ -1481,7 +1488,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     execution.completedAt = new Date()
     execution.durationMs = Date.now() - now.getTime()
     await execution.save()
-    result = { text: safeUserMessage(error), execution, credits: null, errorCode: error?.code || "ai_execution_failed" }
+    result = { text: safeUserMessage(error, executionPrompt), execution, credits: null, errorCode: error?.code || "ai_execution_failed" }
   }
   if (execution.workflowTaskDecision === "continue_current"
     && workflowBeforeExecution?.domain === "brand_outreach"

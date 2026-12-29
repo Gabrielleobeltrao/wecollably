@@ -74,6 +74,26 @@ test("Hub records the effective model, reasoning, token usage, and capability li
   assert.deepEqual(capabilityEvents[0].argumentSummary.invalidFields, ["brandCategories"])
 })
 
+test("provider HTTP failures retain the provider status and error category without running tools", async () => {
+  const modelCalls: any[] = []
+  let toolRuns = 0
+  await assert.rejects(runResponsesHub({
+    prompt: "Draft a bio", model: "gpt-6.1-sol", reasoningEffort: "medium", apiKey: "test-key",
+    fetchImpl: async () => new Response(JSON.stringify({ error: { message: "private provider details" } }), { status: 400 }),
+    tools: [{
+      name: "draft_bio", domain: "creator_profile", description: "Draft a profile bio.", permission: "creator.profile.bio.draft",
+      parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
+      execute: async () => { toolRuns += 1; return { ok: true } },
+    }],
+    onModelCall: (event) => modelCalls.push(event),
+  }), (error: any) => error?.code === "ai_provider_error" && error?.hubState?.inputTokens === 0)
+  assert.equal(modelCalls.length, 1)
+  assert.equal(modelCalls[0].model, "gpt-6.1-sol")
+  assert.equal(modelCalls[0].reasoningEffort, "medium")
+  assert.equal(modelCalls[0].errorCode, "http_400")
+  assert.equal(toolRuns, 0)
+})
+
 test("repeated identical calls do not execute twice", async () => {
   let sent = 0
   let requestCount = 0

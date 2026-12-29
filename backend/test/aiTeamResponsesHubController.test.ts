@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import mongoose from "mongoose"
-import { sendCreatorManagerMessage } from "../src/controllers/aiTeam.controller.js"
+import { safeUserMessage, sendCreatorManagerMessage } from "../src/controllers/aiTeam.controller.js"
 import { AiCreatorMemory } from "../src/models/aiCreatorMemory.js"
 import { AiTeamConversation } from "../src/models/aiTeamConversation.js"
 import { AiTeamExecution } from "../src/models/aiTeamExecution.js"
@@ -13,6 +13,15 @@ import { User } from "../src/models/user.js"
 
 const userId = "507f1f77bcf86cd799439211"
 const chatId = "507f1f77bcf86cd799439212"
+
+test("safe chat failures use neutral Portuguese copy instead of email-specific English", () => {
+  const providerMessage = safeUserMessage({ code: "ai_provider_error" }, "cria uma bio para mim")
+  const genericMessage = safeUserMessage({ code: "ai_execution_failed" }, "quero criar um texto para colocar na minha bio")
+  assert.equal(providerMessage, "O serviço de IA não conseguiu processar essa solicitação. Tente novamente em instantes.")
+  assert.equal(genericMessage, "Não consegui concluir essa solicitação agora. Tente novamente em instantes.")
+  assert.doesNotMatch(providerMessage, /email|e-mail/i)
+  assert.doesNotMatch(genericMessage, /email|e-mail/i)
+})
 
 test("controller → Responses Hub → account handler persists one real handler receipt", async () => {
   const originals = {

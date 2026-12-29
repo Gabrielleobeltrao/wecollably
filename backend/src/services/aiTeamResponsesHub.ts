@@ -168,7 +168,15 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
       }),
     }) } catch (error) { recordCall("failed", undefined, error instanceof Error && error.name === "TimeoutError" ? "timeout" : "request_failed"); return failWithState(error) }
     if (!response) return failWithState(new Error("ai_provider_error"))
-    if (!response.ok) { recordCall("failed", undefined, response.status === 429 ? "rate_limited" : `http_${response.status}`); return failWithState(new Error(response.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error")) }
+    if (!response.ok) {
+      recordCall("failed", undefined, response.status === 429 ? "rate_limited" : `http_${response.status}`)
+      const failure = new Error(response.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error")
+      Object.assign(failure, {
+        code: response.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error",
+        status: response.status === 429 ? 429 : 502,
+      })
+      return failWithState(failure)
+    }
     let data: any
     try { data = await response.json() } catch (error) { recordCall("failed", undefined, "invalid_provider_response"); return failWithState(error) }
     recordCall("succeeded", data?.usage)

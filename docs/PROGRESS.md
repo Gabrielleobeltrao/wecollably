@@ -1,5 +1,12 @@
 # Progresso e checkpoints
 
+## Falhas de bio na conta demo (2026-12-29)
+
+- As duas mensagens de 06:52 EST foram persistidas na conversa `6b339efb3936da8996485c95`; runtime registrado `86d05940-6bae-480e-8d2e-c5f229b62b38`, SHA `748b27daa7b6bd52e2ba883935b6166ab453bffa`, arquitetura `llm-first-v1`.
+- Ambas falharam na primeira chamada Responses (`gpt-6.1-sol` / `medium`, `http_400`, zero tokens). Nenhuma ferramenta foi descoberta/chamada; Bio Writer, handler e Workflow Engine não executaram. Os traces não guardam o corpo 400 do provider, então o parâmetro rejeitado não foi comprovado.
+- Corrigido o erro comprovado no fallback: a falha do provider agora propaga `ai_provider_error` ao execution record e a resposta genérica usa o idioma da mensagem, sem texto de email. Não alterado o payload do provider nem a configuração de modelo.
+- Testes focados de Responses Hub/controller passaram (12/12); build backend passou. Sem chamadas de API, benchmarks, merge ou deploy.
+
 ## Consolidação Hub — deploy pendente (2026-12-29)
 
 - Commit consolidado `50994fc` e correção da identificação Coolify `12a7443` foram enviados para `development` e `main`; rollback preservado em `rollback-before-session-consolidation-2026-12-28` (`a39c0be`).
