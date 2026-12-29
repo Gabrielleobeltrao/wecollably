@@ -15,7 +15,7 @@ function builtCommitSha() {
 const buildCommitSha = builtCommitSha()
 
 export function getRuntimeIdentity() {
-  const deployedCommit = String(process.env.RENDER_GIT_COMMIT || process.env.GIT_COMMIT_SHA || process.env.SOURCE_VERSION || "").trim()
+  const deployedCommit = String(process.env.RENDER_GIT_COMMIT || process.env.GIT_COMMIT_SHA || process.env.SOURCE_COMMIT || process.env.SOURCE_VERSION || "").trim()
   const commitSha = /^[a-f0-9]{7,64}$/i.test(deployedCommit) ? deployedCommit.toLowerCase() : buildCommitSha
   const instanceId = String(process.env.RENDER_INSTANCE_ID || "").trim().slice(0, 120) || null
   return { runtimeId: processRuntimeId, instanceId, commitSha, architectureVersion: HUB_ARCHITECTURE_VERSION }

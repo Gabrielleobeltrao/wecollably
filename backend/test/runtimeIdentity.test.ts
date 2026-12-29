@@ -32,3 +32,20 @@ test("runtime identity rejects malformed deployment SHA values", () => {
     else process.env.RENDER_GIT_COMMIT = previous
   }
 })
+
+test("runtime identity reads Coolify's deployed SOURCE_COMMIT", () => {
+  const keys = ["RENDER_GIT_COMMIT", "GIT_COMMIT_SHA", "SOURCE_COMMIT", "SOURCE_VERSION"] as const
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
+  delete process.env.RENDER_GIT_COMMIT
+  delete process.env.GIT_COMMIT_SHA
+  delete process.env.SOURCE_VERSION
+  process.env.SOURCE_COMMIT = "50994fcd264b8d0474a7388d18357f95fc76e82f"
+  try {
+    assert.equal(getRuntimeIdentity().commitSha, "50994fcd264b8d0474a7388d18357f95fc76e82f")
+  } finally {
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key]
+      else process.env[key] = previous[key]
+    }
+  }
+})

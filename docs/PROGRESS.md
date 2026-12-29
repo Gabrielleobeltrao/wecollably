@@ -5,6 +5,7 @@
 - `tokenize` agora mantém palavras curtas por padrão; chamadas de ranking textual declaram explicitamente o mínimo de 3. A detecção de entidade/send usa tokens completos, e testes cobrem LG, HP, GE e 3M em termos, correspondência exata e IDs anteriores.
 - Valores de perfil ainda passam por igualdade exata. Uma capability pode reutilizar um valor presente em mensagem anterior do Hub quando o turno seleciona explicitamente o campo; uma confirmação pendente fica limitada ao draft da tarefa de perfil ativa.
 - Build backend passou e 31 testes focados de Manager/Responses Hub passaram. Execução direta via `node --test` não suporta estes testes TypeScript; foram rodados com `tsx`. Nenhuma chamada real à API.
+- Identificação de runtime ajustada para consumir `SOURCE_COMMIT`, que o Coolify expõe no container; adicionada regressão para `/health/runtime` não responder `unknown` quando esse SHA está disponível.
 
 ## Execução de capabilities (2026-12-28)
 
