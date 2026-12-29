@@ -5,7 +5,12 @@ const DEFAULT_MODEL = "voyage-4-lite"
 
 export type VoyageInputType = "document" | "query"
 export type VoyageEmbedding = { vector: number[]; model: string; dimensions: number }
-export type VoyageUsageContext = { userId?: string | null; operation?: string; onUsage?: (tokens: number, model: string) => void }
+export type VoyageUsageContext = {
+  userId?: string | null
+  operation?: string
+  onUsage?: (tokens: number, model: string) => void
+  onFailure?: (reason: string) => void
+}
 
 export function getVoyageEmbeddingModel() {
   return process.env.VOYAGE_EMBEDDING_MODEL?.trim() || DEFAULT_MODEL
@@ -111,14 +116,17 @@ export async function createVoyageEmbeddings(inputs: string[], inputType: Voyage
     })
   } catch (error: any) {
     console.error("[voyage] embedding request unavailable", error?.name || "network_error")
+    context.onFailure?.(error?.name === "TimeoutError" ? "voyage_timeout" : "voyage_network_error")
     return texts.map(() => null)
   }
   if (!response.ok) {
     console.error("[voyage] embedding request failed", response.status)
+    context.onFailure?.(`voyage_http_${response.status}`)
     return texts.map(() => null)
   }
   const data: any = await response.json().catch(() => null)
   const totalTokens = Number(data?.usage?.total_tokens)
+  if (!Number.isFinite(totalTokens) || totalTokens < 0) context.onFailure?.("voyage_usage_missing")
   if (Number.isFinite(totalTokens) && totalTokens >= 0) {
     await recordAiProviderUsage({
       userId: context.userId,

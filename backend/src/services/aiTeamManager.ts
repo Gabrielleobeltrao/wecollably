@@ -2,7 +2,7 @@ import mongoose from "mongoose"
 import { type AiTeamToolResult, type AiTeamTypedTool } from "./aiTeamAgentLoop.js"
 import { resolveAiTeamRegisteredOutcome, runAiTeamRegisteredDomainHandler, runAiTeamRegisteredWorkflow } from "./aiTeamWorkflowEngine.js"
 import { getAiTeamWorkflowDefinition, getAiTeamWorkflowForManagerAction, listAiTeamCapabilityDefinitions, listAiTeamWorkflowDefinitions } from "./aiTeamWorkflowRegistry.js"
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { preserveAiTeamResultReferenceOrder, resolveAiTeamConversationResult, summarizeAiTeamResultCollections } from "./aiTeamConversationResultResolver.js"
 import { User, hasFollowups, hasOpenedNoReply, hasPlanFeature, hasProContacts, normalizePlan } from "../models/user.js"
 import { Conversation } from "../models/conversation.js"
@@ -24,6 +24,7 @@ import { AI_TEAM_CHAT_SCOPES, aiTeamChatScopeAllowsAccountOperation, aiTeamChatS
 import { applyAiTeamWorkflowChange, syncAiTeamAssignmentsFromSettings } from "./aiTeamAssignments.js"
 import { AiTeamSettings } from "../models/aiTeamSettings.js"
 import { AiEmailAnalysis } from "../models/aiEmailAnalysis.js"
+import { buildInboxEmbeddingMetricsPipeline, buildPendingInboxEmbeddingPipeline, INBOX_EMBEDDING_LEASE_MS, inboxAnalysisNeedsOpenAi, inboxEmbeddingRetryDelayMs, inboxEmbeddingText, processInboxEmbeddingCandidates } from "./aiInboxEmbeddingWorker.js"
 import { AffiliateAttribution } from "../models/affiliateAttribution.js"
 import { AffiliateSupportCode } from "../models/affiliateSupportCode.js"
 import { AppNotificationAudit, WEB_PUSH_PREFERENCE_DEFAULTS, WebPushPreference } from "../models/webPush.js"
@@ -3582,6 +3583,92 @@ async function getInboxVectorIndexStatus() {
   })
 }
 
+async function processInboxEmbeddingRows(userId: string, candidates: any[]) {
+  const ownerId = new mongoose.Types.ObjectId(userId)
+  const model = getVoyageEmbeddingModel()
+  const dimensions = getVoyageExpectedEmbeddingDimensions()
+  if (!dimensions || !candidates.length) return { attempted: 0, completed: 0, failed: 0, skipped: candidates.length }
+  return processInboxEmbeddingCandidates({
+    candidates,
+    expectedModel: model,
+    expectedDimensions: dimensions,
+    createEmbeddings: async (texts, onFailure) => createVoyageEmbeddings(texts, "document", {
+      userId,
+      operation: "inbox_metadata_embedding",
+      onFailure,
+    }),
+    claim: async (candidate: any) => {
+      const now = new Date()
+      const leaseId = randomUUID()
+      const claimed: any = await AiEmailAnalysis.findOneAndUpdate({
+        _id: candidate._id,
+        userId: ownerId,
+        contentHash: candidate.contentHash,
+        $and: [
+          { $or: [
+            { embedding: { $exists: false } },
+            { embeddingModel: { $ne: model } },
+            { embeddingDimensions: { $ne: dimensions } },
+            { $expr: { $ne: [{ $cond: [{ $isArray: "$embedding" }, { $size: "$embedding" }, 0] }, dimensions] } },
+          ] },
+          { $or: [
+            { embeddingLeaseUntil: { $exists: false } },
+            { embeddingLeaseUntil: null },
+            { embeddingLeaseUntil: { $lte: now } },
+          ] },
+          { $or: [
+            { embeddingStatus: { $exists: false } },
+            { embeddingStatus: { $in: ["pending", "processing", "succeeded", "not_requested"] } },
+            { $and: [
+              { embeddingStatus: "failed" },
+              { $or: [
+                { embeddingNextAttemptAt: { $exists: false } },
+                { embeddingNextAttemptAt: null },
+                { embeddingNextAttemptAt: { $lte: now } },
+              ] },
+            ] },
+          ] },
+        ],
+      }, { $set: {
+        embeddingStatus: "processing",
+        embeddingLeaseId: leaseId,
+        embeddingLeaseUntil: new Date(now.getTime() + INBOX_EMBEDDING_LEASE_MS),
+        embeddingLastAttemptAt: now,
+      }, $inc: { embeddingAttempts: 1 } }, { new: true })
+        .select("+embeddingLeaseId +embeddingLeaseUntil")
+        .lean()
+      return claimed ? { ...claimed, leaseId } : null
+    },
+    complete: async (claimed: any, vector: any) => {
+      const result = await AiEmailAnalysis.updateOne({
+        _id: claimed._id, userId: ownerId, contentHash: claimed.contentHash,
+        embeddingLeaseId: claimed.leaseId,
+      }, { $set: {
+        embedding: vector.vector,
+        embeddingProvider: "voyage",
+        embeddingModel: vector.model,
+        embeddingDimensions: vector.dimensions,
+        embeddedAt: new Date(),
+        embeddingStatus: "succeeded",
+        embeddingNextAttemptAt: null,
+        embeddingLastError: null,
+      }, $unset: { embeddingLeaseId: 1, embeddingLeaseUntil: 1 } })
+      return Number(result.modifiedCount || 0) === 1
+    },
+    fail: async (claimed: any, reason: string) => {
+      const attempt = Math.max(1, Number(claimed.embeddingAttempts) || 1)
+      await AiEmailAnalysis.updateOne({
+        _id: claimed._id, userId: ownerId, contentHash: claimed.contentHash,
+        embeddingLeaseId: claimed.leaseId,
+      }, { $set: {
+        embeddingStatus: "failed",
+        embeddingLastError: reason,
+        embeddingNextAttemptAt: new Date(Date.now() + inboxEmbeddingRetryDelayMs(attempt)),
+      }, $unset: { embeddingLeaseId: 1, embeddingLeaseUntil: 1 } })
+    },
+  })
+}
+
 async function loadOrAnalyzeEmailMetadata({
   user,
   messages,
@@ -3619,9 +3706,12 @@ async function loadOrAnalyzeEmailMetadata({
     .map((row) => [keyFor(row.messageId, row.contentHash), row]))
   const missing = messages.filter((message) => {
     const row = savedByKey.get(keyFor(message.messageId, message.contentHash))
-    return !row
-      || (requireReplyTriage && Number(row.replyTriage?.triageVersion || 0) < INBOX_REPLY_TRIAGE_VERSION)
-      || (requireCurrentThreadContext && String(row.threadContextHash || "") !== emailThreadContextHash(message.threadContext))
+    return inboxAnalysisNeedsOpenAi(row, {
+      requireReplyTriage,
+      requiredReplyTriageVersion: INBOX_REPLY_TRIAGE_VERSION,
+      requireCurrentThreadContext,
+      currentThreadContextHash: emailThreadContextHash(message.threadContext),
+    })
   })
   let credits: any = null
   let modelResult: any = null
@@ -3711,6 +3801,15 @@ async function loadOrAnalyzeEmailMetadata({
         analysis.reason = "High-confidence bulk or promotional email; separated from creator-specific conversations."
         analysis.intent = "email_marketing"
       }
+      const existingAnalysis = savedByKey.get(keyFor(message.messageId, message.contentHash))
+      const nextEmbeddingText = inboxEmbeddingText(analysis as any)
+      const currentEmbeddingText = existingAnalysis ? inboxEmbeddingText(existingAnalysis) : ""
+      const existingVectorIsValid = Boolean(existingAnalysis
+        && Array.isArray(existingAnalysis.embedding)
+        && existingAnalysis.embedding.length === getVoyageExpectedEmbeddingDimensions()
+        && existingAnalysis.embeddingModel === getVoyageEmbeddingModel()
+        && Number(existingAnalysis.embeddingDimensions) === getVoyageExpectedEmbeddingDimensions())
+      const embeddingSourceChanged = Boolean(existingAnalysis && currentEmbeddingText !== nextEmbeddingText)
       const row = {
         userId: ownerId,
         userScope: userId,
@@ -3721,12 +3820,24 @@ async function loadOrAnalyzeEmailMetadata({
         provider: "openai",
         model: modelResult.model,
         ...analysis,
+        embeddingStatus: existingVectorIsValid && !embeddingSourceChanged
+          ? "succeeded"
+          : settings?.inboxEmbeddingEnabled === true ? "pending" : "not_requested",
         analyzedAt: new Date(),
       }
       try {
         const filter = { userId: ownerId, messageId: message.messageId, contentHash: message.contentHash, analysisVersion: EMAIL_ANALYSIS_VERSION }
         const persisted = requireCurrentThreadContext || requireReplyTriage
-          ? await AiEmailAnalysis.updateOne(filter, { $set: row }, { upsert: true })
+          ? await AiEmailAnalysis.updateOne(filter, {
+            $set: {
+              ...row,
+              ...(embeddingSourceChanged ? { embeddingAttempts: 0, embeddingNextAttemptAt: null, embeddingLastError: null } : {}),
+            },
+            ...(embeddingSourceChanged ? { $unset: {
+              embedding: 1, embeddingProvider: 1, embeddingModel: 1, embeddingDimensions: 1, embeddedAt: 1,
+              embeddingLeaseId: 1, embeddingLeaseUntil: 1,
+            } } : {}),
+          }, { upsert: true })
           : await AiEmailAnalysis.updateOne(filter, { $setOnInsert: row }, { upsert: true })
         insertedAnalysisCount += persisted.upsertedCount || 0
       } catch (error: any) {
@@ -3753,41 +3864,34 @@ async function loadOrAnalyzeEmailMetadata({
   const analysisByKey = new Map(analyses
     .filter((row) => requestedKeys.has(keyFor(row.messageId, row.contentHash)))
     .map((row) => [keyFor(row.messageId, row.contentHash), row]))
+  const unresolvedAnalyses = messages.filter((message) => inboxAnalysisNeedsOpenAi(
+    analysisByKey.get(keyFor(message.messageId, message.contentHash)),
+    {
+      requireReplyTriage,
+      requiredReplyTriageVersion: INBOX_REPLY_TRIAGE_VERSION,
+      requireCurrentThreadContext,
+      currentThreadContextHash: emailThreadContextHash(message.threadContext),
+    },
+  ))
+  if (unresolvedAnalyses.length) throw new AiTeamError("inbox_analysis_persistence_incomplete", 503, {
+    unresolvedCount: unresolvedAnalyses.length,
+  })
 
   let embeddedCount = 0
+  let embeddingFailedCount = 0
   if (createEmbeddings && settings?.inboxEmbeddingEnabled === true && (await getInboxVectorIndexStatus()).ready) {
+    const expectedEmbeddingDimensions = getVoyageExpectedEmbeddingDimensions()
     const needingEmbedding = messages.filter((message) => {
       const row = analysisByKey.get(keyFor(message.messageId, message.contentHash))
-      return row && (!Array.isArray(row.embedding) || row.embedding.length === 0 || String(row.embeddingModel || "") !== getVoyageEmbeddingModel())
+      return row && (!Array.isArray(row.embedding)
+        || row.embedding.length !== expectedEmbeddingDimensions
+        || String(row.embeddingModel || "") !== getVoyageEmbeddingModel()
+        || Number(row.embeddingDimensions) !== expectedEmbeddingDimensions)
     })
     if (needingEmbedding.length) {
-      const rows = needingEmbedding.map((message) => analysisByKey.get(keyFor(message.messageId, message.contentHash)))
-      const texts = rows.map((row) => [
-        `Intent: ${row.intent || "other"}`,
-        `Summary: ${row.summary || ""}`,
-        `Requested action: ${row.requestedAction || ""}`,
-        `Brand entities: ${(row.entities?.brands || []).join(", ")}`,
-        `Product entities: ${(row.entities?.products || []).join(", ")}`,
-        `Dates: ${(row.entities?.dates || []).join(", ")}`,
-      ].join("\n").slice(0, 3000))
-      const embeddings = await createVoyageEmbeddings(texts, "document", { userId: String(ownerId), operation: "inbox_metadata_embedding" })
-      for (let index = 0; index < rows.length; index += 1) {
-        const embedding = embeddings[index]
-        if (!embedding) continue
-        const row = rows[index]
-        const update = await AiEmailAnalysis.updateOne({
-          _id: row._id,
-          userId: ownerId,
-          contentHash: row.contentHash,
-        }, { $set: {
-          embedding: embedding.vector,
-          embeddingProvider: "voyage",
-          embeddingModel: embedding.model,
-          embeddingDimensions: embedding.dimensions,
-          embeddedAt: new Date(),
-        } })
-        embeddedCount += update.modifiedCount
-      }
+      const result = await processInboxEmbeddingRows(userId, needingEmbedding.map((message) => analysisByKey.get(keyFor(message.messageId, message.contentHash))))
+      embeddedCount += result.completed
+      embeddingFailedCount += result.failed
       analyses = await AiEmailAnalysis.find({
         userId: ownerId, analysisVersion: EMAIL_ANALYSIS_VERSION,
         messageId: { $in: messages.map((message) => message.messageId) },
@@ -3806,6 +3910,7 @@ async function loadOrAnalyzeEmailMetadata({
     credits,
     newAnalysisCount: insertedAnalysisCount,
     embeddedCount,
+    embeddingFailedCount,
     model: modelResult?.model || null,
     inputTokens: Number(modelResult?.inputTokens || 0),
     outputTokens: Number(modelResult?.outputTokens || 0),
@@ -3815,44 +3920,46 @@ async function loadOrAnalyzeEmailMetadata({
 }
 
 async function embedPendingEmailAnalyses(userId: string, eligibleSince: Date, limit = 40) {
-  if (!(await getInboxVectorIndexStatus()).ready) return 0
+  if (!(await getInboxVectorIndexStatus()).ready) return { completed: 0, failed: 0, attempted: 0 }
   const user: any = await getAiTeamUser(userId)
-  if (!user || !isActiveMaxCreatorPlan(user) || !(eligibleSince instanceof Date) || !Number.isFinite(eligibleSince.getTime())) return 0
+  if (!user || !isActiveMaxCreatorPlan(user) || !(eligibleSince instanceof Date) || !Number.isFinite(eligibleSince.getTime())) return { completed: 0, failed: 0, attempted: 0 }
   const ownerId = new mongoose.Types.ObjectId(userId)
   const model = getVoyageEmbeddingModel()
-  const eligibleMessages: any[] = await Message.find({
-    userId: ownerId, direction: "inbound", createdAt: { $gte: eligibleSince },
-  }).sort({ createdAt: 1, _id: 1 }).limit(Math.max(limit * 10, 100)).select({ _id: 1 }).lean()
-  if (!eligibleMessages.length) return 0
-  const rows: any[] = await AiEmailAnalysis.find({
+  const dimensions = getVoyageExpectedEmbeddingDimensions()
+  if (!dimensions) return { completed: 0, failed: 0, attempted: 0 }
+  const candidates: any[] = await AiEmailAnalysis.aggregate(buildPendingInboxEmbeddingPipeline({
     userId: ownerId,
+    eligibleSince,
     analysisVersion: EMAIL_ANALYSIS_VERSION,
-    messageId: { $in: eligibleMessages.map((message) => message._id) },
-    $or: [
-      { embedding: { $exists: false } },
-      { embeddingModel: { $ne: model } },
-    ],
-  }).sort({ analyzedAt: 1 }).limit(limit).select("intent summary requestedAction entities contentHash").lean()
-  if (!rows.length) return 0
-  const inputs = rows.map((row) => [
-    `Intent: ${row.intent || "other"}`,
-    `Summary: ${row.summary || ""}`,
-    `Requested action: ${row.requestedAction || ""}`,
-    `Brand entities: ${(row.entities?.brands || []).join(", ")}`,
-    `Product entities: ${(row.entities?.products || []).join(", ")}`,
-    `Dates: ${(row.entities?.dates || []).join(", ")}`,
-  ].join("\n").slice(0, 3000))
-  const embeddings = await createVoyageEmbeddings(inputs, "document", { userId, operation: "inbox_metadata_embedding" })
-  let saved = 0
-  for (let index = 0; index < rows.length; index += 1) {
-    const embedding = embeddings[index]
-    if (!embedding) continue
-    const result = await AiEmailAnalysis.updateOne({ _id: rows[index]._id, userId: ownerId, contentHash: rows[index].contentHash }, {
-      $set: { embedding: embedding.vector, embeddingProvider: "voyage", embeddingModel: embedding.model, embeddingDimensions: embedding.dimensions, embeddedAt: new Date() },
-    })
-    saved += result.modifiedCount
+    model,
+    dimensions,
+    limit,
+    messageCollection: Message.collection.name,
+  }) as any)
+  const result = await processInboxEmbeddingRows(userId, candidates)
+  return { completed: result.completed, failed: result.failed, attempted: result.attempted }
+}
+
+export async function getInboxEmbeddingMetrics(userId: string, settings: any, eligibleSince: Date | null) {
+  const dimensions = getVoyageExpectedEmbeddingDimensions()
+  if (settings?.inboxReadEnabled !== true || settings?.inboxEmbeddingEnabled !== true || !eligibleSince || !dimensions) {
+    return { pending: 0, completed: 0, failed: 0 }
   }
-  return saved
+  const ownerId = new mongoose.Types.ObjectId(userId)
+  const rows: any[] = await AiEmailAnalysis.aggregate(buildInboxEmbeddingMetricsPipeline({
+    userId: ownerId,
+    eligibleSince,
+    analysisVersion: EMAIL_ANALYSIS_VERSION,
+    model: getVoyageEmbeddingModel(),
+    dimensions,
+    messageCollection: Message.collection.name,
+  }) as any)
+  const counts = rows[0] || {}
+  return {
+    pending: Math.max(0, Number(counts.pending) || 0),
+    completed: Math.max(0, Number(counts.completed) || 0),
+    failed: Math.max(0, Number(counts.failed) || 0),
+  }
 }
 
 function escapeRegex(value: string) { return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") }
@@ -9084,7 +9191,9 @@ export async function runMaxInboxAutoIndexBatch({ user, settings }: { user: any;
   // Voyage embedding, even when there are no newly received messages.
   if (!batch.messages.length) {
     const embeddingStartedAt = Date.now()
-    const embeddedCount = vectorReady ? await embedPendingEmailAnalyses(userId, eligibleSince, 8) : 0
+    const embeddingBatch = vectorReady ? await embedPendingEmailAnalyses(userId, eligibleSince, 8) : { completed: 0, failed: 0, attempted: 0 }
+    const embeddedCount = embeddingBatch.completed
+    const embeddingFailedCount = embeddingBatch.failed
     const embeddingDurationMs = Math.max(0, Date.now() - embeddingStartedAt)
     await AiTeamSettings.updateOne({
       _id: settings._id,
@@ -9094,10 +9203,10 @@ export async function runMaxInboxAutoIndexBatch({ user, settings }: { user: any;
     }, { $set: {
       inboxAutoIndexCursorMessageId: batch.cursorMessageId,
       lastInboxAutoIndexAt: new Date(),
-      lastInboxAutoIndexError: null,
+      lastInboxAutoIndexError: embeddingFailedCount ? "voyage_embedding_retry_scheduled" : null,
       nextInboxAutoIndexAt: new Date(Date.now() + AUTO_INDEX_INTERVAL_MS),
     } })
-    if (!embeddedCount) {
+    if (!embeddedCount && !embeddingFailedCount) {
       return { execution: null, messagesScanned: batch.scannedCount, indexedCount: 0, embeddedCount: 0, hasMore: batch.hasMore }
     }
 
@@ -9105,16 +9214,17 @@ export async function runMaxInboxAutoIndexBatch({ user, settings }: { user: any;
     execution.intent = "max_inbox_auto_index"
     execution.requestSummary = "Retry pending Max inbox metadata embeddings."
     execution.steps.push({
-      agentId: "inbox-operations-manager", agentName: "Inbox Workflow Service", kind: "tool", toolName: "create_inbox_metadata_embeddings", status: "succeeded",
+      agentId: "inbox-operations-manager", agentName: "Inbox Workflow Service", kind: "tool", toolName: "create_inbox_metadata_embeddings", status: embeddingFailedCount ? "failed" : "succeeded",
       promptSummary: "Create Voyage embeddings from already-saved derived metadata; no email body is sent or re-analyzed.",
-      outputSummary: `Added ${embeddedCount} pending embeddings for this account.`, durationMs: embeddingDurationMs,
+      outputSummary: `Added ${embeddedCount} embeddings; ${embeddingFailedCount} failed and remain queued for retry.`, durationMs: embeddingDurationMs,
     })
-    execution.status = "succeeded"
-    execution.resultSummary = `Added ${embeddedCount} pending inbox metadata embeddings; no messages were re-analyzed.`
+    execution.status = embeddingFailedCount ? "partial" : "succeeded"
+    execution.errorCode = embeddingFailedCount ? "voyage_embedding_retry_scheduled" : null
+    execution.resultSummary = `Added ${embeddedCount} inbox metadata embeddings; ${embeddingFailedCount} remain queued for retry. No messages were re-analyzed.`
     execution.completedAt = new Date()
     execution.durationMs = execution.completedAt.getTime() - startedAt
     await execution.save()
-    return { execution, messagesScanned: batch.scannedCount, indexedCount: 0, embeddedCount, hasMore: batch.hasMore }
+    return { execution, messagesScanned: batch.scannedCount, indexedCount: 0, embeddedCount, embeddingFailedCount, hasMore: batch.hasMore }
   }
 
   const execution: any = await createAutomationExecution(user, "max-inbox-auto-index")
@@ -9140,11 +9250,14 @@ export async function runMaxInboxAutoIndexBatch({ user, settings }: { user: any;
       })
     }
 
-    const embeddedCount = vectorReady ? await embedPendingEmailAnalyses(userId, eligibleSince, 8) : 0
+    const embeddingBatch = vectorReady ? await embedPendingEmailAnalyses(userId, eligibleSince, 8) : { completed: 0, failed: 0, attempted: 0 }
+    const embeddedCount = embeddingBatch.completed
+    const embeddingFailedCount = embeddingBatch.failed
     const indexedCount = Number(analysisResult?.newAnalysisCount || 0)
 
-    execution.status = "succeeded"
-    execution.resultSummary = `Indexed ${indexedCount} new messages and added ${embeddedCount} embeddings; processed a maximum of eight messages in this batch.`
+    execution.status = embeddingFailedCount ? "partial" : "succeeded"
+    execution.errorCode = embeddingFailedCount ? "voyage_embedding_retry_scheduled" : null
+    execution.resultSummary = `Indexed ${indexedCount} new messages and added ${embeddedCount} embeddings; ${embeddingFailedCount} remain queued for retry. Processed a maximum of eight messages in this batch.`
     execution.completedAt = new Date()
     execution.durationMs = execution.completedAt.getTime() - startedAt
     await execution.save()
@@ -9158,12 +9271,12 @@ export async function runMaxInboxAutoIndexBatch({ user, settings }: { user: any;
       $set: {
         inboxAutoIndexCursorMessageId: batch.cursorMessageId,
         lastInboxAutoIndexAt: new Date(),
-        lastInboxAutoIndexError: null,
+        lastInboxAutoIndexError: embeddingFailedCount ? "voyage_embedding_retry_scheduled" : null,
         nextInboxAutoIndexAt: new Date(Date.now() + AUTO_INDEX_INTERVAL_MS),
       },
       $inc: { inboxAutoIndexIndexedCount: indexedCount },
     })
-    return { execution, messagesScanned: batch.scannedCount, indexedCount, embeddedCount, hasMore: batch.hasMore }
+    return { execution, messagesScanned: batch.scannedCount, indexedCount, embeddedCount, embeddingFailedCount, hasMore: batch.hasMore }
   } catch (error: any) {
     execution.status = "failed"
     execution.errorCode = String(error?.code || "max_inbox_index_failed").slice(0, 100)
