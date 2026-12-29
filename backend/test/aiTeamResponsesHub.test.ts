@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { evaluateResponsesHubAnswer, runResponsesHub, sanitizeResponsesApiError, summarizeResponsesHubConversation, summarizeCapabilityArguments } from "../src/services/aiTeamResponsesHub.js"
+import { evaluateResponsesHubAnswer, groundResponsesHubAnswer, runResponsesHub, sanitizeAiHubException, sanitizeResponsesApiError, summarizeResponsesHubConversation, summarizeCapabilityArguments } from "../src/services/aiTeamResponsesHub.js"
 
 test("native tool search loads a deferred tool before its function call", async () => {
   const requests: any[] = []
@@ -210,6 +210,87 @@ test("a workflow waiting for creator input stops additional tool execution", asy
   })) })
   assert.equal(result.text, "I need your confirmation before sending.")
   assert.equal(executions, 1)
+})
+
+test("a repeated capability call without new registered inputs reuses the successful receipt", async () => {
+  let executions = 0
+  let requestCount = 0
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body || "{}"))
+    requestCount += 1
+    if (requestCount === 1) return new Response(JSON.stringify({ output: [
+      { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: "draft" }] },
+      { type: "function_call", name: "draft", call_id: "draft-1", arguments: JSON.stringify({ brandIds: ["brand-a", "brand-b"], sourceResultReference: "result-1" }) },
+    ] }), { status: 200 })
+    if (requestCount === 2) return new Response(JSON.stringify({ output: [
+      { type: "function_call", name: "draft", call_id: "draft-2", arguments: JSON.stringify({ brandIds: [], sourceResultReference: "" }) },
+    ] }), { status: 200 })
+    assert.equal(body.tool_choice, "none")
+    return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "Two drafts are saved." }] }] }), { status: 200 })
+  }
+  const result = await runResponsesHub({ prompt: "Draft for both selected brands", apiKey: "test-key", fetchImpl, tools: [{
+    name: "draft", domain: "outreach", description: "Create drafts", permission: "brand_pitch_draft", deferred: true,
+    operationInputKeys: ["brandIds"],
+    parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
+    execute: async () => { executions += 1; return { ok: true, disposition: "completed", evidenceSteps: [{ toolName: "save_email_draft", status: "succeeded" }], text: "Two drafts are saved." } },
+  }] })
+  assert.equal(executions, 1)
+  assert.equal(result.toolCalls, 1)
+  assert.equal(result.toolResults.length, 1)
+  assert.equal(result.text, "Two drafts are saved.")
+})
+
+test("a capability can run again when the model supplies a new registered target", async () => {
+  const executed: string[][] = []
+  let requestCount = 0
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body || "{}"))
+    requestCount += 1
+    if (requestCount === 1) return new Response(JSON.stringify({ output: [
+      { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: "draft" }] },
+      { type: "function_call", name: "draft", call_id: "draft-a", arguments: JSON.stringify({ brandIds: ["brand-a"] }) },
+    ] }), { status: 200 })
+    if (requestCount === 2) return new Response(JSON.stringify({ output: [
+      { type: "function_call", name: "draft", call_id: "draft-b", arguments: JSON.stringify({ brandIds: ["brand-b"] }) },
+    ] }), { status: 200 })
+    assert.equal(body.tool_choice, "auto")
+    return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "Both requested drafts are saved." }] }] }), { status: 200 })
+  }
+  const result = await runResponsesHub({ prompt: "Draft for each selected brand", apiKey: "test-key", fetchImpl, tools: [{
+    name: "draft", domain: "outreach", description: "Create drafts", permission: "brand_pitch_draft", deferred: true,
+    operationInputKeys: ["brandIds"],
+    parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
+    execute: async (args) => {
+      const ids = args.brandIds as string[]
+      executed.push(ids)
+      return { ok: true, disposition: "completed", evidenceSteps: [{ toolName: "save_email_draft", status: "succeeded" }], text: `Saved ${ids[0]}.` }
+    },
+  }] })
+  assert.deepEqual(executed, [["brand-a"], ["brand-b"]])
+  assert.equal(result.toolCalls, 2)
+  assert.equal(result.toolResults.length, 2)
+})
+
+test("structured brand responses preserve result order and exclude model-invented entities", () => {
+  const result = groundResponsesHubAnswer("Logitech, Samsung, and Anker are my picks.", [{ result: {
+    ok: true, disposition: "completed", text: "Encontrei 3 marcas elegíveis.",
+    metadata: { kind: "brand_search_results", brands: [{ name: "The Kript" }, { name: "Frontier Airlines" }, { name: "Casely" }] },
+  } }])
+  assert.equal(result, "Encontrei 3 marcas elegíveis.\n\n1. The Kript\n2. Frontier Airlines\n3. Casely")
+})
+
+test("partial failures keep the successful structured result as the user-facing outcome", () => {
+  const result = groundResponsesHubAnswer("Nothing was completed.", [
+    { result: { ok: true, disposition: "completed", text: "Salvei dois rascunhos sem enviar emails.", metadata: { kind: "email_draft_created", batch: true, drafts: [{ brandName: "First Brand" }, { brandName: "Second Brand" }] } } },
+    { result: { ok: true, disposition: "failed", errorCode: "workflow_completion_evidence_missing", text: "Select a brand." } },
+  ])
+  assert.equal(result, "Salvei dois rascunhos sem enviar emails.\n\n1. First Brand\n2. Second Brand")
+})
+
+test("sanitized exception details remove identifiers, addresses, and URLs", () => {
+  assert.deepEqual(sanitizeAiHubException(Object.assign(new Error("Rejected user@sample.test https://private.test/task_1234567890"), { code: "bad_payload", param: "input" })), {
+    type: "Error", code: "bad_payload", param: "input", message: "Rejected [email redacted] [url redacted]",
+  })
 })
 
 test("Hub model output is sanitized while the controller receipt keeps original creator metadata", async () => {

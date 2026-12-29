@@ -3,7 +3,7 @@ import { type AiTeamToolResult, type AiTeamTypedTool } from "./aiTeamAgentLoop.j
 import { resolveAiTeamRegisteredOutcome, runAiTeamRegisteredDomainHandler, runAiTeamRegisteredWorkflow } from "./aiTeamWorkflowEngine.js"
 import { getAiTeamWorkflowDefinition, getAiTeamWorkflowForManagerAction, listAiTeamCapabilityDefinitions, listAiTeamWorkflowDefinitions } from "./aiTeamWorkflowRegistry.js"
 import { createHash } from "node:crypto"
-import { resolveAiTeamConversationResult, summarizeAiTeamResultCollections } from "./aiTeamConversationResultResolver.js"
+import { preserveAiTeamResultReferenceOrder, resolveAiTeamConversationResult, summarizeAiTeamResultCollections } from "./aiTeamConversationResultResolver.js"
 import { User, hasFollowups, hasOpenedNoReply, hasPlanFeature, hasProContacts, normalizePlan } from "../models/user.js"
 import { Conversation } from "../models/conversation.js"
 import { Message } from "../models/message.js"
@@ -55,7 +55,7 @@ import { scopeAiTeamConversationToTask } from "./aiTeamTaskScope.js"
 import { getBrandIntelligenceRows } from "./brandIntelligence.js"
 import { applyHubConversationalPolicy, buildHubQueryRecoveryPrompt, presentHubQueryRecoveryUnavailable, type HubTurnIntent } from "./aiTeamConversationPolicy.js"
 import { classifyAiTeamDomainOutcome } from "./aiTeamAgentLoop.js"
-import { evaluateResponsesHubAnswer, runResponsesHub, summarizeResponsesHubConversation, type HubDiscoveredTool } from "./aiTeamResponsesHub.js"
+import { evaluateResponsesHubAnswer, groundResponsesHubAnswer, runResponsesHub, sanitizeAiHubException, summarizeResponsesHubConversation, type HubDiscoveredTool } from "./aiTeamResponsesHub.js"
 
 export { isActiveMaxCreatorPlan, isActiveMaxInboxPlan, isCreatorWorkspaceAccount } from "./creatorPlanEntitlement.js"
 
@@ -175,6 +175,20 @@ export function mergeRegisteredCapabilityReceipts(execution: any, toolResults: A
       if (!exists) execution.steps.push({ agentId: "registered-handler", agentName: "Registered Handler Receipt", kind: receipt.kind, toolName: receipt.toolName, status: "succeeded", promptSummary: "Structured receipt returned by the registered capability handler.", outputSummary: "Validated handler evidence; no arguments or user content recorded.", durationMs: 0 })
     }
   }
+}
+
+export function reconcileHubCapabilityReceipts(execution: any, toolResults: Array<{ name: string; result?: any }>, followupFailure?: unknown) {
+  const routeResults = toolResults.filter((item) => item.name.startsWith("hub_capability_") || item.name.startsWith("hub_route_")).map((item) => item.result)
+  const hasCompletedReceipt = routeResults.some((result: any) => result?.ok !== false && result?.disposition === "completed")
+  const hasLaterFailure = Boolean(followupFailure) || routeResults.some((result: any) => result?.ok === false || ["failed", "blocked"].includes(String(result?.disposition || "")))
+  if (!hasCompletedReceipt || !hasLaterFailure) return false
+  const failedResult = [...routeResults].reverse().find((result: any) => result?.ok === false || ["failed", "blocked"].includes(String(result?.disposition || "")))
+  execution.status = "partial"
+  execution.errorCode = String(failedResult?.errorCode || "hub_followup_failed").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 100)
+  execution.failureStage = "hub_capability_followup"
+  execution.failureDetails = (followupFailure && typeof followupFailure === "object" ? followupFailure : execution.failureDetails) || null
+  execution.resultSummary = "One or more capability operations completed before a later Hub step failed; completed receipts were preserved."
+  return true
 }
 type HubTaskMemory = {
   taskId?: string | null
@@ -1498,13 +1512,14 @@ function addModelUsage(execution: any, result: { model: string; inputTokens: num
     execution.estimatedCostUsd = Number(execution.estimatedCostUsd || 0) + result.estimatedCostUsd
   }
   if (result.requestedModel) {
+    execution.modelCallCount = Number(execution.modelCallCount || 0) + 1
     execution.modelCalls = [...(execution.modelCalls || []), {
-      callIndex: (execution.modelCalls || []).length + 1, model: result.requestedModel,
+      callIndex: execution.modelCallCount, model: result.requestedModel,
       reasoningEffort: result.reasoningEffort || null, inputTokens: result.inputTokens, outputTokens: result.outputTokens,
       cachedInputTokens: result.cachedInputTokens || 0, cacheWriteTokens: result.cacheWriteTokens || 0,
       estimatedCostUsd: result.estimatedCostUsd,
       durationMs: Math.max(0, Number(result.durationMs || 0)), status: "succeeded", stage: String(execution.intent || execution.routedAction || "specialist").slice(0, 80),
-    }].slice(-16)
+    }]
   }
 }
 
@@ -1526,14 +1541,15 @@ function recordHubModelCall(execution: any, event: {
   const cachedInputTokens = Math.max(0, Number(event.cachedInputTokens) || 0)
   const cacheWriteTokens = Math.max(0, Number(event.cacheWriteTokens) || 0)
   const estimatedCostUsd = estimateAiModelCostUsd(event.model, inputTokens, outputTokens, { cachedInputTokens, cacheWriteTokens })
-  const callIndex = (execution.modelCalls || []).length + 1
+  execution.modelCallCount = Number(execution.modelCallCount || 0) + 1
+  const callIndex = execution.modelCallCount
   execution.model = event.model || execution.model
   execution.inputTokens = Number(execution.inputTokens || 0) + inputTokens
   execution.outputTokens = Number(execution.outputTokens || 0) + outputTokens
   if (estimatedCostUsd != null) execution.estimatedCostUsd = Number(execution.estimatedCostUsd || 0) + estimatedCostUsd
   execution.modelCalls = [...(execution.modelCalls || []), {
     ...event, callIndex, stage, cachedInputTokens, cacheWriteTokens, estimatedCostUsd,
-  }].slice(-16)
+  }]
   return callIndex
 }
 
@@ -3212,7 +3228,8 @@ async function findSelectedBrands({ prompt, requestedNames = [], selectedIds = [
   const brands: any[] = await Brand.find({ $and: [creatorVisibleBrandFilter(), { _id: { $in: ids } }] })
     .select({ name: 1, nameLower: 1, description: 1, tags: 1, emailList: 1, stats: 1, "aiContext.summary": 1, "aiContext.recentItems": 1, "aiContext.sources": 1, "aiContext.source": 1, "aiContext.researchVersion": 1, "aiContext.descriptionNeedsReview": 1 })
     .lean()
-  return brands.map((brand) => ({ ...brand, emailList: filterActiveHunterContacts(brand.emailList || []) }))
+  const ordered = preserveAiTeamResultReferenceOrder(ids, brands, (brand: any) => String(brand._id))
+  return ordered.map((brand: any) => ({ ...brand, emailList: filterActiveHunterContacts(brand.emailList || []) }))
 }
 
 function setPendingActionStatus(conversation: any, actionId: string, status: string) {
@@ -3982,7 +3999,7 @@ type ResponsesHubTurnDependencies = {
   modelOverride?: string
   reasoningEffortOverride?: string
   onModelCall?: (event: { callIndex: number; model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: { type: string | null; code: string | null; param: string | null; message: string | null } }) => void
-  onCapabilityEvent?: (event: { capability: string; action?: string; workflowId?: string | null; status: "started" | "succeeded" | "failed"; durationMs?: number; evidenceToolNames?: string[]; argumentSummary?: Record<string, unknown> }) => void
+  onCapabilityEvent?: (event: { capability: string; action?: string; workflowId?: string | null; status: "started" | "succeeded" | "failed"; durationMs?: number; evidenceToolNames?: string[]; argumentSummary?: Record<string, unknown>; errorDetails?: { type: string | null; code: string | null; param: string | null; message: string | null } }) => void
   onToolDiscovery?: (event: { callIndex: number; toolNames: string[] }) => void
   executeRoute?: (action: ManagerAction, args: Record<string, unknown>, workflowId: string | null) => Promise<unknown>
 }
@@ -4086,6 +4103,7 @@ function responsesHubTools(input: {
     return {
       name: `hub_route_${action}`,
       workflowId: workflow?.id || null,
+      operationInputKeys: workflow?.inputs || [],
       domain: (workflow?.domain.includes("brand") ? "brands" : workflow?.domain === "inbox" ? "inbox"
         : workflow?.domain === "account" || workflow?.domain === "creator_profile" ? "creator_profile"
           : workflow?.domain === "templates" ? "templates" : workflow?.domain === "workflows" ? "tasks" : "account") as HubDiscoveredTool["domain"],
@@ -4596,6 +4614,7 @@ async function createResponsesManagerRoute(input: {
   const fullInstructions = HUB_SYSTEM_PROMPT
   const contextMetrics = { ...measureHubContext(context, tools, fullInstructions), systemPromptVersion: HUB_SYSTEM_PROMPT_VERSION }
   let response: Awaited<ReturnType<typeof runResponsesHub>>
+  let followupFailure: ReturnType<typeof sanitizeAiHubException> | null = null
   try {
     response = await runResponsesHub({
       prompt: context,
@@ -4613,9 +4632,14 @@ async function createResponsesManagerRoute(input: {
     })
   } catch (error: any) {
     const state = error?.hubState
-    const lastRoute = Array.isArray(state?.toolResults) ? [...state.toolResults].reverse().find((item: any) => item?.action) : null
+    const routes = Array.isArray(state?.toolResults) ? [...state.toolResults].filter((item: any) => item?.action) : []
+    const lastRoute = [...routes].reverse().find((item: any) => item?.result?.ok !== false && !["failed", "blocked", "cancelled"].includes(String(item?.result?.disposition || ""))) || routes[routes.length - 1]
     if (!lastRoute) throw error
     const receipt = lastRoute.result && typeof lastRoute.result === "object" ? lastRoute.result : {}
+    if (routes.some((item: any) => item?.result?.ok !== false && item?.result?.disposition === "completed")) {
+      followupFailure = sanitizeAiHubException(error) || null
+      input.onCapabilityEvent?.({ capability: "hub_followup", status: "failed", errorDetails: followupFailure || undefined })
+    }
     // The workflow may already have written a draft or sent an email. Keep its
     // receipt and token usage if the following model turn cannot be finalized.
     response = {
@@ -4661,7 +4685,7 @@ async function createResponsesManagerRoute(input: {
     actionArgsJson: JSON.stringify(selectedArgs),
     hubTaskMemoryJson: selectedArgs.hubTaskMemoryJson || "{}",
     creatorMemoryUpdatesJson: selectedArgs.creatorMemoryUpdatesJson || "[]",
-    response: response.text,
+    response: groundResponsesHubAnswer(response.text, response.toolResults),
     responseLanguage: selectedArgs.responseLanguage === "pt" ? "pt" : "en",
     routeConfidence: selected ? "high" : "medium",
   }
@@ -4676,6 +4700,7 @@ async function createResponsesManagerRoute(input: {
     providerRetryAttempts: 0,
     credits,
     responsesHubResults: response.toolResults,
+    followupFailure,
     contextMetrics,
   }
 }
@@ -6404,10 +6429,14 @@ export async function recommendBrandsForCreator({ user, profile, searchTerms: re
   const findBrands = dependencies.findBrands || findBrandsForCreator
   const getIntelligenceRows = dependencies.getBrandIntelligenceRows || getBrandIntelligenceRows
   const creatorProfile = profile || user?.creatorProfile || {}
-  const searchTerms = [...new Set([
-    ...[creatorProfile.niche, creatorProfile.bio, creatorProfile.contentStyle].filter(Boolean).map((value) => String(value).slice(0, 600)),
-    ...requestedSearchTerms.map((value) => String(value || "").trim().slice(0, 600)).filter(Boolean),
-  ])].slice(0, 8)
+  const explicitSearchTerms = [...new Set(requestedSearchTerms.map((value) => String(value || "").trim().slice(0, 600)).filter(Boolean))].slice(0, 8)
+  // Explicit criteria define the candidate set. Combining them with a full
+  // profile bio/content style lets generic words from those fields outrank
+  // the request (and can make unrelated records look like category matches).
+  // Profile signals are used only when the user supplied no criteria.
+  const profileSearchTerms = explicitSearchTerms.length ? [] : [creatorProfile.niche, creatorProfile.contentStyle, creatorProfile.bio]
+    .filter(Boolean).map((value) => String(value).slice(0, 600))
+  const searchTerms = [...new Set([...profileSearchTerms, ...explicitSearchTerms])].slice(0, 8)
   const categories = [...new Set(brandCategories.map((value) => String(value || "").trim()).filter(Boolean))].slice(0, 8)
   const byId = new Map<string, any>()
   if (categories.length) {
@@ -8124,7 +8153,7 @@ export async function executeCreatorManagerRequest({
       onCapabilityEvent: (event) => {
         const capabilityEvents = [...(execution.capabilityEvents || []), { ...event, at: new Date() }].slice(-32)
         execution.capabilityEvents = capabilityEvents
-        console.info(JSON.stringify({ event: `ai_hub_capability_${event.status}`, executionId: String(execution._id || ""), conversationId: String(conversation?._id || ""), taskId: String(execution.workflowTaskId || conversation?.activeWorkflow?.taskId || "") || null, ...runtimeIdentity, capability: event.capability, action: event.action || null, workflowId: event.workflowId || null, durationMs: event.durationMs ?? null, evidenceToolNames: event.evidenceToolNames || [], argumentSummary: event.argumentSummary || null }))
+        console.info(JSON.stringify({ event: `ai_hub_capability_${event.status}`, executionId: String(execution._id || ""), conversationId: String(conversation?._id || ""), taskId: String(execution.workflowTaskId || conversation?.activeWorkflow?.taskId || "") || null, ...runtimeIdentity, capability: event.capability, action: event.action || null, workflowId: event.workflowId || null, durationMs: event.durationMs ?? null, evidenceToolNames: event.evidenceToolNames || [], argumentSummary: event.argumentSummary || null, errorDetails: event.errorDetails || null }))
       },
       onToolDiscovery: (event) => {
         const toolDiscoveryEvents = [...(execution.toolDiscoveryEvents || []), { ...event, at: new Date() }].slice(-32)
@@ -8206,6 +8235,7 @@ export async function executeCreatorManagerRequest({
         const creatorResult = {
           ok: true, action: routed.action, workflowId: receiptWorkflowId || workflowId, disposition,
           text: String(inner.text || "").slice(0, 6000),
+          ...(inner.errorCode ? { errorCode: String(inner.errorCode).replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 100) } : {}),
           metadata: { ...(receiptMetadata || {}), ...(receiptWorkflowId ? { workflowId: receiptWorkflowId } : {}) },
           evidenceSteps,
           stopLoop: irreversibleDispatch || ["awaiting_input", "awaiting_confirmation", "blocked", "failed", "cancelled"].includes(disposition),
@@ -8214,6 +8244,7 @@ export async function executeCreatorManagerRequest({
       },
     })
   } catch (error: any) {
+    execution.failureDetails = sanitizeAiHubException(error) || null
     execution.steps.push({
       ...baseStep, status: "failed", model: effectiveManagerModel || getAiAgentModelConfig("general-manager").model,
       outputSummary: error?.code === "ai_output_limit_reached"
@@ -8241,6 +8272,7 @@ export async function executeCreatorManagerRequest({
     const toolResults = (managerPlanResult as any).responsesHubResults as Array<{ name: string; result: any }>
     const lastRoute = [...toolResults].reverse().find((item) => item.name.startsWith("hub_capability_") || item.name.startsWith("hub_route_"))
     const toolResult = lastRoute?.result && typeof lastRoute.result === "object" ? lastRoute.result : null
+    const followupFailure = (managerPlanResult as any).followupFailure
     execution.routedAction = plan.action
     execution.intent = plan.action
     execution.workflowTaskDecision = plan.workflowTaskDecision
@@ -8251,6 +8283,7 @@ export async function executeCreatorManagerRequest({
     // The nested handler can return a structured result across an adapter
     // boundary. Merge only actual successful receipts, never route selection.
     mergeRegisteredCapabilityReceipts(execution, toolResults)
+    reconcileHubCapabilityReceipts(execution, toolResults, followupFailure)
     execution.creditsCharged = Number(execution.creditsCharged || 0) + Number(managerPlanResult.creditsCharged || 0)
     if (execution.status === "running") execution.status = "succeeded"
     execution.resultSummary = String(execution.resultSummary || toolResult?.text || "The Hub completed its registered workflow loop.").slice(0, 500)
@@ -8258,7 +8291,7 @@ export async function executeCreatorManagerRequest({
     execution.durationMs = Date.now() - startedAt.getTime()
     await execution.save()
     return {
-      text: String(plan.response || toolResult?.text || "").trim(),
+      text: groundResponsesHubAnswer(String(plan.response || toolResult?.text || "").trim(), toolResults),
       execution,
       credits: managerPlanResult.credits,
       metadata: toolResult?.metadata ?? null,

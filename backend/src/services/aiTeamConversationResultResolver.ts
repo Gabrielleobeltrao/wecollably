@@ -45,6 +45,14 @@ function entityId(value: unknown): string {
   return ""
 }
 
+/** Database `$in` queries do not preserve the creator/model-selected order.
+ * Reapply the validated resolver ID order before a downstream handler builds
+ * a visible list or an ordered batch. */
+export function preserveAiTeamResultReferenceOrder<T>(orderedIds: readonly string[], rows: readonly T[], getId: (row: T) => string) {
+  const byId = new Map(rows.map((row) => [String(getId(row)), row]))
+  return [...new Set(orderedIds.map(String))].flatMap((id) => byId.has(id) ? [byId.get(id)!] : [])
+}
+
 function validSelection(selection: AiTeamResultSelection): boolean {
   if (!selection || !["result", "all", "indexes", "ids"].includes(selection.mode)) return false
   if (selection.mode === "result") return !selection.collection && !(selection.indexes?.length) && !(selection.ids?.length)
