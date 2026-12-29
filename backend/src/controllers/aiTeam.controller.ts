@@ -24,7 +24,7 @@ import { buildAiTeamRegisteredChecklist, resolveAiTeamRegisteredOutcome } from "
 import { getAiTeamWorkflowDefinition } from "../services/aiTeamWorkflowRegistry.js"
 import { getAiTeamWorkflowForManagerAction } from "../services/aiTeamWorkflowRegistry.js"
 import { getAiCreditsStatus } from "../services/aiCredits.js"
-import { isVoyageConfigured, isVoyageVectorSearchConfigured } from "../services/voyageEmbeddings.js"
+import { getVoyageExpectedEmbeddingDimensions, getVoyageVectorIndexName, inspectAtlasVectorIndex, isVoyageConfigured } from "../services/voyageEmbeddings.js"
 import { AiProviderUsage } from "../models/aiProviderUsage.js"
 import { recordAiProviderUsage } from "../services/aiProviderUsage.js"
 import { invalidateInboxSummary } from "../services/inboxSummary.js"
@@ -320,6 +320,12 @@ export async function getCreatorManagerSettings(req: Request, res: Response) {
     ? await ensureMaxInboxAutoIndexSettings(userId, user)
     : initialSettings
   const indexedCount = await AiEmailAnalysis.countDocuments({ userId: new mongoose.Types.ObjectId(userId) })
+  const vectorIndexStatus = await inspectAtlasVectorIndex({
+    collection: AiEmailAnalysis.collection,
+    indexName: getVoyageVectorIndexName(),
+    vectorPath: "embedding",
+    expectedDimensions: getVoyageExpectedEmbeddingDimensions(),
+  })
   const assignmentSettings = canAutoIndexInbox && isCreatorAccount
     ? settings
     : { ...settings, inboxAutoIndexEnabled: false, autoCategorizeEnabled: false }
@@ -371,7 +377,8 @@ export async function getCreatorManagerSettings(req: Request, res: Response) {
     canAutoIndexInbox,
     inboxAutoIndexPaused: settings?.inboxAutoIndexUserDisabled === true || !canAutoIndexInbox,
     voyageConfigured: isVoyageConfigured(),
-    voyageVectorSearchConfigured: isVoyageVectorSearchConfigured(),
+    voyageVectorSearchConfigured: vectorIndexStatus.ready,
+    voyageVectorSearchReason: vectorIndexStatus.reason,
     credits: getAiCreditsStatus(user),
     assignments: assignments.filter((row: any) => isCreatorVisibleAssignment(String(row.automationId || ""))).map(serializeAiTeamAssignment),
     modelsByAgent: AI_AGENT_MODEL_CONFIG,
@@ -719,7 +726,13 @@ export async function updateCreatorManagerSettings(req: Request, res: Response) 
   if (autoCategorizeEnabled || inboxReplyWorkflowEnabled || brandOpportunityWorkflowEnabled || outreachFollowupWorkflowEnabled) {
     void wakeAiInboxCategorizationQueue(userId).catch((error) => console.warn("[ai-team] inbox categorization queue wake failed:", String(error?.code || "queue_wake_failed").slice(0, 100)))
   }
-  return res.json({ ok: true, settings, assignments: assignments.filter((row: any) => isCreatorVisibleAssignment(String(row.automationId || ""))).map(serializeAiTeamAssignment), canAutoIndexInbox: activeMaxPlan, inboxAutoIndexPaused: inboxAutoIndexUserDisabled || !activeMaxPlan, voyageConfigured: isVoyageConfigured(), voyageVectorSearchConfigured: isVoyageVectorSearchConfigured(), credits: getAiCreditsStatus(user) })
+  const vectorIndexStatus = await inspectAtlasVectorIndex({
+    collection: AiEmailAnalysis.collection,
+    indexName: getVoyageVectorIndexName(),
+    vectorPath: "embedding",
+    expectedDimensions: getVoyageExpectedEmbeddingDimensions(),
+  })
+  return res.json({ ok: true, settings, assignments: assignments.filter((row: any) => isCreatorVisibleAssignment(String(row.automationId || ""))).map(serializeAiTeamAssignment), canAutoIndexInbox: activeMaxPlan, inboxAutoIndexPaused: inboxAutoIndexUserDisabled || !activeMaxPlan, voyageConfigured: isVoyageConfigured(), voyageVectorSearchConfigured: vectorIndexStatus.ready, voyageVectorSearchReason: vectorIndexStatus.reason, credits: getAiCreditsStatus(user) })
 }
 
 /** Return the durable, account-scoped automation assignments for this Max Creator. */

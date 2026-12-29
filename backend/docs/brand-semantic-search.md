@@ -8,9 +8,9 @@ Brand enrichment uses the `brand-enrichment-specialist` model configured in `aiT
 - `BRAND_AI_CONTEXT_TTL_DAYS` controls the brand research cache (default: 60).
 - `BRAND_RESEARCH_RECENCY_MONTHS` controls which exact event dates can be retained as current (default: 6).
 - `VOYAGE_API_KEY` enables brand research embeddings. `VOYAGE_EMBEDDING_MODEL` defaults to `voyage-4-lite`.
-- `VOYAGE_BRAND_VECTOR_SEARCH_ENABLED=true` enables Atlas retrieval. `VOYAGE_BRAND_VECTOR_INDEX` defaults to `brand_ai_context_vector`.
+- `VOYAGE_BRAND_VECTOR_INDEX` optionally names the Atlas index; it defaults to `brand_ai_context_vector`. Search checks that the index is queryable, indexes `aiContext.embedding`, and uses the configured model's compatible dimensions and stored embeddings. No activation flag is required.
 
-Without Voyage or the Atlas index, brand discovery falls back to matching the creator's explicit search terms against brand text. It does not infer creator-brand fit from a short profile. Refresh a brand's sourced research in Admin → Manage Brands to populate its reusable research record and embedding.
+Without Voyage, a queryable Atlas index, or compatible stored embeddings, brand discovery falls back to matching the creator's explicit search terms against brand text. The fallback reason is retained for diagnostics. It does not infer creator-brand fit from a short profile. Refresh a brand's sourced research in Admin → Manage Brands to populate its reusable research record and embedding.
 
 ## Atlas Vector Search index
 

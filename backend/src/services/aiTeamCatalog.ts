@@ -782,7 +782,7 @@ export const AI_TEAM_AUTOMATIONS = [
     id: "brand-context-refresh", name: "Sourced brand context refresh", trigger: "Admin selects Refresh from web; a stale context is refreshed when a brand context is next requested",
     description: "Brand Enrichment Specialist performs a live web search, stores stable positioning separately from the directory description, filters recent events by exact source-backed dates, and updates the optional semantic index. If research fails, prior context and the directory description remain untouched.",
     sequence: ["Load one brand's name and categories", "Search live public web sources for stable brand context and dated events", "Accept a recent event only when its exact event date is within the configured window and its URL is one of the returned sources", "Build an optional Voyage embedding from the saved brand knowledge", "Save research metadata without overwriting the directory description"],
-    requiredSettings: ["OPENAI_API_KEY", "BRAND_AI_CONTEXT_TTL_DAYS", "BRAND_RESEARCH_RECENCY_MONTHS (optional; defaults to six)", "VOYAGE_API_KEY for embeddings", "VOYAGE_BRAND_VECTOR_SEARCH_ENABLED and Atlas index for semantic retrieval"], availability: "Active",
+    requiredSettings: ["OPENAI_API_KEY", "BRAND_AI_CONTEXT_TTL_DAYS", "BRAND_RESEARCH_RECENCY_MONTHS (optional; defaults to six)", "VOYAGE_API_KEY for embeddings", "Atlas Vector Search index `brand_ai_context_vector` (detected automatically)"], availability: "Active",
   },
   {
     id: "max-inbox-auto-index", name: "Prepare inbox search", trigger: "Admin-managed; runs for eligible Max accounts every five minutes",

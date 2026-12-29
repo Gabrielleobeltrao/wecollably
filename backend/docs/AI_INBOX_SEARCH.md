@@ -2,7 +2,7 @@
 
 Inbox analysis is private to one creator account. The Manager saves a versioned record for each analyzed inbound message in the `aiemailanalyses` collection. It stores the message and conversation IDs, a content hash, intent, a short summary, category suggestion, urgency, sentiment, entities, and model/version metadata. It does not store the raw email body in this collection.
 
-## Optional Voyage AI setup
+## Voyage AI setup
 
 Voyage is only used for semantic embeddings. Text search remains available without Voyage or Atlas Vector Search.
 
@@ -13,7 +13,6 @@ Voyage is only used for semantic embeddings. Text search remains available witho
    VOYAGE_API_KEY=your_server_side_key
    VOYAGE_EMBEDDING_MODEL=voyage-4-lite
    VOYAGE_VECTOR_INDEX=ai_email_analysis_vector
-   VOYAGE_VECTOR_SEARCH_ENABLED=false
    ```
 
 3. In Atlas, create a Vector Search index on database collection `aiemailanalyses`, named exactly as `VOYAGE_VECTOR_INDEX`. Use the following definition for the default `voyage-4-lite` model:
@@ -35,8 +34,8 @@ Voyage is only used for semantic embeddings. Text search remains available witho
    }
    ```
 
-4. Wait until the Atlas index is ready. Then set `VOYAGE_VECTOR_SEARCH_ENABLED=true` and restart the backend.
-5. Active Creator accounts on Max have automatic inbox indexing enabled by default when the feature is first initialized. Admin and demo workspaces are excluded from all scheduled inbox readers, even if their plan is Max. The owner can pause automatic indexing or turn semantic search off in Manager settings. The conversational Manager is Max-only; manual Manager requests keep the existing Max access rule. Background indexing, scheduled categorization, and digests run only for active Creator Max accounts. Existing Plus AI buttons elsewhere in the product are separate and are not changed by this feature. Semantic embeddings are generated only when the Voyage key and Atlas Vector Search are enabled.
+4. The backend detects the index and its dimensions automatically. Search and indexing use it when Atlas reports it queryable and compatible stored embeddings exist; no activation flag or restart is required. Until then, account-scoped text search remains available.
+5. Active Creator accounts on Max have automatic inbox indexing enabled by default when the feature is first initialized. Admin and demo workspaces are excluded from all scheduled inbox readers, even if their plan is Max. The owner can pause automatic indexing or turn semantic search off in Manager settings. The conversational Manager is Max-only; manual Manager requests keep the existing Max access rule. Background indexing, scheduled categorization, and digests run only for active Creator Max accounts. Existing Plus AI buttons elsewhere in the product are separate and are not changed by this feature. Semantic embeddings are generated only when the Voyage key and compatible Atlas Vector Search index are available and the account's inbox embedding consent is enabled.
 
 ## Max automatic inbox preparation
 

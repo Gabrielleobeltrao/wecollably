@@ -1988,11 +1988,11 @@ async function aiTeamRequest<T>(path: string, init: RequestInit = {}): Promise<T
 }
 
 export function getCreatorManagerSettings() {
-  return aiTeamRequest<{ settings: AiTeamSettings; assignments: AiTeamAssignment[]; plan: string; canUseAI: boolean; canAutoIndexInbox: boolean; inboxAutoIndexPaused: boolean; voyageConfigured: boolean; voyageVectorSearchConfigured: boolean; credits: AiCreditsStatus; modelsByAgent: Partial<Record<"general-manager" | "pitch-writer" | "follow-up-writer" | "inbox-classifier" | "brand-enrichment-specialist", { model: string; reasoningEffort: string }>>; categoriesLimit: number }>("manager/settings")
+  return aiTeamRequest<{ settings: AiTeamSettings; assignments: AiTeamAssignment[]; plan: string; canUseAI: boolean; canAutoIndexInbox: boolean; inboxAutoIndexPaused: boolean; voyageConfigured: boolean; voyageVectorSearchConfigured: boolean; voyageVectorSearchReason?: string; credits: AiCreditsStatus; modelsByAgent: Partial<Record<"general-manager" | "pitch-writer" | "follow-up-writer" | "inbox-classifier" | "brand-enrichment-specialist", { model: string; reasoningEffort: string }>>; categoriesLimit: number }>("manager/settings")
 }
 
 export function updateCreatorManagerSettings(patch: Partial<AiTeamSettings>) {
-  return aiTeamRequest<{ ok: boolean; settings: AiTeamSettings; assignments: AiTeamAssignment[]; canAutoIndexInbox: boolean; inboxAutoIndexPaused: boolean; voyageConfigured: boolean; voyageVectorSearchConfigured: boolean; credits: AiCreditsStatus }>("manager/settings", {
+  return aiTeamRequest<{ ok: boolean; settings: AiTeamSettings; assignments: AiTeamAssignment[]; canAutoIndexInbox: boolean; inboxAutoIndexPaused: boolean; voyageConfigured: boolean; voyageVectorSearchConfigured: boolean; voyageVectorSearchReason?: string; credits: AiCreditsStatus }>("manager/settings", {
     method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch),
   })
 }
