@@ -36,6 +36,20 @@ test("a conversational turn can explicitly start a separate task", () => {
   assert.equal(result.workflowResumeTaskId, "")
 })
 
+test("content and language revisions retain the active task without interpreting revision wording", () => {
+  for (const turnIntent of ["conversation", "query"] as const) {
+    const result = applyHubConversationalPolicy(plan({
+      turnIntent, action: "answer", workflowTaskDecision: "none",
+      response: "I’ll revise the prepared message in English.",
+      requestedContentLanguage: "English",
+      hubTaskMemory: { status: "awaiting_confirmation", objective: "Send the reviewed brand pitch", decisions: [{ key: "brand", value: "Northstar" }] },
+    }), { hasActiveTask: true, hasPendingInteraction: true })
+    assert.equal(result.workflowTaskDecision, "continue_current")
+    assert.equal(result.requestedContentLanguage, "English")
+    assert.equal((result.hubTaskMemory as any).objective, "Send the reviewed brand pitch")
+  }
+})
+
 test("a Hub-selected new task is not rewritten into continuation by conversation policy", () => {
   const result = applyHubConversationalPolicy(plan({
     turnIntent: "query", action: "search_inbox", workflowTaskDecision: "start_new",

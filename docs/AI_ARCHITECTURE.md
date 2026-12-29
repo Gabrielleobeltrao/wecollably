@@ -230,6 +230,8 @@ Validação desta revisão: build do backend passou; regressões focadas de Engi
 - Schemas de capabilities adiadas são carregados via tool search; métricas separam o resumo inicial de namespaces dos schemas adiados e não os contabilizam como tokens do contexto inicial. `/health/runtime` aceita `SOURCE_COMMIT` do Coolify e o SHA embutido no build como fallback.
 - O override temporário de modelo é server-managed por conta, limitado a Sol/medium e expira em `hubModelOverrideExpiresAt`; Luna/low continua sendo o padrão do catálogo.
 - A resposta do chat renderiza o subconjunto Markdown seguro em vez de exibir os delimitadores como texto.
+- Execuções somam tokens e estimativas de custo de cada chamada observada uma única vez, incluindo falhas após chamadas, avaliador e pesquisa de marca; Sol usa sua tarifa Standard com cache quando informada. O modelo principal reflete a chamada do Hub, enquanto especialistas permanecem em `modelCalls`/steps.
+- Depois que o serviço de outreach devolve um recibo de entrega, falha ao persistir o estado final da ação não transforma o envio em falha conversacional nem libera replay; a falha é registrada sem conteúdo livre. Erros do turno também registram tipo/código sanitizados, sem mensagem, prompt ou destinatários.
 
 ## Revisão de heurísticas conversacionais (2026-12-28)
 

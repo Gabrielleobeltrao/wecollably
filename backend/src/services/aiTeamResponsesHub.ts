@@ -27,7 +27,7 @@ export type ResponsesHubInput = {
   maxOutputTokens?: number
   reasoningEffort?: string
   instructions?: string
-  onModelCall?(event: { callIndex: number; model: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: SanitizedResponsesApiError }): void
+  onModelCall?(event: { callIndex: number; model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: SanitizedResponsesApiError }): void
   onCapabilityEvent?(event: { capability: string; action?: string; workflowId?: string | null; status: "started" | "succeeded" | "failed"; durationMs?: number; evidenceToolNames?: string[]; argumentSummary?: Record<string, unknown> }): void
   onToolDiscovery?(event: { callIndex: number; toolNames: string[] }): void
 }
@@ -214,10 +214,12 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
     const reasoningEffort = input.reasoningEffort || null
     const callIndex = ++modelCallIndex
     const callStartedAt = Date.now()
-    const recordCall = (status: "succeeded" | "failed", usage?: any, errorCode?: string, providerError?: SanitizedResponsesApiError) => input.onModelCall?.({
-      callIndex, model, reasoningEffort,
+    const recordCall = (status: "succeeded" | "failed", usage?: any, errorCode?: string, providerError?: SanitizedResponsesApiError, effectiveModel?: string) => input.onModelCall?.({
+      callIndex, model: effectiveModel || model, requestedModel: model, reasoningEffort,
       inputTokens: Math.max(0, Number(usage?.input_tokens) || 0),
       outputTokens: Math.max(0, Number(usage?.output_tokens) || 0),
+      cachedInputTokens: Math.max(0, Number(usage?.input_tokens_details?.cached_tokens) || 0),
+      cacheWriteTokens: Math.max(0, Number(usage?.input_tokens_details?.cache_write_tokens ?? usage?.cache_write_tokens) || 0),
       durationMs: Math.max(0, Date.now() - callStartedAt), status, ...(errorCode ? { errorCode } : {}), ...(providerError ? { providerError } : {}),
     })
     try { response = await fetchImpl("https://api.openai.com/v1/responses", {
@@ -246,7 +248,7 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
     }
     let data: any
     try { data = await response.json() } catch (error) { recordCall("failed", undefined, "invalid_provider_response"); return failWithState(error) }
-    recordCall("succeeded", data?.usage)
+    recordCall("succeeded", data?.usage, undefined, undefined, typeof data?.model === "string" ? data.model : undefined)
     totalInput += Math.max(0, Number(data?.usage?.input_tokens) || 0)
     totalOutput += Math.max(0, Number(data?.usage?.output_tokens) || 0)
     if (totalInput + totalOutput > 12_000) return failWithState(new Error("ai_turn_token_budget_exceeded"))
@@ -323,7 +325,7 @@ export async function evaluateResponsesHubAnswer(input: {
   apiKey?: string
   model: string
   reasoningEffort?: string
-  onModelCall?(event: { model: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string }): void
+  onModelCall?(event: { model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string }): void
 }): Promise<{ text: string; deliverables: Array<{ key: string; kind: string; language: string; content: string }>; inputTokens: number; outputTokens: number }> {
   if (!input.candidate.trim()) throw new Error("hub_evaluator_empty_candidate")
   const apiKey = input.apiKey ?? process.env.OPENAI_API_KEY
@@ -360,7 +362,14 @@ export async function evaluateResponsesHubAnswer(input: {
     throw new Error(result.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error")
   }
   const data: any = await result.json()
-  input.onModelCall?.({ model: input.model, reasoningEffort: input.reasoningEffort || null, inputTokens: Math.max(0, Number(data?.usage?.input_tokens) || 0), outputTokens: Math.max(0, Number(data?.usage?.output_tokens) || 0), durationMs: Date.now() - callStartedAt, status: "succeeded" })
+  input.onModelCall?.({
+    model: typeof data?.model === "string" ? data.model : input.model, requestedModel: input.model, reasoningEffort: input.reasoningEffort || null,
+    inputTokens: Math.max(0, Number(data?.usage?.input_tokens) || 0),
+    outputTokens: Math.max(0, Number(data?.usage?.output_tokens) || 0),
+    cachedInputTokens: Math.max(0, Number(data?.usage?.input_tokens_details?.cached_tokens) || 0),
+    cacheWriteTokens: Math.max(0, Number(data?.usage?.input_tokens_details?.cache_write_tokens ?? data?.usage?.cache_write_tokens) || 0),
+    durationMs: Date.now() - callStartedAt, status: "succeeded",
+  })
   const raw = responseText(data)
   let evaluation: any
   try { evaluation = JSON.parse(raw) } catch { throw new Error("hub_evaluator_invalid_response") }
@@ -379,11 +388,14 @@ export async function summarizeResponsesHubConversation(input: {
   apiKey?: string
   model: string
   reasoningEffort?: string
+  onModelCall?(event: { model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string }): void
 }): Promise<{ summary: string; inputTokens: number; outputTokens: number }> {
   if (!input.messages.length) return { summary: input.previousSummary, inputTokens: 0, outputTokens: 0 }
   const apiKey = input.apiKey ?? process.env.OPENAI_API_KEY
   if (!apiKey) throw new Error("ai_not_configured")
-  const response = await (input.fetchImpl ?? fetch)("https://api.openai.com/v1/responses", {
+  const callStartedAt = Date.now()
+  let response: Response
+  try { response = await (input.fetchImpl ?? fetch)("https://api.openai.com/v1/responses", {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     signal: AbortSignal.timeout(25_000),
     body: JSON.stringify({
@@ -394,14 +406,25 @@ export async function summarizeResponsesHubConversation(input: {
       max_output_tokens: 800,
       store: false,
     }),
-  })
-  if (!response.ok) throw new Error(response.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error")
+  }) } catch (error) {
+    input.onModelCall?.({ model: input.model, reasoningEffort: input.reasoningEffort || null, inputTokens: 0, outputTokens: 0, durationMs: Date.now() - callStartedAt, status: "failed", errorCode: error instanceof Error && error.name === "TimeoutError" ? "timeout" : "request_failed" })
+    throw error
+  }
+  if (!response.ok) {
+    input.onModelCall?.({ model: input.model, reasoningEffort: input.reasoningEffort || null, inputTokens: 0, outputTokens: 0, durationMs: Date.now() - callStartedAt, status: "failed", errorCode: response.status === 429 ? "rate_limited" : `http_${response.status}` })
+    throw new Error(response.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error")
+  }
   const data: any = await response.json()
   const summary = responseText(data).slice(0, 5000)
   if (!summary) throw new Error("hub_summary_empty")
+  const inputTokens = Math.max(0, Number(data?.usage?.input_tokens) || 0)
+  const outputTokens = Math.max(0, Number(data?.usage?.output_tokens) || 0)
+  const cachedInputTokens = Math.max(0, Number(data?.usage?.input_tokens_details?.cached_tokens) || 0)
+  const cacheWriteTokens = Math.max(0, Number(data?.usage?.input_tokens_details?.cache_write_tokens ?? data?.usage?.cache_write_tokens) || 0)
+  input.onModelCall?.({ model: typeof data?.model === "string" ? data.model : input.model, requestedModel: input.model, reasoningEffort: input.reasoningEffort || null, inputTokens, outputTokens, cachedInputTokens, cacheWriteTokens, durationMs: Date.now() - callStartedAt, status: "succeeded" })
   return {
     summary,
-    inputTokens: Math.max(0, Number(data?.usage?.input_tokens) || 0),
-    outputTokens: Math.max(0, Number(data?.usage?.output_tokens) || 0),
+    inputTokens,
+    outputTokens,
   }
 }

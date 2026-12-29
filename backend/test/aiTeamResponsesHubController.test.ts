@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import mongoose from "mongoose"
 import { safeUserMessage, sendCreatorManagerMessage } from "../src/controllers/aiTeam.controller.js"
+import { persistPendingBrandSendOutcome } from "../src/services/aiTeamManager.js"
 import { AiCreatorMemory } from "../src/models/aiCreatorMemory.js"
 import { AiTeamConversation } from "../src/models/aiTeamConversation.js"
 import { AiTeamExecution } from "../src/models/aiTeamExecution.js"
@@ -21,6 +22,22 @@ test("safe chat failures use neutral Portuguese copy instead of email-specific E
   assert.equal(genericMessage, "Não consegui concluir essa solicitação agora. Tente novamente em instantes.")
   assert.doesNotMatch(providerMessage, /email|e-mail/i)
   assert.doesNotMatch(genericMessage, /email|e-mail/i)
+})
+
+test("a saved delivery receipt survives failure to finalize its pending action", async () => {
+  const originalFindOne = AiTeamConversation.findOne
+  const originalConsoleError = console.error
+  try {
+    ;(AiTeamConversation as any).findOne = () => Promise.reject(Object.assign(new Error("database details must not be logged"), { code: "db_unavailable" }))
+    console.error = () => undefined
+    await assert.doesNotReject(persistPendingBrandSendOutcome({
+      userId, conversationId: chatId, actionId: "pending-action", actionType: "brand_email_send",
+      executionId: "test-execution", delivered: true,
+    }))
+  } finally {
+    ;(AiTeamConversation as any).findOne = originalFindOne
+    console.error = originalConsoleError
+  }
 })
 
 test("controller → Responses Hub → account handler persists one real handler receipt", async () => {
@@ -143,6 +160,11 @@ test("controller → Responses Hub → account handler persists one real handler
     assert.equal(responseBody.execution.status, "succeeded")
     assert.equal(responseBody.execution.inputTokens, 100)
     assert.equal(responseBody.execution.outputTokens, 32)
+    assert.equal(responseBody.execution.model, "gpt-6-luna", "the execution identifies the model used by the Hub")
+    assert.equal(persistedExecution.modelCalls.reduce((sum: number, call: any) => sum + Number(call.inputTokens || 0), 0), responseBody.execution.inputTokens)
+    assert.equal(persistedExecution.modelCalls.reduce((sum: number, call: any) => sum + Number(call.outputTokens || 0), 0), responseBody.execution.outputTokens)
+    assert.ok(persistedExecution.modelCalls.every((call: any) => Number.isFinite(call.estimatedCostUsd)))
+    assert.equal(persistedExecution.modelCalls.reduce((sum: number, call: any) => sum + Number(call.estimatedCostUsd || 0), 0), responseBody.execution.estimatedCostUsd)
     assert.equal(conversation.messages.length, 2)
     assert.equal(conversation.activeWorkflow.status, "completed")
     assert.ok(conversationSaves >= 2, "user message and final workflow receipt are persisted")

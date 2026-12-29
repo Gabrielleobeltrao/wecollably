@@ -5,6 +5,9 @@
  * or provider discounts, and are for internal attribution rather than billing.
  */
 const AI_MODEL_RATES_USD_PER_MILLION: Record<string, { input: number; cachedInput: number; cacheWrite: number; output: number }> = {
+  // GPT-6.1 Sol Standard API rates. The model is used by account-level Hub
+  // overrides, so keep it in the same estimator as the platform defaults.
+  "gpt-6.1-sol": { input: 2, cachedInput: 0.1, cacheWrite: 2.5, output: 10 },
   "gpt-6.2-sol": { input: 2, cachedInput: 0.1, cacheWrite: 2.5, output: 10 },
   "gpt-6.1-terra": { input: 1, cachedInput: 0.05, cacheWrite: 1.25, output: 5 },
   "gpt-6-luna": { input: 0.1, cachedInput: 0.01, cacheWrite: 0.125, output: 0.5 },

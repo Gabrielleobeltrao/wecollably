@@ -42,6 +42,7 @@ import { listBrandIntelligence } from "../services/brandIntelligence.js"
 import { listAiTeamCapabilityDefinitions, listAiTeamWorkflowDefinitions } from "../services/aiTeamWorkflowRegistry.js"
 import { presentHubClarification, presentHubOperationalFallback } from "../services/aiTeamConversationPolicy.js"
 import { getRuntimeIdentity } from "../services/runtimeIdentity.js"
+import { estimateAiModelCostUsd } from "../services/aiModelCosts.js"
 
 const MINUTE = 60_000
 const CATEGORIES_LIMIT = 40
@@ -65,6 +66,23 @@ const EMPTY_AUTO_CATEGORIZATION_EXECUTION = {
 const REAL_AI_EXECUTIONS_FILTER = { $nor: [EMPTY_AUTO_CATEGORIZATION_EXECUTION] }
 
 function uid(req: Request) { return String((req.user as any)?._id || "") }
+
+function recordControllerModelCall(execution: any, event: {
+  model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number;
+  cachedInputTokens?: number; cacheWriteTokens?: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string
+}, stage: string) {
+  const cachedInputTokens = Math.max(0, Number(event.cachedInputTokens) || 0)
+  const cacheWriteTokens = Math.max(0, Number(event.cacheWriteTokens) || 0)
+  const inputTokens = Math.max(0, Number(event.inputTokens) || 0)
+  const outputTokens = Math.max(0, Number(event.outputTokens) || 0)
+  const estimatedCostUsd = estimateAiModelCostUsd(event.model, inputTokens, outputTokens, { cachedInputTokens, cacheWriteTokens })
+  const callIndex = (execution.modelCalls || []).length + 1
+  execution.modelCalls = [...(execution.modelCalls || []), { ...event, callIndex, stage, cachedInputTokens, cacheWriteTokens, estimatedCostUsd }].slice(-16)
+  execution.inputTokens = Number(execution.inputTokens || 0) + inputTokens
+  execution.outputTokens = Number(execution.outputTokens || 0) + outputTokens
+  if (estimatedCostUsd != null) execution.estimatedCostUsd = Number(execution.estimatedCostUsd || 0) + estimatedCostUsd
+  return { callIndex, cachedInputTokens, cacheWriteTokens, estimatedCostUsd }
+}
 
 function scopeAvailableForUser(scopeId: string | null | undefined, user: any) {
   const scope = getAiTeamChatScope(scopeId)
@@ -1482,13 +1500,37 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   try {
     result = await executeCreatorManagerRequest({ user, conversation, prompt: executionPrompt, settings, execution, context: managerContext })
   } catch (error: any) {
-    execution.status = "failed"
+    const deliveryRecorded = (execution.steps || []).some((step: any) =>
+      ["send_brand_email", "send_brand_email_batch", "send_brand_email_multi_brand_batch"].includes(String(step.toolName || ""))
+      && step.status === "succeeded",
+    )
+    execution.status = deliveryRecorded ? "partial" : "failed"
     execution.errorCode = String(error?.code || "ai_execution_failed").slice(0, 100)
-    execution.resultSummary = "Execution ended unexpectedly. No external email was sent."
+    execution.failureStage ||= "manager_execution"
+    execution.resultSummary = deliveryRecorded
+      ? "Execution ended after the outreach service recorded successful delivery; final response or conversation-state persistence failed."
+      : "Execution ended unexpectedly before a successful external email delivery was recorded."
     execution.completedAt = new Date()
     execution.durationMs = Date.now() - now.getTime()
     await execution.save()
-    result = { text: safeUserMessage(error, executionPrompt), execution, credits: null, errorCode: error?.code || "ai_execution_failed" }
+    // Keep the original failure diagnosable without logging its free-form
+    // message, which can contain user content, addresses, or provider data.
+    console.error(JSON.stringify({
+      event: "ai_hub_execution_failed",
+      executionId: String(execution._id || ""),
+      conversationId: String(conversation._id || ""),
+      taskId: String(execution.workflowTaskId || conversation?.activeWorkflow?.taskId || "") || null,
+      runtimeId: execution.runtimeId || getRuntimeIdentity().runtimeId,
+      commitSha: execution.runtimeCommitSha || getRuntimeIdentity().commitSha,
+      architectureVersion: execution.architectureVersion || getRuntimeIdentity().architectureVersion,
+      failureStage: execution.failureStage,
+      errorCode: execution.errorCode,
+      errorType: String(error?.name || "Error").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 80),
+    }))
+    const deliveryFollowup = execution.responseLanguage === "pt"
+      ? "O serviço registrou a entrega do e-mail, mas não consegui finalizar o registro da conversa. Não repita o envio."
+      : "The outreach service recorded the email delivery, but I could not finish saving the conversation. Please do not repeat the send."
+    result = { text: deliveryRecorded ? deliveryFollowup : safeUserMessage(error, executionPrompt), execution, credits: null, errorCode: error?.code || "ai_execution_failed" }
   }
   if (execution.workflowTaskDecision === "continue_current"
     && workflowBeforeExecution?.domain === "brand_outreach"
@@ -1612,9 +1654,8 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
         })),
         deliverables,
         onModelCall: (event) => {
-          const callIndex = (execution.modelCalls || []).length + 1
-          execution.modelCalls = [...(execution.modelCalls || []), { callIndex, ...event, stage: "deliverable_evaluator" }].slice(-16)
-          console.info(JSON.stringify({ event: "ai_hub_model_call", executionId: String(execution._id || ""), conversationId: String(conversation._id || ""), taskId: String(execution.workflowTaskId || "") || null, runtimeId: execution.runtimeId || getRuntimeIdentity().runtimeId, commitSha: execution.runtimeCommitSha || getRuntimeIdentity().commitSha, architectureVersion: execution.architectureVersion || getRuntimeIdentity().architectureVersion, model: event.model, reasoningEffort: event.reasoningEffort, callIndex, stage: "deliverable_evaluator", inputTokens: event.inputTokens, outputTokens: event.outputTokens, durationMs: event.durationMs, status: event.status, errorCode: event.errorCode || null }))
+          const { callIndex, cachedInputTokens, cacheWriteTokens, estimatedCostUsd } = recordControllerModelCall(execution, event, "deliverable_evaluator")
+          console.info(JSON.stringify({ event: "ai_hub_model_call", executionId: String(execution._id || ""), conversationId: String(conversation._id || ""), taskId: String(execution.workflowTaskId || "") || null, runtimeId: execution.runtimeId || getRuntimeIdentity().runtimeId, commitSha: execution.runtimeCommitSha || getRuntimeIdentity().commitSha, architectureVersion: execution.architectureVersion || getRuntimeIdentity().architectureVersion, model: event.model, requestedModel: event.requestedModel || event.model, reasoningEffort: event.reasoningEffort, callIndex, stage: "deliverable_evaluator", inputTokens: event.inputTokens, outputTokens: event.outputTokens, cachedInputTokens, cacheWriteTokens, estimatedCostUsd, durationMs: event.durationMs, status: event.status, errorCode: event.errorCode || null }))
         },
       })
       result.text = evaluation.text
@@ -1652,11 +1693,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
         meta.evaluatedDeliverables = evaluation.deliverables
         result.metadata = meta
       }
-      execution.inputTokens = Number(execution.inputTokens || 0) + evaluation.inputTokens
-      execution.outputTokens = Number(execution.outputTokens || 0) + evaluation.outputTokens
       execution.creditsCharged = Number(execution.creditsCharged || 0) + evaluation.creditsCharged
-      execution.estimatedCostUsd = Number(execution.estimatedCostUsd || 0) + Number(evaluation.estimatedCostUsd || 0)
-      execution.model = evaluation.model || execution.model
       result.credits = evaluation.credits || result.credits
     } catch (error: any) {
       // Keep the already validated operation response. A failed reviewer may
@@ -1797,13 +1834,14 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
             role: item.role,
             content: String(item.content || "").replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email redacted]").slice(0, 1800),
           })),
+        onModelCall: (event) => {
+          const { callIndex, cachedInputTokens, cacheWriteTokens, estimatedCostUsd } = recordControllerModelCall(execution, event, "conversation_summary")
+          console.info(JSON.stringify({ event: "ai_hub_model_call", executionId: String(execution._id || ""), conversationId: String(conversation._id || ""), taskId: String(execution.workflowTaskId || "") || null, runtimeId: execution.runtimeId || getRuntimeIdentity().runtimeId, commitSha: execution.runtimeCommitSha || getRuntimeIdentity().commitSha, architectureVersion: execution.architectureVersion || getRuntimeIdentity().architectureVersion, model: event.model, requestedModel: event.requestedModel || event.model, reasoningEffort: event.reasoningEffort, callIndex, stage: "conversation_summary", inputTokens: event.inputTokens, outputTokens: event.outputTokens, cachedInputTokens, cacheWriteTokens, estimatedCostUsd, durationMs: event.durationMs, status: event.status, errorCode: event.errorCode || null }))
+        },
       })
       conversation.conversationSummary = summaryResult.summary
       conversation.conversationSummaryThroughMessageCount = summaryTarget
-      execution.inputTokens = Number(execution.inputTokens || 0) + summaryResult.inputTokens
-      execution.outputTokens = Number(execution.outputTokens || 0) + summaryResult.outputTokens
       execution.creditsCharged = Number(execution.creditsCharged || 0) + summaryResult.creditsCharged
-      execution.estimatedCostUsd = Number(execution.estimatedCostUsd || 0) + Number(summaryResult.estimatedCostUsd || 0)
       await execution.save()
     } catch (error: any) {
       console.warn("[ai-team] Hub conversation summary unavailable", String(error?.code || error?.message || "summary_failed").slice(0, 100))

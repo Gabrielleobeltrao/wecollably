@@ -260,6 +260,7 @@ test("evaluator can optimize wording from structured evidence without a tool cal
 
 test("progressive conversation summary retains recent language and task context", async () => {
   let body: any
+  let modelCall: any = null
   const fetchImpl: typeof fetch = async (_url, init) => {
     body = JSON.parse(String(init?.body || "{}"))
     return new Response(JSON.stringify({
@@ -271,10 +272,12 @@ test("progressive conversation summary retains recent language and task context"
     previousSummary: "Earlier goal: contact selected brands.",
     messages: [{ role: "user", content: "Please draft this in English." }, { role: "assistant", content: "A draft is ready." }],
     model: "gpt-6-luna", fetchImpl, apiKey: "test-key",
+    onModelCall: (event) => { modelCall = event },
   })
   assert.match(result.summary, /skincare pitch in English/)
   assert.match(body.input, /Earlier goal: contact selected brands/)
   assert.match(body.instructions, /without email addresses/)
+  assert.deepEqual({ model: modelCall.model, inputTokens: modelCall.inputTokens, outputTokens: modelCall.outputTokens, stageStatus: modelCall.status }, { model: "gpt-6-luna", inputTokens: 30, outputTokens: 12, stageStatus: "succeeded" })
 })
 
 test("inbox telemetry distinguishes absent and invalid sanitized search criteria", () => {

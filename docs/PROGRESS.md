@@ -1,5 +1,14 @@
 # Progresso e checkpoints
 
+## Correções direcionadas Demo User — 2026-12-29
+
+- O caminho de contato preparado agora preserva o recibo de envio mesmo se a persistência do status final da ação falhar; a ação já reivindicada continua bloqueando replay e a falha de persistência gera evento sanitizado.
+- Erros inesperados do turno registram stage, tipo/código e identidade do runtime sem mensagem livre, prompt ou endereços. Isso permite diagnosticar falhas sem expor contexto sensível.
+- Tokens, custo e modelo são contabilizados por chamada do Hub e do evaluator sem somar novamente os totais agregados; especialistas de pesquisa de marcas também entram em `modelCalls`. O custo Sol inclui taxas Standard e tokens de cache reportados pelo provider.
+- A policy atual já preserva tarefas ativas em turnos `conversation`/`query`; regressão cobre revisão de conteúdo/idioma preservando objetivo, tarefa e `requestedContentLanguage`. O Context Engine não foi alterado.
+- Validação focada: `aiTeamResponsesHubController.test.ts`, `aiTeamConversationPolicy.test.ts`, `aiTeamModelConfig.test.ts`, `aiTeamResponsesHubDirectAdapter.test.ts` e `aiTeamManagerConversation.test.ts`. Não houve chamadas reais, envio de email ou uso de dados da Jessica.
+- Build backend e suíte completa ainda serão executados antes do commit/push. Nenhum merge ou deploy está autorizado nesta etapa.
+
 ## Falhas de bio na conta demo (2026-12-29)
 
 - As duas mensagens de 06:52 EST foram persistidas na conversa `6b339efb3936da8996485c95`; runtime registrado `86d05940-6bae-480e-8d2e-c5f229b62b38`, SHA `748b27daa7b6bd52e2ba883935b6166ab453bffa`, arquitetura `llm-first-v1`.

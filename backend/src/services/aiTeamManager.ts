@@ -1461,21 +1461,54 @@ If the creator explicitly requests a photo and an exact public HTTPS image URL i
 
 Use literal current creator facts, no unresolved placeholders, and an empty subject. Return a compact HTML fragment without full-document wrappers, markdown, or commentary.`
 
-function addModelUsage(execution: any, result: { model: string; inputTokens: number; outputTokens: number; creditsCharged: number; estimatedCostUsd: number | null; reasoningEffort?: string; durationMs?: number; requestedModel?: string }) {
-  execution.model = result.model
+function addModelUsage(execution: any, result: { model: string; inputTokens: number; outputTokens: number; creditsCharged: number; estimatedCostUsd: number | null; reasoningEffort?: string; durationMs?: number; requestedModel?: string; cachedInputTokens?: number; cacheWriteTokens?: number }) {
+  // Keep the execution-level model anchored to the Hub when one is present;
+  // specialist usage is reported by its step and modelCalls entry.
+  execution.model ||= result.model
   execution.inputTokens = Number(execution.inputTokens || 0) + result.inputTokens
   execution.outputTokens = Number(execution.outputTokens || 0) + result.outputTokens
   execution.creditsCharged = Number(execution.creditsCharged || 0) + result.creditsCharged
   if (result.estimatedCostUsd != null) {
     execution.estimatedCostUsd = Number(execution.estimatedCostUsd || 0) + result.estimatedCostUsd
   }
-  if (result.reasoningEffort && result.requestedModel) {
+  if (result.requestedModel) {
     execution.modelCalls = [...(execution.modelCalls || []), {
       callIndex: (execution.modelCalls || []).length + 1, model: result.requestedModel,
-      reasoningEffort: result.reasoningEffort, inputTokens: result.inputTokens, outputTokens: result.outputTokens,
+      reasoningEffort: result.reasoningEffort || null, inputTokens: result.inputTokens, outputTokens: result.outputTokens,
+      cachedInputTokens: result.cachedInputTokens || 0, cacheWriteTokens: result.cacheWriteTokens || 0,
+      estimatedCostUsd: result.estimatedCostUsd,
       durationMs: Math.max(0, Number(result.durationMs || 0)), status: "succeeded", stage: String(execution.intent || execution.routedAction || "specialist").slice(0, 80),
     }].slice(-16)
   }
+}
+
+function addBrandResearchUsage(execution: any, input: { model: string; inputTokens: number; outputTokens: number; durationMs: number }) {
+  const estimatedCostUsd = estimateAiModelCostUsd(input.model, input.inputTokens, input.outputTokens)
+  addModelUsage(execution, {
+    model: input.model, requestedModel: input.model, inputTokens: input.inputTokens,
+    outputTokens: input.outputTokens, creditsCharged: 0, estimatedCostUsd, durationMs: input.durationMs,
+  })
+  return estimatedCostUsd
+}
+
+function recordHubModelCall(execution: any, event: {
+  model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; durationMs: number;
+  status: "succeeded" | "failed"; errorCode?: string; providerError?: unknown
+}, stage: string) {
+  const inputTokens = Math.max(0, Number(event.inputTokens) || 0)
+  const outputTokens = Math.max(0, Number(event.outputTokens) || 0)
+  const cachedInputTokens = Math.max(0, Number(event.cachedInputTokens) || 0)
+  const cacheWriteTokens = Math.max(0, Number(event.cacheWriteTokens) || 0)
+  const estimatedCostUsd = estimateAiModelCostUsd(event.model, inputTokens, outputTokens, { cachedInputTokens, cacheWriteTokens })
+  const callIndex = (execution.modelCalls || []).length + 1
+  execution.model = event.model || execution.model
+  execution.inputTokens = Number(execution.inputTokens || 0) + inputTokens
+  execution.outputTokens = Number(execution.outputTokens || 0) + outputTokens
+  if (estimatedCostUsd != null) execution.estimatedCostUsd = Number(execution.estimatedCostUsd || 0) + estimatedCostUsd
+  execution.modelCalls = [...(execution.modelCalls || []), {
+    ...event, callIndex, stage, cachedInputTokens, cacheWriteTokens, estimatedCostUsd,
+  }].slice(-16)
+  return callIndex
 }
 
 export function tokenize(value: unknown, minimumLength = 1): string[] {
@@ -1499,6 +1532,38 @@ export function confirmedPreparedBrandRecipients(input: {
 }): string[] | null {
   if (!input.preparedActionReady || !input.confirmed || !Array.isArray(input.eligibleContactEmails)) return null
   return [...new Set(input.eligibleContactEmails.map((email) => String(email || "").trim().toLowerCase()).filter(Boolean))]
+}
+
+export async function persistPendingBrandSendOutcome(input: {
+  userId: string; conversationId: unknown; actionId: string; actionType: "brand_email_send" | "brand_email_batch_send";
+  executionId: unknown; delivered: boolean;
+}) {
+  try {
+    const conversation: any = await AiTeamConversation.findOne({
+      _id: input.conversationId, userId: new mongoose.Types.ObjectId(input.userId),
+    })
+    const action = (conversation?.pendingActions || []).find((item: any) =>
+      item.type === input.actionType && String(item.actionId) === input.actionId,
+    )
+    if (action) {
+      action.status = input.delivered ? "confirmed" : "failed"
+      action.completedAt = new Date()
+      await conversation.save()
+    }
+  } catch (error: any) {
+    // The delivery service has already returned its structured receipt. A
+    // failure to update the UI/action record must not turn that receipt into
+    // a false failure or make a retry eligible to send a duplicate.
+    console.error(JSON.stringify({
+      event: "ai_hub_brand_send_action_finalize_failed",
+      executionId: String(input.executionId || ""),
+      actionId: input.actionId,
+      actionType: input.actionType,
+      deliveryRecorded: input.delivered,
+      errorCode: String(error?.code || "action_finalize_failed").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 80),
+      errorType: String(error?.name || "Error").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 80),
+    }))
+  }
 }
 
 function normalizeBrandSearchTerms(terms: string[], excludingContacted = false) {
@@ -2363,9 +2428,10 @@ async function executePendingBrandBatchSendChoice({ userId, user, conversation, 
       userId, user: latestUser || user, items: sendItems, language, execution, startedAt,
       unavailableNames: (claimedAction.brandSendUnavailableNames || []).map((name: any) => String(name).slice(0, 160)),
     })
-    const done: any = await AiTeamConversation.findOne({ _id: conversation._id, userId: new mongoose.Types.ObjectId(userId) })
-    const doneAction = (done?.pendingActions || []).find((item: any) => item.type === "brand_email_batch_send" && String(item.actionId) === actionId)
-    if (doneAction) { doneAction.status = result.metadata?.kind === "brand_email_batch_sent" ? "confirmed" : "failed"; doneAction.completedAt = new Date(); await done.save() }
+    await persistPendingBrandSendOutcome({
+      userId, conversationId: conversation._id, actionId, actionType: "brand_email_batch_send",
+      executionId: execution._id, delivered: result.metadata?.kind === "brand_email_batch_sent",
+    })
     return result
   } catch (error: any) {
     const done: any = await AiTeamConversation.findOne({ _id: conversation._id, userId: new mongoose.Types.ObjectId(userId) })
@@ -2527,9 +2593,10 @@ async function executePendingBrandSendChoice({ userId, user, conversation, promp
     const result = selectedEmails.length > 1
       ? await sendManagerBrandEmailBatch({ ...sendInput, user, recipients: selectedEmails })
       : await sendManagerBrandEmail({ ...sendInput, recipient: selectedEmails[0] })
-    const done: any = await AiTeamConversation.findOne({ _id: conversation._id, userId: new mongoose.Types.ObjectId(userId) })
-    const doneAction = (done?.pendingActions || []).find((item: any) => item.type === "brand_email_send" && String(item.actionId) === actionId)
-    if (doneAction) { doneAction.status = result.metadata?.kind === "brand_email_sent" ? "confirmed" : "failed"; doneAction.completedAt = new Date(); await done.save() }
+    await persistPendingBrandSendOutcome({
+      userId, conversationId: conversation._id, actionId, actionType: "brand_email_send",
+      executionId: execution._id, delivered: ["brand_email_sent", "brand_email_batch_sent"].includes(String(result.metadata?.kind || "")),
+    })
     return result
   } catch (error: any) {
     const done: any = await AiTeamConversation.findOne({ _id: conversation._id, userId: new mongoose.Types.ObjectId(userId) })
@@ -2618,7 +2685,10 @@ async function executeBrandEmailSendWorkflowLegacy({ user, prompt, conversation,
   const brandResearch = await getBrandAiContext(String(selectedBrand._id), { actorUserId: userId })
   execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "load_sourced_brand_context", status: "succeeded", promptSummary: "Load reviewed brand details and date-validated current context for the requested pitch.", outputSummary: brandResearch.summary ? "Loaded reviewed, source-backed brand context; old news is kept out of the current pitch context." : "No reusable sourced summary was available; Pitch Writer will use the reviewed directory details and creator-provided goal only.", durationMs: Math.max(0, Date.now() - researchStartedAt) })
   if (brandResearch.usage) {
-    execution.steps.push({ agentId: "brand-enrichment-specialist", agentName: "Brand Enrichment Specialist", kind: "specialist", status: brandResearch.updated || brandResearch.summary ? "succeeded" : "failed", model: brandResearch.model || getAiAgentModelConfig("brand-enrichment-specialist").model, promptSummary: `Refresh current, source-checked public context for ${String(selectedBrand.name).slice(0, 120)}.`, outputSummary: brandResearch.updated || brandResearch.summary ? `Returned reviewed brand context and ${brandResearch.recentItems.length} date-checked recent item(s).` : "Research was unavailable; the pitch writer used reviewed listing details only.", durationMs: Math.max(0, Date.now() - researchStartedAt), inputTokens: brandResearch.usage.inputTokens, outputTokens: brandResearch.usage.outputTokens, creditsCharged: 0, estimatedCostUsd: null })
+    const researchModel = brandResearch.model || getAiAgentModelConfig("brand-enrichment-specialist").model
+    const researchDurationMs = Math.max(0, Date.now() - researchStartedAt)
+    const estimatedCostUsd = addBrandResearchUsage(execution, { model: researchModel, ...brandResearch.usage, durationMs: researchDurationMs })
+    execution.steps.push({ agentId: "brand-enrichment-specialist", agentName: "Brand Enrichment Specialist", kind: "specialist", status: brandResearch.updated || brandResearch.summary ? "succeeded" : "failed", model: researchModel, promptSummary: `Refresh current, source-checked public context for ${String(selectedBrand.name).slice(0, 120)}.`, outputSummary: brandResearch.updated || brandResearch.summary ? `Returned reviewed brand context and ${brandResearch.recentItems.length} date-checked recent item(s).` : "Research was unavailable; the pitch writer used reviewed listing details only.", durationMs: researchDurationMs, inputTokens: brandResearch.usage.inputTokens, outputTokens: brandResearch.usage.outputTokens, creditsCharged: 0, estimatedCostUsd })
   }
 
   const pitchBrand = {
@@ -3881,7 +3951,7 @@ type ResponsesHubTurnDependencies = {
   /** Evaluation-only override; production callers use the central agent catalog. */
   modelOverride?: string
   reasoningEffortOverride?: string
-  onModelCall?: (event: { callIndex: number; model: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: { type: string | null; code: string | null; param: string | null; message: string | null } }) => void
+  onModelCall?: (event: { callIndex: number; model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: { type: string | null; code: string | null; param: string | null; message: string | null } }) => void
   onCapabilityEvent?: (event: { capability: string; action?: string; workflowId?: string | null; status: "started" | "succeeded" | "failed"; durationMs?: number; evidenceToolNames?: string[]; argumentSummary?: Record<string, unknown> }) => void
   onToolDiscovery?: (event: { callIndex: number; toolNames: string[] }) => void
   executeRoute?: (action: ManagerAction, args: Record<string, unknown>, workflowId: string | null) => Promise<unknown>
@@ -4464,7 +4534,7 @@ export async function evaluateManagerResponsesAnswer(input: {
   responseLanguage?: "pt" | "en"
   evidence: Array<{ tool: string; status: string; summary: string }>
   deliverables?: Array<{ key: string; kind: string; language: string; content: string }>
-  onModelCall?: (event: { model: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string }) => void
+  onModelCall?: (event: { model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string }) => void
 }) {
   const modelConfig = getAiAgentModelConfig("general-manager")
   const response = await evaluateResponsesHubAnswer({
@@ -4492,6 +4562,7 @@ export async function evaluateManagerResponsesAnswer(input: {
 
 export async function summarizeManagerConversation(input: {
   user: any; previousSummary: string; messages: Array<{ role: "user" | "assistant"; content: string }>
+  onModelCall?: Parameters<typeof summarizeResponsesHubConversation>[0]["onModelCall"]
 }) {
   const modelConfig = getAiAgentModelConfig("general-manager")
   const response = await summarizeResponsesHubConversation({
@@ -4499,6 +4570,7 @@ export async function summarizeManagerConversation(input: {
     messages: input.messages,
     model: modelConfig.model,
     reasoningEffort: modelConfig.reasoningEffort,
+    onModelCall: input.onModelCall,
   })
   const usageCredits = tokensToCredits(response.inputTokens + response.outputTokens)
   const credits = await chargeAiCredits(userIdOf(input.user), usageCredits)
@@ -7892,13 +7964,11 @@ export async function executeCreatorManagerRequest({
     managerPlanResult = context.responsesHubPlanResult || await createResponsesHubTurn(user, prompt, conversation, settings, Boolean(context.selectedBrandId), Boolean(selectedTemplateId), Boolean(context.selectedInboxConversationId && mongoose.isValidObjectId(context.selectedInboxConversationId)), context.platformKnowledge || [], "", {
       onModelCall: (event) => {
         effectiveManagerModel = event.model
-        execution.model = event.model
         execution.runtimeId = runtimeIdentity.runtimeId
         execution.runtimeCommitSha = runtimeIdentity.commitSha
         execution.architectureVersion = runtimeIdentity.architectureVersion
-        const callIndex = (execution.modelCalls || []).length + 1
-        execution.modelCalls = [...(execution.modelCalls || []), { ...event, callIndex, stage: "responses_hub" }].slice(-16)
-        console.info(JSON.stringify({ event: "ai_hub_model_call", executionId: String(execution._id || ""), conversationId: String(conversation?._id || ""), taskId: String(execution.workflowTaskId || conversation?.activeWorkflow?.taskId || "") || null, ...runtimeIdentity, model: event.model, reasoningEffort: event.reasoningEffort, callIndex, inputTokens: event.inputTokens, outputTokens: event.outputTokens, durationMs: event.durationMs, status: event.status, errorCode: event.errorCode || null, providerError: event.providerError || null }))
+        const callIndex = recordHubModelCall(execution, event, "responses_hub")
+        console.info(JSON.stringify({ event: "ai_hub_model_call", executionId: String(execution._id || ""), conversationId: String(conversation?._id || ""), taskId: String(execution.workflowTaskId || conversation?.activeWorkflow?.taskId || "") || null, ...runtimeIdentity, model: event.model, requestedModel: event.requestedModel || event.model, reasoningEffort: event.reasoningEffort, callIndex, inputTokens: event.inputTokens, outputTokens: event.outputTokens, cachedInputTokens: event.cachedInputTokens || 0, cacheWriteTokens: event.cacheWriteTokens || 0, estimatedCostUsd: execution.modelCalls.find((call: any) => call.callIndex === callIndex)?.estimatedCostUsd ?? null, durationMs: event.durationMs, status: event.status, errorCode: event.errorCode || null, providerError: event.providerError || null }))
       },
       onCapabilityEvent: (event) => {
         const capabilityEvents = [...(execution.capabilityEvents || []), { ...event, at: new Date() }].slice(-32)
@@ -8005,16 +8075,12 @@ export async function executeCreatorManagerRequest({
     execution.workflowTaskDecision = plan.workflowTaskDecision
     execution.workflowResumeTaskId = plan.workflowResumeTaskId || null
     execution.routeConfidence = plan.routeConfidence || "medium"
-    execution.model = managerPlanResult.model || getAiAgentModelConfig("general-manager").model
+    execution.model = effectiveManagerModel || managerPlanResult.model || getAiAgentModelConfig("general-manager").model
     if (managerPlanResult.contextMetrics) execution.contextMetrics = managerPlanResult.contextMetrics
     // The nested handler can return a structured result across an adapter
     // boundary. Merge only actual successful receipts, never route selection.
     mergeRegisteredCapabilityReceipts(execution, toolResults)
-    execution.inputTokens = Number(execution.inputTokens || 0) + Number(managerPlanResult.inputTokens || 0)
-    execution.outputTokens = Number(execution.outputTokens || 0) + Number(managerPlanResult.outputTokens || 0)
     execution.creditsCharged = Number(execution.creditsCharged || 0) + Number(managerPlanResult.creditsCharged || 0)
-    execution.estimatedCostUsd = execution.estimatedCostUsd == null && managerPlanResult.estimatedCostUsd == null
-      ? null : Number(execution.estimatedCostUsd || 0) + Number(managerPlanResult.estimatedCostUsd || 0)
     if (execution.status === "running") execution.status = "succeeded"
     execution.resultSummary = String(execution.resultSummary || toolResult?.text || "The Hub completed its registered workflow loop.").slice(0, 500)
     if (!execution.completedAt) execution.completedAt = new Date()
@@ -8166,7 +8232,7 @@ export async function executeCreatorManagerRequest({
   execution.routedAction = plan.action
   execution.routeOverrides = routeOverrides
   const managerRouteStartedAt = Date.now()
-  addModelUsage(execution, managerPlanResult)
+  execution.creditsCharged = Number(execution.creditsCharged || 0) + Number(managerPlanResult.creditsCharged || 0)
   const scopeAllowsPlannedInboxOperation = plan.action !== "inbox_request"
     || !chatScopeId
     || aiTeamChatScopeAllowsInboxOperation(chatScopeId, plan.inboxOperation, context.selectedInboxDraftPurpose)
@@ -8185,7 +8251,7 @@ export async function executeCreatorManagerRequest({
     execution.steps.push({
       ...baseStep,
       status: "blocked",
-      model: managerPlanResult.model,
+      model: effectiveManagerModel || managerPlanResult.model,
       promptSummary: "Classify the request against the scoped Collab capabilities.",
       outputSummary: `The Hub marked the request “${String(plan.scopeDecision || "missing").slice(0, 30)}” and selected “${String(plan.action).slice(0, 60)}”; the server enforced ${identity?.title || "this Collab chat"} scope before dispatch.`,
       durationMs: Math.max(0, Date.now() - managerRouteStartedAt),
@@ -8208,7 +8274,7 @@ export async function executeCreatorManagerRequest({
     }
   }
   execution.steps.push({
-    ...baseStep, model: managerPlanResult.model,
+    ...baseStep, model: effectiveManagerModel || managerPlanResult.model,
     promptSummary: "Understand the user's request, check the active tool registry and route to one supported action.",
     outputSummary: `Routed the request to ${plan.action.replace(/_/g, " ")} (${plan.routeConfidence || "low"} confidence). No arbitrary model-selected tools are executed.${plan.hubWarnings?.length ? ` Ignored invalid optional Hub fields: ${plan.hubWarnings.join(", ")}.` : ""}`,
     durationMs: Math.max(0, Date.now() - managerRouteStartedAt),
@@ -8639,15 +8705,18 @@ export async function executeCreatorManagerRequest({
     }
     if (brandResearch.usage) {
       const specialistSucceeded = Boolean(brandResearch.updated || brandResearch.summary)
+      const researchModel = brandResearch.model || getAiAgentModelConfig("brand-enrichment-specialist").model
+      const researchDurationMs = Math.max(0, Date.now() - researchStartedAt)
+      const estimatedCostUsd = addBrandResearchUsage(execution, { model: researchModel, ...brandResearch.usage, durationMs: researchDurationMs })
       execution.steps.push({
         agentId: "brand-enrichment-specialist", agentName: "Brand Enrichment Specialist", kind: "specialist",
-        status: specialistSucceeded ? "succeeded" : "failed", model: brandResearch.model || getAiAgentModelConfig("brand-enrichment-specialist").model,
+        status: specialistSucceeded ? "succeeded" : "failed", model: researchModel,
         promptSummary: `Refresh current public context for ${String(selectedBrand.name).slice(0, 120)} before writing the pitch.`,
         outputSummary: specialistSucceeded
           ? `Returned stable brand context and ${brandResearch.recentItems.length} date-checked recent update${brandResearch.recentItems.length === 1 ? "" : "s"}.`
           : `Research could not be refreshed (${brandResearch.reason || "unavailable"}); only reviewed brand copy is eligible as fallback context.`,
-        durationMs: Math.max(0, Date.now() - researchStartedAt), inputTokens: brandResearch.usage.inputTokens,
-        outputTokens: brandResearch.usage.outputTokens, creditsCharged: 0, estimatedCostUsd: null,
+        durationMs: researchDurationMs, inputTokens: brandResearch.usage.inputTokens,
+        outputTokens: brandResearch.usage.outputTokens, creditsCharged: 0, estimatedCostUsd,
       })
     }
     const pitchStartedAt = Date.now()
