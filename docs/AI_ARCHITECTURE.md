@@ -284,3 +284,9 @@ Validação desta revisão: build do backend passou; regressões focadas de Engi
 - A fila de embeddings consulta diretamente análises do owner e versão atual, faz lookup das mensagens inbound dentro da janela Max e só então aplica o limite do lote. Não depende de uma amostra fixa das primeiras cem mensagens. Falha do Voyage preserva a análise OpenAI e a agenda para retry; não volta a classificar a mesma mensagem.
 - O endpoint de settings do Creator Manager expõe contagens por conta de embeddings pendentes, concluídos e falhos, além do estado/horários do agendador. A consulta respeita consentimento, início da elegibilidade Max e isolamento do usuário.
 - A análise OpenAI permanece no cursor durável principal. Uma resposta parcial que não persiste todas as análises solicitadas agora falha o lote e mantém o cursor para recuperação.
+
+## Integração de análise, categorização e workflows da inbox (2026-12-29)
+
+- `AiEmailAnalysis` guarda separadamente a versão da análise semântica e um fingerprint da decisão de categoria, calculado com categorias disponíveis e permissão de criação. Mudanças nesse contexto pedem uma decisão de categoria usando os metadados persistidos, sem reanalisar o corpo completo do email.
+- Indexador e classificador coordenam cada análise por lease Mongo no registro já existente, identificado por owner, mensagem, hash do conteúdo e versão. Concorrentes aguardam a persistência ou retomam após lease expirar; embeddings não leem placeholders de análise pendentes.
+- `Auto Categorize` desativado bloqueia gravação automática mesmo que Inbox Reply, Brand Opportunity ou Outreach Follow-up estejam ativos. Uma categorização explicitamente solicitada no Hub ainda pode gravar quando a permissão de escrita estiver ativa. Atualizações automáticas continuam limitadas a conversas sem categoria ou com categoria AI própria marcada para revisão, preservando etiquetas manuais.

@@ -25,6 +25,7 @@ import { applyAiTeamWorkflowChange, syncAiTeamAssignmentsFromSettings } from "./
 import { AiTeamSettings } from "../models/aiTeamSettings.js"
 import { AiEmailAnalysis } from "../models/aiEmailAnalysis.js"
 import { buildInboxEmbeddingMetricsPipeline, buildPendingInboxEmbeddingPipeline, INBOX_EMBEDDING_LEASE_MS, inboxAnalysisNeedsOpenAi, inboxEmbeddingRetryDelayMs, inboxEmbeddingText, processInboxEmbeddingCandidates } from "./aiInboxEmbeddingWorker.js"
+import { INBOX_ANALYSIS_LEASE_MS, acquireInboxAnalysisLease, buildAutoCategoryWriteFilter, inboxCategoryDecisionContextHash, inboxCategoryDecisionNeedsRefresh, shouldWriteInboxCategories } from "./aiInboxAnalysisCoordination.js"
 import { AffiliateAttribution } from "../models/affiliateAttribution.js"
 import { AffiliateSupportCode } from "../models/affiliateSupportCode.js"
 import { AppNotificationAudit, WEB_PUSH_PREFERENCE_DEFAULTS, WebPushPreference } from "../models/webPush.js"
@@ -3679,6 +3680,7 @@ async function loadOrAnalyzeEmailMetadata({
   chargeUserCredits = true,
   requireCurrentThreadContext = false,
   requireReplyTriage = false,
+  refreshCategoryDecision = false,
   createEmbeddings = true,
 }: {
   user: any
@@ -3690,6 +3692,7 @@ async function loadOrAnalyzeEmailMetadata({
   chargeUserCredits?: boolean
   requireCurrentThreadContext?: boolean
   requireReplyTriage?: boolean
+  refreshCategoryDecision?: boolean
   createEmbeddings?: boolean
 }) {
   const userId = userIdOf(user)
@@ -3704,7 +3707,7 @@ async function loadOrAnalyzeEmailMetadata({
   const savedByKey = new Map(saved
     .filter((row) => requestedKeys.has(keyFor(row.messageId, row.contentHash)))
     .map((row) => [keyFor(row.messageId, row.contentHash), row]))
-  const missing = messages.filter((message) => {
+  let missing = messages.filter((message) => {
     const row = savedByKey.get(keyFor(message.messageId, message.contentHash))
     return inboxAnalysisNeedsOpenAi(row, {
       requireReplyTriage,
@@ -3715,9 +3718,56 @@ async function loadOrAnalyzeEmailMetadata({
   })
   let credits: any = null
   let modelResult: any = null
+  const modelResults: any[] = []
+  const leaseByKey = new Map<string, string>()
   let insertedAnalysisCount = 0
 
   if (missing.length) {
+    const claimedMessages: EmailContext[] = []
+    const identityFor = (message: EmailContext) => ({
+      userId: ownerId, messageId: message.messageId, contentHash: message.contentHash, analysisVersion: EMAIL_ANALYSIS_VERSION,
+    })
+    for (const message of missing) {
+      const identity = identityFor(message)
+      try {
+        const placeholder = await AiEmailAnalysis.updateOne(identity, { $setOnInsert: {
+          ...identity, userScope: userId, conversationId: message.conversationId,
+          provider: "pending", model: "pending", analyzedAt: new Date(),
+        } }, { upsert: true })
+        insertedAnalysisCount += Number(placeholder.upsertedCount || 0)
+      } catch (error: any) {
+        if (error?.code !== 11000) throw error
+      }
+      const acquired = await acquireInboxAnalysisLease<any>({
+        claim: async () => {
+          const now = new Date()
+          const leaseId = randomUUID()
+          const staleAnalysis: any[] = [{ provider: "pending" }]
+          if (requireReplyTriage) staleAnalysis.push({ "replyTriage.triageVersion": { $lt: INBOX_REPLY_TRIAGE_VERSION } })
+          if (requireCurrentThreadContext) staleAnalysis.push({ replyTriageContextHash: { $ne: emailThreadContextHash(message.threadContext) } })
+          const claimed: any = await AiEmailAnalysis.findOneAndUpdate({ ...identity, $or: [
+            { analysisLeaseUntil: { $exists: false } }, { analysisLeaseUntil: null }, { analysisLeaseUntil: { $lte: now } },
+          ], $and: [{ $or: staleAnalysis }] }, { $set: { analysisLeaseId: leaseId, analysisLeaseUntil: new Date(now.getTime() + INBOX_ANALYSIS_LEASE_MS) } }, { new: true })
+            .select("+analysisLeaseId +analysisLeaseUntil").lean()
+          return claimed ? { ...claimed, leaseId } : null
+        },
+        read: async () => AiEmailAnalysis.findOne(identity).lean(),
+        isReady: (current) => !inboxAnalysisNeedsOpenAi(current, {
+          requireReplyTriage, requiredReplyTriageVersion: INBOX_REPLY_TRIAGE_VERSION,
+          requireCurrentThreadContext, currentThreadContextHash: emailThreadContextHash(message.threadContext),
+        }),
+        release: async (claimed) => { await AiEmailAnalysis.updateOne({ ...identity, analysisLeaseId: claimed.leaseId }, { $unset: { analysisLeaseId: 1, analysisLeaseUntil: 1 } }) },
+      })
+      if (acquired.claim) {
+        leaseByKey.set(keyFor(message.messageId, message.contentHash), acquired.claim.leaseId)
+        claimedMessages.push(message)
+      } else if (acquired.row) savedByKey.set(keyFor(message.messageId, message.contentHash), acquired.row)
+    }
+    missing = claimedMessages
+  }
+
+  if (missing.length) {
+    try {
     const context = missing.map((item) => ({
       key: item.key,
       subject: item.subject,
@@ -3789,6 +3839,7 @@ async function loadOrAnalyzeEmailMetadata({
     }, undefined, { agentId: "inbox-classifier", chargeUserCredits, maxCompletionTokens: 5000 })
     const modelDurationMs = Math.max(0, Date.now() - modelStartedAt)
     credits = modelResult.credits
+    modelResults.push(modelResult)
     addModelUsage(execution, modelResult)
     const messageByKey = new Map(missing.map((message) => [message.key, message]))
     for (const item of modelResult.value.items) {
@@ -3817,6 +3868,7 @@ async function loadOrAnalyzeEmailMetadata({
         messageId: message.messageId,
         contentHash: message.contentHash,
         analysisVersion: EMAIL_ANALYSIS_VERSION,
+        categoryDecisionContextHash: inboxCategoryDecisionContextHash(categoryNames, canCreateCategories),
         provider: "openai",
         model: modelResult.model,
         ...analysis,
@@ -3826,19 +3878,19 @@ async function loadOrAnalyzeEmailMetadata({
         analyzedAt: new Date(),
       }
       try {
-        const filter = { userId: ownerId, messageId: message.messageId, contentHash: message.contentHash, analysisVersion: EMAIL_ANALYSIS_VERSION }
-        const persisted = requireCurrentThreadContext || requireReplyTriage
-          ? await AiEmailAnalysis.updateOne(filter, {
-            $set: {
-              ...row,
-              ...(embeddingSourceChanged ? { embeddingAttempts: 0, embeddingNextAttemptAt: null, embeddingLastError: null } : {}),
-            },
-            ...(embeddingSourceChanged ? { $unset: {
-              embedding: 1, embeddingProvider: 1, embeddingModel: 1, embeddingDimensions: 1, embeddedAt: 1,
-              embeddingLeaseId: 1, embeddingLeaseUntil: 1,
-            } } : {}),
-          }, { upsert: true })
-          : await AiEmailAnalysis.updateOne(filter, { $setOnInsert: row }, { upsert: true })
+        const filter = { userId: ownerId, messageId: message.messageId, contentHash: message.contentHash, analysisVersion: EMAIL_ANALYSIS_VERSION, analysisLeaseId: leaseByKey.get(keyFor(message.messageId, message.contentHash)) }
+        const unsetFields: Record<string, number> = { analysisLeaseId: 1, analysisLeaseUntil: 1 }
+        if (embeddingSourceChanged) Object.assign(unsetFields, {
+          embedding: 1, embeddingProvider: 1, embeddingModel: 1, embeddingDimensions: 1, embeddedAt: 1,
+          embeddingLeaseId: 1, embeddingLeaseUntil: 1,
+        })
+        const persisted = await AiEmailAnalysis.updateOne(filter, {
+          $set: {
+            ...row,
+            ...(embeddingSourceChanged ? { embeddingAttempts: 0, embeddingNextAttemptAt: null, embeddingLastError: null } : {}),
+          },
+          $unset: unsetFields,
+        })
         insertedAnalysisCount += persisted.upsertedCount || 0
       } catch (error: any) {
         // A concurrent request can win the unique-key insert. The winner's
@@ -3854,6 +3906,139 @@ async function loadOrAnalyzeEmailMetadata({
       durationMs: modelDurationMs, inputTokens: modelResult.inputTokens, outputTokens: modelResult.outputTokens,
       creditsCharged: modelResult.creditsCharged, estimatedCostUsd: modelResult.estimatedCostUsd,
     })
+    } catch (error) {
+      await Promise.all(missing.map((message) => AiEmailAnalysis.updateOne({
+        userId: ownerId, messageId: message.messageId, contentHash: message.contentHash,
+        analysisVersion: EMAIL_ANALYSIS_VERSION, analysisLeaseId: leaseByKey.get(keyFor(message.messageId, message.contentHash)),
+      }, { $unset: { analysisLeaseId: 1, analysisLeaseUntil: 1 } })))
+      throw error
+    }
+  }
+
+  // Category decisions have a shorter validity boundary than semantic analysis:
+  // category names and create permission can change while the source email and
+  // its intent/triage remain valid. Re-evaluate only the category from saved,
+  // sanitized metadata instead of sending the full email through analysis again.
+  if (refreshCategoryDecision) {
+    const categoryHash = inboxCategoryDecisionContextHash(categoryNames, canCreateCategories)
+    const currentRows: any[] = await AiEmailAnalysis.find({
+      userId: ownerId,
+      analysisVersion: EMAIL_ANALYSIS_VERSION,
+      messageId: { $in: messages.map((message) => message.messageId) },
+    }).lean()
+    const currentByKey = new Map(currentRows.map((row) => [keyFor(row.messageId, row.contentHash), row]))
+    const staleCategoryCandidates = messages.flatMap((message) => {
+      const row: any = currentByKey.get(keyFor(message.messageId, message.contentHash))
+      if (!row || inboxAnalysisNeedsOpenAi(row, { requireReplyTriage, requiredReplyTriageVersion: INBOX_REPLY_TRIAGE_VERSION })) return []
+      return inboxCategoryDecisionNeedsRefresh(row, categoryHash) ? [{ message, row }] : []
+    })
+    const staleCategoryRows: Array<{ message: EmailContext; row: any }> = []
+    const categoryLeaseByKey = new Map<string, string>()
+    for (const candidate of staleCategoryCandidates) {
+      const identity = { userId: ownerId, messageId: candidate.message.messageId, contentHash: candidate.message.contentHash, analysisVersion: EMAIL_ANALYSIS_VERSION }
+      const now = new Date()
+      const leaseId = randomUUID()
+      const claim: any = await AiEmailAnalysis.findOneAndUpdate({ ...identity, $or: [
+        { analysisLeaseUntil: { $exists: false } }, { analysisLeaseUntil: null }, { analysisLeaseUntil: { $lte: now } },
+      ], categoryDecisionContextHash: { $ne: categoryHash } }, { $set: { analysisLeaseId: leaseId, analysisLeaseUntil: new Date(now.getTime() + INBOX_ANALYSIS_LEASE_MS) } }, { new: true })
+        .select("+analysisLeaseId +analysisLeaseUntil").lean()
+      if (claim) {
+        categoryLeaseByKey.set(keyFor(candidate.message.messageId, candidate.message.contentHash), leaseId)
+        staleCategoryRows.push(candidate)
+        continue
+      }
+      const deadline = Date.now() + INBOX_ANALYSIS_LEASE_MS
+      let resolved = false
+      while (Date.now() < deadline) {
+        const current: any = await AiEmailAnalysis.findOne(identity).lean()
+        if (current && !inboxCategoryDecisionNeedsRefresh(current, categoryHash)) { resolved = true; break }
+        const retryNow = new Date()
+        const retryId = randomUUID()
+        const retryClaim: any = await AiEmailAnalysis.findOneAndUpdate({ ...identity, $or: [
+          { analysisLeaseUntil: { $exists: false } }, { analysisLeaseUntil: null }, { analysisLeaseUntil: { $lte: retryNow } },
+        ], categoryDecisionContextHash: { $ne: categoryHash } }, { $set: { analysisLeaseId: retryId, analysisLeaseUntil: new Date(retryNow.getTime() + INBOX_ANALYSIS_LEASE_MS) } }, { new: true })
+          .select("+analysisLeaseId +analysisLeaseUntil").lean()
+        if (retryClaim) {
+          categoryLeaseByKey.set(keyFor(candidate.message.messageId, candidate.message.contentHash), retryId)
+          staleCategoryRows.push(candidate)
+          resolved = true
+          break
+        }
+        await new Promise((resolve) => setTimeout(resolve, 150))
+      }
+      if (!resolved) throw Object.assign(new Error("Inbox category decision is still in progress."), { code: "inbox_analysis_in_progress" })
+    }
+    if (staleCategoryRows.length) {
+      const categoryContext = staleCategoryRows.map(({ message, row }) => ({
+        key: message.key,
+        intent: String(row.intent || "other"),
+        summary: String(row.summary || ""),
+        requestedAction: String(row.requestedAction || ""),
+        entities: row.entities || { brands: [], products: [], dates: [] },
+        replyTriage: row.replyTriage || {},
+      }))
+      const categoryPrompt = [
+        "Choose the best inbox category for each item using only its saved semantic metadata and the currently available categories.",
+        "Do not redo semantic analysis, infer missing facts, or change intent, summary, entities, or reply triage.",
+        `Available categories: ${JSON.stringify(categoryNames)}. Category creation allowed: ${canCreateCategories === true}.`,
+        canCreateCategories
+          ? "Reuse a fitting existing category. If none fits, suggest a concise reusable category only when supported by the saved metadata; otherwise use Uncategorised."
+          : "Use a fitting existing category or Uncategorised. Do not suggest a new category.",
+        `SAVED_METADATA_JSON: ${JSON.stringify(categoryContext)}`,
+      ].join("\n\n")
+      const categoryStartedAt = Date.now()
+      try {
+      const categoryResult = await callJsonModel<{ items: Array<{ key: string; categoryName: string; confidence: number; reason: string }> }>(user, categoryPrompt, "inbox_category_decision", {
+        type: "object", additionalProperties: false, required: ["items"], properties: {
+          items: { type: "array", minItems: staleCategoryRows.length, maxItems: staleCategoryRows.length, items: {
+            type: "object", additionalProperties: false, required: ["key", "categoryName", "confidence", "reason"], properties: {
+              key: { type: "string", enum: staleCategoryRows.map(({ message }) => message.key) },
+              categoryName: { type: "string", minLength: 2, maxLength: 40 },
+              confidence: { type: "number", minimum: 0, maximum: 1 },
+              reason: { type: "string", maxLength: 100 },
+            },
+          } },
+        },
+      }, undefined, { agentId: "inbox-classifier", chargeUserCredits, maxCompletionTokens: 1200 })
+      credits = categoryResult.credits
+      modelResults.push(categoryResult)
+      addModelUsage(execution, categoryResult)
+      const messageByKey = new Map(staleCategoryRows.map(({ message }) => [message.key, message]))
+      for (const item of categoryResult.value.items) {
+        const message = messageByKey.get(item.key)
+        if (!message) continue
+        const categoryName = String(item.categoryName || "Uncategorised").trim().replace(/\s+/g, " ").slice(0, 40) || "Uncategorised"
+        await AiEmailAnalysis.updateOne({
+          userId: ownerId, messageId: message.messageId, contentHash: message.contentHash, analysisVersion: EMAIL_ANALYSIS_VERSION,
+          analysisLeaseId: categoryLeaseByKey.get(keyFor(message.messageId, message.contentHash)),
+        }, { $set: {
+          suggestedCategory: canCreateCategories || categoryNames.some((name) => name.trim().toLowerCase() === categoryName.toLowerCase()) ? categoryName : "Uncategorised",
+          confidence: Math.max(0, Math.min(1, Number(item.confidence) || 0)),
+          reason: String(item.reason || "").trim().slice(0, 100),
+          categoryDecisionContextHash: categoryHash,
+        }, $unset: { analysisLeaseId: 1, analysisLeaseUntil: 1 } })
+      }
+      await Promise.all(staleCategoryRows.map(({ message }) => AiEmailAnalysis.updateOne({
+        userId: ownerId, messageId: message.messageId, contentHash: message.contentHash,
+        analysisVersion: EMAIL_ANALYSIS_VERSION, analysisLeaseId: categoryLeaseByKey.get(keyFor(message.messageId, message.contentHash)),
+      }, { $unset: { analysisLeaseId: 1, analysisLeaseUntil: 1 } })))
+      execution.steps.push({
+        agentId: "inbox-classifier", agentName: "Inbox Classifier", kind: "specialist", status: "succeeded",
+        model: categoryResult.model,
+        promptSummary: `Re-evaluated category decisions for ${staleCategoryRows.length} saved semantic analysis${staleCategoryRows.length === 1 ? "" : "es"} against current categories.`,
+        outputSummary: "Reused saved intent, summary, entities, and reply triage; only category decisions were refreshed.",
+        durationMs: Math.max(0, Date.now() - categoryStartedAt), inputTokens: categoryResult.inputTokens,
+        outputTokens: categoryResult.outputTokens, creditsCharged: categoryResult.creditsCharged,
+        estimatedCostUsd: categoryResult.estimatedCostUsd,
+      })
+      } catch (error) {
+        await Promise.all(staleCategoryRows.map(({ message }) => AiEmailAnalysis.updateOne({
+          userId: ownerId, messageId: message.messageId, contentHash: message.contentHash,
+          analysisVersion: EMAIL_ANALYSIS_VERSION, analysisLeaseId: categoryLeaseByKey.get(keyFor(message.messageId, message.contentHash)),
+        }, { $unset: { analysisLeaseId: 1, analysisLeaseUntil: 1 } })))
+        throw error
+      }
+    }
   }
 
   let analyses: any[] = await AiEmailAnalysis.find({
@@ -3907,15 +4092,15 @@ async function loadOrAnalyzeEmailMetadata({
       const row = finalByKey.get(keyFor(message.messageId, message.contentHash))
       return row ? [[message.key, row] as const] : []
     })),
-    credits,
+    credits: modelResults.length ? modelResults.reduce((total, result) => total + Number(result.credits || 0), 0) : credits,
     newAnalysisCount: insertedAnalysisCount,
     embeddedCount,
     embeddingFailedCount,
-    model: modelResult?.model || null,
-    inputTokens: Number(modelResult?.inputTokens || 0),
-    outputTokens: Number(modelResult?.outputTokens || 0),
-    estimatedCostUsd: modelResult?.estimatedCostUsd ?? null,
-    modelCalled: Boolean(modelResult),
+    model: modelResults.length ? modelResults[modelResults.length - 1]?.model || null : null,
+    inputTokens: modelResults.reduce((total, result) => total + Number(result.inputTokens || 0), 0),
+    outputTokens: modelResults.reduce((total, result) => total + Number(result.outputTokens || 0), 0),
+    estimatedCostUsd: modelResults.length ? modelResults.reduce((total, result) => total + Number(result.estimatedCostUsd || 0), 0) : null,
+    modelCalled: modelResults.length > 0,
   }
 }
 
@@ -6829,7 +7014,11 @@ export async function classifyAndOrganizeInbox({
 
   const existing: any[] = await InboxCategory.find({ userId }).sort({ name: 1 }).select({ name: 1, color: 1 }).lean()
   const categoryNames = existing.map((item) => String(item.name))
-  const canWrite = settings.inboxCategoryWriteEnabled === true
+  const canWrite = shouldWriteInboxCategories({
+    requestedBy,
+    categoryWriteEnabled: settings.inboxCategoryWriteEnabled === true,
+    autoCategorizeEnabled: settings.autoCategorizeEnabled === true,
+  })
   const availableCategorySlots = Math.max(0, MAX_CATEGORIES_PER_USER - existing.length)
   const canCreate = canWrite && settings.autoCategorizeCreateCategoriesEnabled !== false && availableCategorySlots > 0
   const analysisResult = await loadOrAnalyzeEmailMetadata({
@@ -6839,6 +7028,7 @@ export async function classifyAndOrganizeInbox({
     // of thread context only when that workflow needs it.
     requireCurrentThreadContext: false,
     requireReplyTriage: true,
+    refreshCategoryDecision: canWrite,
   })
   const classified = messages.flatMap((message) => {
     const row: any = analysisResult.analysisByMessage.get(message.key)
@@ -6901,20 +7091,12 @@ export async function classifyAndOrganizeInbox({
       const selectedCategory = categoryIsConfident && category && !genericCategoryNames.has(String(category.name || "").toLowerCase())
         ? category
         : null
-      const wasAiOwnedCategory = Boolean(
-        conversation.managerAutoCategorizedCategoryId
-        && conversation.conversationCategoryId
-        && String(conversation.managerAutoCategorizedCategoryId) === String(conversation.conversationCategoryId),
-      )
-      const updateFilter: any = {
-        _id: conversation.conversationId,
+      const updateFilter: any = buildAutoCategoryWriteFilter({
+        conversationId: conversation.conversationId,
         userId: new mongoose.Types.ObjectId(userId),
-        deletedAt: null,
-        $or: [
-          { categoryId: null },
-          ...(wasAiOwnedCategory ? [{ categoryId: conversation.conversationCategoryId, managerAutoCategorizedCategoryId: conversation.conversationCategoryId, managerAutoCategoryNeedsReview: true }] : []),
-        ],
-      }
+        currentCategoryId: conversation.conversationCategoryId,
+        managerAutoCategorizedCategoryId: conversation.managerAutoCategorizedCategoryId,
+      })
       const update = await Conversation.updateOne({
         ...updateFilter,
       }, { $set: {
