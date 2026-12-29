@@ -3881,7 +3881,7 @@ type ResponsesHubTurnDependencies = {
   /** Evaluation-only override; production callers use the central agent catalog. */
   modelOverride?: string
   reasoningEffortOverride?: string
-  onModelCall?: (event: { callIndex: number; model: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string }) => void
+  onModelCall?: (event: { callIndex: number; model: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: { type: string | null; code: string | null; param: string | null; message: string | null } }) => void
   onCapabilityEvent?: (event: { capability: string; action?: string; workflowId?: string | null; status: "started" | "succeeded" | "failed"; durationMs?: number; evidenceToolNames?: string[]; argumentSummary?: Record<string, unknown> }) => void
   onToolDiscovery?: (event: { callIndex: number; toolNames: string[] }) => void
   executeRoute?: (action: ManagerAction, args: Record<string, unknown>, workflowId: string | null) => Promise<unknown>
@@ -7886,16 +7886,19 @@ export async function executeCreatorManagerRequest({
   // records; the routed domain handler fetches the smallest allowlisted data.
   const selectedTemplateId = selectedTemplateIdFrom(conversation, context)
   let managerPlanResult: Awaited<ReturnType<typeof createResponsesHubTurn>>
+  let effectiveManagerModel: string | null = null
   try {
     const runtimeIdentity = getRuntimeIdentity()
     managerPlanResult = context.responsesHubPlanResult || await createResponsesHubTurn(user, prompt, conversation, settings, Boolean(context.selectedBrandId), Boolean(selectedTemplateId), Boolean(context.selectedInboxConversationId && mongoose.isValidObjectId(context.selectedInboxConversationId)), context.platformKnowledge || [], "", {
       onModelCall: (event) => {
+        effectiveManagerModel = event.model
+        execution.model = event.model
         execution.runtimeId = runtimeIdentity.runtimeId
         execution.runtimeCommitSha = runtimeIdentity.commitSha
         execution.architectureVersion = runtimeIdentity.architectureVersion
         const callIndex = (execution.modelCalls || []).length + 1
         execution.modelCalls = [...(execution.modelCalls || []), { ...event, callIndex, stage: "responses_hub" }].slice(-16)
-        console.info(JSON.stringify({ event: "ai_hub_model_call", executionId: String(execution._id || ""), conversationId: String(conversation?._id || ""), taskId: String(execution.workflowTaskId || conversation?.activeWorkflow?.taskId || "") || null, ...runtimeIdentity, model: event.model, reasoningEffort: event.reasoningEffort, callIndex, inputTokens: event.inputTokens, outputTokens: event.outputTokens, durationMs: event.durationMs, status: event.status, errorCode: event.errorCode || null }))
+        console.info(JSON.stringify({ event: "ai_hub_model_call", executionId: String(execution._id || ""), conversationId: String(conversation?._id || ""), taskId: String(execution.workflowTaskId || conversation?.activeWorkflow?.taskId || "") || null, ...runtimeIdentity, model: event.model, reasoningEffort: event.reasoningEffort, callIndex, inputTokens: event.inputTokens, outputTokens: event.outputTokens, durationMs: event.durationMs, status: event.status, errorCode: event.errorCode || null, providerError: event.providerError || null }))
       },
       onCapabilityEvent: (event) => {
         const capabilityEvents = [...(execution.capabilityEvents || []), { ...event, at: new Date() }].slice(-32)
@@ -7972,7 +7975,7 @@ export async function executeCreatorManagerRequest({
     })
   } catch (error: any) {
     execution.steps.push({
-      ...baseStep, status: "failed", model: getAiAgentModelConfig("general-manager").model,
+      ...baseStep, status: "failed", model: effectiveManagerModel || getAiAgentModelConfig("general-manager").model,
       outputSummary: error?.code === "ai_output_limit_reached"
         ? "The model reached its structured-output token limit before returning a complete plan. No account action was run."
         : "The Manager could not produce a valid action plan. No account action was run.",

@@ -27,17 +27,82 @@ export type ResponsesHubInput = {
   maxOutputTokens?: number
   reasoningEffort?: string
   instructions?: string
-  onModelCall?(event: { callIndex: number; model: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string }): void
+  onModelCall?(event: { callIndex: number; model: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: SanitizedResponsesApiError }): void
   onCapabilityEvent?(event: { capability: string; action?: string; workflowId?: string | null; status: "started" | "succeeded" | "failed"; durationMs?: number; evidenceToolNames?: string[]; argumentSummary?: Record<string, unknown> }): void
   onToolDiscovery?(event: { callIndex: number; toolNames: string[] }): void
+}
+
+export type SanitizedResponsesApiError = { type: string | null; code: string | null; param: string | null; message: string | null }
+
+function sanitizedProviderLabel(value: unknown) {
+  if (typeof value !== "string") return null
+  const clean = value.replace(/[^a-z0-9_.\[\]/-]/gi, "").slice(0, 120)
+  return clean || null
+}
+
+function sanitizedProviderMessage(value: unknown) {
+  if (typeof value !== "string") return null
+  const clean = value
+    .replace(/\bBearer\s+[^\s,;]+/gi, "Bearer [redacted]")
+    .replace(/\b(?:sk|rk|proj|org)-[a-z0-9_-]{8,}\b/gi, "[credential redacted]")
+    .replace(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi, "[email redacted]")
+    .replace(/https?:\/\/[^\s"'<>]+/gi, "[url redacted]")
+    .replace(/\b(?:task|conv|user|acct)_[a-z0-9_-]{8,}\b/gi, "[id redacted]")
+    .replace(/\b[a-f\d]{24}\b/gi, "[id redacted]")
+    .replace(/"[^"\r\n]{48,}"|'[^'\r\n]{48,}'/g, "[content redacted]")
+    .replace(/[\r\n\t\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s{2,}/g, " ").trim().slice(0, 400)
+  return clean || null
+}
+
+export function sanitizeResponsesApiError(value: unknown): SanitizedResponsesApiError | undefined {
+  if (!value || typeof value !== "object") return undefined
+  const envelope = value as Record<string, unknown>
+  const error = envelope.error && typeof envelope.error === "object"
+    ? envelope.error as Record<string, unknown>
+    : envelope
+  const result = {
+    type: sanitizedProviderLabel(error.type),
+    code: sanitizedProviderLabel(error.code),
+    param: sanitizedProviderLabel(error.param),
+    message: sanitizedProviderMessage(error.message),
+  }
+  return Object.values(result).some(Boolean) ? result : undefined
 }
 
 const TOOL_SEARCH = {
   type: "tool_search",
 }
 
+function strictFunctionSchema(value: unknown, makeNullable = false): any {
+  if (Array.isArray(value)) return value.map((item) => strictFunctionSchema(item))
+  if (!value || typeof value !== "object") return value
+  const source = value as Record<string, any>
+  const schema: Record<string, any> = { ...source }
+  if (source.properties && typeof source.properties === "object" && !Array.isArray(source.properties)) {
+    const originalRequired = new Set(Array.isArray(source.required) ? source.required.map(String) : [])
+    const properties: Record<string, unknown> = {}
+    for (const [name, property] of Object.entries(source.properties as Record<string, unknown>)) {
+      properties[name] = strictFunctionSchema(property, !originalRequired.has(name))
+    }
+    schema.properties = properties
+    schema.required = Object.keys(properties)
+    schema.additionalProperties = false
+  }
+  if (source.items) schema.items = strictFunctionSchema(source.items)
+  if (makeNullable) {
+    if (Array.isArray(schema.type)) {
+      if (!schema.type.includes("null")) schema.type = [...schema.type, "null"]
+    } else if (typeof schema.type === "string") {
+      schema.type = [schema.type, "null"]
+    }
+    if (Array.isArray(schema.enum) && !schema.enum.includes(null)) schema.enum = [...schema.enum, null]
+  }
+  return schema
+}
+
 function toolSpec(tool: HubDiscoveredTool) {
-  return { type: "function", name: tool.name, description: `${tool.description} (domain: ${tool.domain}; permission: ${tool.permission})`, strict: true, parameters: tool.parameters, ...(tool.deferred ? { defer_loading: true } : {}) }
+  return { type: "function", name: tool.name, description: `${tool.description} (domain: ${tool.domain}; permission: ${tool.permission})`, strict: true, parameters: strictFunctionSchema(tool.parameters), ...(tool.deferred ? { defer_loading: true } : {}) }
 }
 
 function toolPayload(tools: HubDiscoveredTool[]) {
@@ -149,11 +214,11 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
     const reasoningEffort = input.reasoningEffort || null
     const callIndex = ++modelCallIndex
     const callStartedAt = Date.now()
-    const recordCall = (status: "succeeded" | "failed", usage?: any, errorCode?: string) => input.onModelCall?.({
+    const recordCall = (status: "succeeded" | "failed", usage?: any, errorCode?: string, providerError?: SanitizedResponsesApiError) => input.onModelCall?.({
       callIndex, model, reasoningEffort,
       inputTokens: Math.max(0, Number(usage?.input_tokens) || 0),
       outputTokens: Math.max(0, Number(usage?.output_tokens) || 0),
-      durationMs: Math.max(0, Date.now() - callStartedAt), status, ...(errorCode ? { errorCode } : {}),
+      durationMs: Math.max(0, Date.now() - callStartedAt), status, ...(errorCode ? { errorCode } : {}), ...(providerError ? { providerError } : {}),
     })
     try { response = await fetchImpl("https://api.openai.com/v1/responses", {
       method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
@@ -169,7 +234,9 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
     }) } catch (error) { recordCall("failed", undefined, error instanceof Error && error.name === "TimeoutError" ? "timeout" : "request_failed"); return failWithState(error) }
     if (!response) return failWithState(new Error("ai_provider_error"))
     if (!response.ok) {
-      recordCall("failed", undefined, response.status === 429 ? "rate_limited" : `http_${response.status}`)
+      let providerError: SanitizedResponsesApiError | undefined
+      try { providerError = sanitizeResponsesApiError(await response.json()) } catch { /* Provider body is optional; never log it raw. */ }
+      recordCall("failed", undefined, response.status === 429 ? "rate_limited" : `http_${response.status}`, providerError)
       const failure = new Error(response.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error")
       Object.assign(failure, {
         code: response.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error",

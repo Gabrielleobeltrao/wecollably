@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { evaluateResponsesHubAnswer, runResponsesHub, summarizeResponsesHubConversation, summarizeCapabilityArguments } from "../src/services/aiTeamResponsesHub.js"
+import { evaluateResponsesHubAnswer, runResponsesHub, sanitizeResponsesApiError, summarizeResponsesHubConversation, summarizeCapabilityArguments } from "../src/services/aiTeamResponsesHub.js"
 
 test("native tool search loads a deferred tool before its function call", async () => {
   const requests: any[] = []
@@ -37,6 +37,29 @@ test("native tool search loads a deferred tool before its function call", async 
   const namespace = requests[0].tools.find((tool: any) => tool.type === "namespace" && tool.name === "brands")
   assert.equal(namespace.tools[0].defer_loading, true)
   assert.equal(requests[1].input.at(-1).type, "function_call_output")
+})
+
+test("strict function schemas preserve optional arguments as required nullable fields", async () => {
+  let request: any
+  await runResponsesHub({
+    prompt: "Draft a bio",
+    apiKey: "test-key",
+    fetchImpl: async (_url, init) => {
+      request = JSON.parse(String(init?.body || "{}"))
+      return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "Ready." }] }] }), { status: 200 })
+    },
+    tools: [{
+      name: "draft_bio", domain: "creator_profile", description: "Draft a bio", permission: "profile.write", deferred: true,
+      parameters: { type: "object", properties: { objective: { type: "string" }, language: { type: "string", enum: ["en", "pt"] } }, required: ["objective"], additionalProperties: false },
+      execute: async () => ({ ok: true }),
+    }],
+  })
+  const schema = request.tools.find((tool: any) => tool.type === "namespace").tools[0].parameters
+  assert.deepEqual(schema.required, ["objective", "language"])
+  assert.equal(schema.properties.objective.type, "string")
+  assert.deepEqual(schema.properties.language.type, ["string", "null"])
+  assert.deepEqual(schema.properties.language.enum, ["en", "pt", null])
+  assert.equal(schema.additionalProperties, false)
 })
 
 test("Hub records the effective model, reasoning, token usage, and capability lifecycle per call", async () => {
@@ -79,7 +102,7 @@ test("provider HTTP failures retain the provider status and error category witho
   let toolRuns = 0
   await assert.rejects(runResponsesHub({
     prompt: "Draft a bio", model: "gpt-6.1-sol", reasoningEffort: "medium", apiKey: "test-key",
-    fetchImpl: async () => new Response(JSON.stringify({ error: { message: "private provider details" } }), { status: 400 }),
+    fetchImpl: async () => new Response(JSON.stringify({ error: { type: "invalid_request_error", code: "invalid_value", param: "tools[0].parameters", message: "Schema rejected for creator@example.test with sk-test_secret_value_1234 and resource 507f1f77bcf86cd799439011." } }), { status: 400 }),
     tools: [{
       name: "draft_bio", domain: "creator_profile", description: "Draft a profile bio.", permission: "creator.profile.bio.draft",
       parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
@@ -91,7 +114,23 @@ test("provider HTTP failures retain the provider status and error category witho
   assert.equal(modelCalls[0].model, "gpt-6.1-sol")
   assert.equal(modelCalls[0].reasoningEffort, "medium")
   assert.equal(modelCalls[0].errorCode, "http_400")
+  assert.deepEqual(modelCalls[0].providerError, {
+    type: "invalid_request_error", code: "invalid_value", param: "tools[0].parameters",
+    message: "Schema rejected for [email redacted] with [credential redacted] and resource [id redacted].",
+  })
   assert.equal(toolRuns, 0)
+})
+
+test("provider error sanitizer extracts only the provider error fields and bounds sensitive text", () => {
+  assert.deepEqual(sanitizeResponsesApiError({ error: {
+    type: "invalid_request_error", code: "unsupported_parameter", param: "reasoning.effort",
+    message: "Invalid value for user@example.test: Bearer abcdef123456 and https://private.example/path",
+    request_id: "private-request-id", body: "full prompt must not be logged",
+  } }), {
+    type: "invalid_request_error", code: "unsupported_parameter", param: "reasoning.effort",
+    message: "Invalid value for [email redacted]: Bearer [redacted] and [url redacted]",
+  })
+  assert.equal(sanitizeResponsesApiError({ error: { message: "" } }), undefined)
 })
 
 test("repeated identical calls do not execute twice", async () => {
