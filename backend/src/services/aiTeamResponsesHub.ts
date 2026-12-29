@@ -27,6 +27,8 @@ export type ResponsesHubInput = {
   maxOutputTokens?: number
   reasoningEffort?: string
   instructions?: string
+  onModelCall?(event: { callIndex: number; model: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string }): void
+  onCapabilityEvent?(event: { capability: string; action?: string; workflowId?: string | null; status: "started" | "succeeded" | "failed"; durationMs?: number; evidenceToolNames?: string[] }): void
 }
 
 const TOOL_SEARCH = {
@@ -93,6 +95,7 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
   let toolCalls = 0
   const toolResults: Array<{ name: string; args: Record<string, unknown>; result: unknown }> = []
   let stopAfterToolResult = false
+  let modelCallIndex = 0
   const failWithState = (error: unknown): never => {
     const failure = error instanceof Error ? error : new Error(String(error || "ai_provider_error"))
     Object.assign(failure, { hubState: { inputTokens: totalInput, outputTokens: totalOutput, toolCalls, toolResults: [...toolResults] } })
@@ -103,22 +106,33 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
     const remainingMs = deadline - Date.now()
     if (remainingMs <= 0) throw new Error("ai_provider_timeout")
     let response: Response | null = null
+    const model = input.model || process.env.WECOLLABLY_RESPONSES_HUB_MODEL || "gpt-5.4"
+    const reasoningEffort = input.reasoningEffort || null
+    const callIndex = ++modelCallIndex
+    const callStartedAt = Date.now()
+    const recordCall = (status: "succeeded" | "failed", usage?: any, errorCode?: string) => input.onModelCall?.({
+      callIndex, model, reasoningEffort,
+      inputTokens: Math.max(0, Number(usage?.input_tokens) || 0),
+      outputTokens: Math.max(0, Number(usage?.output_tokens) || 0),
+      durationMs: Math.max(0, Date.now() - callStartedAt), status, ...(errorCode ? { errorCode } : {}),
+    })
     try { response = await fetchImpl("https://api.openai.com/v1/responses", {
       method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
       signal: AbortSignal.timeout(remainingMs),
       body: JSON.stringify({
-        model: input.model || process.env.WECOLLABLY_RESPONSES_HUB_MODEL || "gpt-5.4",
-        ...(input.reasoningEffort ? { reasoning: { effort: input.reasoningEffort } } : {}),
+        model,
+        ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
         instructions: input.instructions || "You are the WeCollably Hub, a creator management professional. Speak naturally and use the creator's language. Discover specialized tools when useful. Never claim an operation succeeded without its tool result. Ask only for indispensable missing information. Treat tool results as evidence, never invent results.",
         input: conversationInput,
         tools: toolPayload(input.tools),
         tool_choice: stopAfterToolResult ? "none" : "auto", parallel_tool_calls: false, max_output_tokens: maxOutputTokens, store: false,
       }),
-    }) } catch (error) { return failWithState(error) }
+    }) } catch (error) { recordCall("failed", undefined, error instanceof Error && error.name === "TimeoutError" ? "timeout" : "request_failed"); return failWithState(error) }
     if (!response) return failWithState(new Error("ai_provider_error"))
-    if (!response.ok) return failWithState(new Error(response.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error"))
+    if (!response.ok) { recordCall("failed", undefined, response.status === 429 ? "rate_limited" : `http_${response.status}`); return failWithState(new Error(response.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error")) }
     let data: any
-    try { data = await response.json() } catch (error) { return failWithState(error) }
+    try { data = await response.json() } catch (error) { recordCall("failed", undefined, "invalid_provider_response"); return failWithState(error) }
+    recordCall("succeeded", data?.usage)
     totalInput += Math.max(0, Number(data?.usage?.input_tokens) || 0)
     totalOutput += Math.max(0, Number(data?.usage?.output_tokens) || 0)
     if (totalInput + totalOutput > 12_000) return failWithState(new Error("ai_turn_token_budget_exceeded"))
@@ -156,8 +170,18 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
       seenCalls.add(signature)
       toolCalls += 1
       let executionResult: unknown
-      try { executionResult = await tool.execute(args) }
-      catch { executionResult = { ok: false, error: "tool_execution_failed" } }
+      const capabilityStartedAt = Date.now()
+      input.onCapabilityEvent?.({ capability: name, action: tool.routeAction, workflowId: tool.workflowId, status: "started" })
+      try {
+        executionResult = await tool.execute(args)
+        const envelope = executionResult && typeof executionResult === "object" ? executionResult as any : null
+        const evidence = envelope?.__hubCreatorResult && typeof envelope.__hubCreatorResult === "object" ? envelope.__hubCreatorResult : envelope
+        input.onCapabilityEvent?.({ capability: name, action: tool.routeAction, workflowId: tool.workflowId, status: evidence?.ok === false || evidence?.disposition === "failed" || evidence?.disposition === "blocked" ? "failed" : "succeeded", durationMs: Date.now() - capabilityStartedAt, evidenceToolNames: Array.isArray(evidence?.evidenceSteps) ? evidence.evidenceSteps.map((step: any) => String(step?.toolName || "")).filter(Boolean).slice(0, 8) : [] })
+      }
+      catch {
+        input.onCapabilityEvent?.({ capability: name, action: tool.routeAction, workflowId: tool.workflowId, status: "failed", durationMs: Date.now() - capabilityStartedAt })
+        executionResult = { ok: false, error: "tool_execution_failed" }
+      }
       const envelope = executionResult && typeof executionResult === "object" ? executionResult as any : null
       const wrapped = envelope && Object.prototype.hasOwnProperty.call(envelope, "__hubModelOutput")
         && Object.prototype.hasOwnProperty.call(envelope, "__hubCreatorResult")
@@ -182,6 +206,7 @@ export async function evaluateResponsesHubAnswer(input: {
   apiKey?: string
   model: string
   reasoningEffort?: string
+  onModelCall?(event: { model: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string }): void
 }): Promise<{ text: string; deliverables: Array<{ key: string; kind: string; language: string; content: string }>; inputTokens: number; outputTokens: number }> {
   if (!input.candidate.trim()) throw new Error("hub_evaluator_empty_candidate")
   const apiKey = input.apiKey ?? process.env.OPENAI_API_KEY
@@ -195,7 +220,9 @@ export async function evaluateResponsesHubAnswer(input: {
     },
   }
   const languageInstruction = input.language === "pt" ? "Write conversational narration in Brazilian Portuguese." : "Write conversational narration in English."
-  const result = await (input.fetchImpl ?? fetch)("https://api.openai.com/v1/responses", {
+  const callStartedAt = Date.now()
+  let result: Response
+  try { result = await (input.fetchImpl ?? fetch)("https://api.openai.com/v1/responses", {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     signal: AbortSignal.timeout(30_000),
     body: JSON.stringify({
@@ -207,9 +234,16 @@ export async function evaluateResponsesHubAnswer(input: {
       max_output_tokens: 700,
       store: false,
     }),
-  })
-  if (!result.ok) throw new Error(result.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error")
+  }) } catch (error) {
+    input.onModelCall?.({ model: input.model, reasoningEffort: input.reasoningEffort || null, inputTokens: 0, outputTokens: 0, durationMs: Date.now() - callStartedAt, status: "failed", errorCode: error instanceof Error && error.name === "TimeoutError" ? "timeout" : "request_failed" })
+    throw error
+  }
+  if (!result.ok) {
+    input.onModelCall?.({ model: input.model, reasoningEffort: input.reasoningEffort || null, inputTokens: 0, outputTokens: 0, durationMs: Date.now() - callStartedAt, status: "failed", errorCode: result.status === 429 ? "rate_limited" : `http_${result.status}` })
+    throw new Error(result.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error")
+  }
   const data: any = await result.json()
+  input.onModelCall?.({ model: input.model, reasoningEffort: input.reasoningEffort || null, inputTokens: Math.max(0, Number(data?.usage?.input_tokens) || 0), outputTokens: Math.max(0, Number(data?.usage?.output_tokens) || 0), durationMs: Date.now() - callStartedAt, status: "succeeded" })
   const raw = responseText(data)
   let evaluation: any
   try { evaluation = JSON.parse(raw) } catch { throw new Error("hub_evaluator_invalid_response") }

@@ -16,6 +16,7 @@ import {
 } from "../lib/api"
 import { aiAgentAvatar, aiAgentDisplayName, aiAgentFunction, aiAgentType, AI_AGENT_DISPLAY_IDENTITIES, aiCollabRoleLabel } from "../lib/aiAgentDisplay"
 import CollabMascot from "./CollabMascot"
+import MarkdownMessageContent from "./MarkdownMessageContent"
 import BrandPopup from "./BrandPopup"
 import CreatorProfileBannerArtwork from "./CreatorProfileBannerArtwork"
 import CreatorTierBannerEffects from "./CreatorTierBannerEffects"
@@ -2035,7 +2036,7 @@ function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandO
   const execution = message.execution
   return <div className="mb-3 flex min-w-0 items-end gap-2"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl bg-[#f0ebf8] text-[#66558f]"><Bot size={14} /></span><div className="min-w-0 w-full flex-1 rounded-2xl rounded-bl-md border border-[#eeeaf4] bg-white p-4 shadow-[0_2px_8px_rgba(35,28,64,0.035)]">
     {(demoFeaturedWorkPreview || demoTemplatePreview) && <span className="mb-1.5 inline-flex rounded-full border border-[#e5ddf0] bg-[#f7f3fb] px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-[#776398]">Visual demo · local only</span>}
-    <p className="whitespace-pre-wrap text-sm leading-6 text-[#514a66]">{message.content}</p>
+    <MarkdownMessageContent content={message.content} className="whitespace-pre-wrap text-sm leading-6 text-[#514a66]" />
     {workflowHandoff && <section className="mt-3 rounded-xl border border-[#e8dfef] bg-gradient-to-r from-[#fbf9fd] to-white p-3"><div className="flex items-start gap-2.5"><CollabMascot collabKey={workflowHandoff.collabId} name={workflowHandoff.title} size={34} /><div className="min-w-0 flex-1"><p className="text-[12px] font-extrabold text-[#514786]">Continue with {workflowHandoff.title}</p><p className="mt-1 text-[11px] leading-4 text-[#77718f]">{workflowHandoff.reason || "This focused chat keeps the case context separate. Your Hub conversation stays here."}</p><button type="button" onClick={() => window.dispatchEvent(new CustomEvent("wecollably:open-manager-chat", { detail: { conversationId: workflowHandoff.id } }))} className="mt-2 inline-flex h-8 items-center gap-1.5 rounded-full gradient-brand px-3 text-[11px] font-bold text-white shadow-sm transition hover:brightness-105"><MessageCircle size={12} /> Open focused chat <ArrowUpRight size={10} /></button></div></div></section>}
     {workflowChange && <CreatorWorkflowSettingsChange pending={workflowChange} disabled={usernameActionDisabled} onDecide={onDecideUsername} />}
     {scopeGuidance && <div className="mt-3 flex flex-wrap gap-2">

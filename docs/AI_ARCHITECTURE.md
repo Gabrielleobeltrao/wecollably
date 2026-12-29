@@ -191,6 +191,14 @@ Validação desta revisão: build do backend passou; regressões focadas de Engi
 - Mensagens completas permanecem em `messages`; `conversationSummary` guarda resumo progressivo até um índice de mensagem, com as seis mensagens mais recentes preservadas no contexto. Memória duradoura de creator e checkpoints operacionais continuam separados.
 - Testes usam provider simulado para tool search nativo, recibos reais no turno seguinte, bloqueio após disposição pendente, fluxo controller → Hub → handler → persistência, replay idempotente, avaliação de conteúdo, resumo, limites e continuidade. A validação live e a limitação de casos Jessica estão registradas no checkpoint mais recente de `docs/PROGRESS.md`.
 
+## Interpretação conversacional antes do dispatch (2026-12-28)
+
+- Mensagens normais chegam ao Responses Hub antes da seleção de uma ação. Foram removidos atalhos por texto para saudação/data, consulta de identidade de email, busca/organização da inbox, follow-up, afiliados e criação de categoria, além da inferência de resposta para o último email aberto no controller.
+- Organização e drafts de follow-up continuam como operações do `inbox_request`; o Hub escolhe `organize`, `followup_draft` ou `opened_noreply_draft` e o handler existente mantém consentimento, plano, elegibilidade e confirmação. Consultas de identidade privada não são expostas como ferramenta.
+- Seleções explícitas vindas da UI continuam estruturadas. Confirmação/cancelamento só continuam a ação pendente identificada pelo servidor; autorização, escopo, validação, idempotência e bloqueios de envio/exclusão permanecem determinísticos.
+- Foi removido o vínculo heurístico de uma frase curta de resposta com a última conversa visualizada. O Hub recebe o histórico/resultados e seleciona a operação e o alvo, ou pede uma escolha.
+- A regressão de template após email anterior confirma que o corpo persistido aparece no contexto do Hub e pode ser enviado à capability de templates. A suíte e o build do backend passam; nenhuma chamada real, escrita de produção, deploy ou envio de email foi realizado nesta etapa.
+
 ## Ensaio isolado LLM-first (2026-12-28)
 
 - `backend/evals/llmFirstReplay.ts` compara seis combinações com o replay local dos sete turnos da Jessica. O baseline chama o `createResponsesHubTurn` real, com o construtor de contexto, catálogo/schemas de rota e política atuais; a execução de cada rota é substituída por recibo sandbox. O braço LLM-first usa contexto selecionado por orçamento, ferramentas de leitura/draft independentes e um store de resultados em memória por conversa/usuário. Nenhum braço carrega Mongo nem chama handlers de escrita.
@@ -212,3 +220,9 @@ Validação desta revisão: build do backend passou; regressões focadas de Engi
 - O contexto separa conversa recente, resumo, memória persistente, conhecimento publicado, estado operacional e referências a resultados. A recuperação lê mensagens persistidas em `AiTeamConversation.messages` da conversa autenticada, sem nova infraestrutura de banco.
 - A revisão adicional fica restrita a bios, pitches e templates produzidos. Conversas e resultados de leitura não recebem uma segunda chamada de revisão.
 - A suíte usa Responses API simulada, handlers isolados e persistência mockada. Não foi feita validação com provedor vivo ou banco real; a matriz ampla permanece incompleta e não foi repetida nesta etapa.
+
+## Observabilidade e referências a conteúdo (2026-12-28)
+
+- `/health/runtime` expõe commit SHA, ID da instância/runtime e versão LLM-first, sem configuração sensível. Execuções persistem esses identificadores e registram chamadas de modelo, medidas estimadas dos segmentos de contexto, eventos de capability e nomes de recibos reais; prompts e argumentos não são registrados nesses eventos.
+- Resultados estruturados recentes incluem o conteúdo gerado que o Hub pode reutilizar como entrada de uma capability. A identidade de email deixa de interceptar mensagens que apenas mencionam um endereço dentro de outra solicitação. Aplicar uma bio reaproveitada continua vinculado ao draft exato e à confirmação pendente da mesma conversa/tarefa.
+- A resposta do chat renderiza o subconjunto Markdown seguro em vez de exibir os delimitadores como texto.

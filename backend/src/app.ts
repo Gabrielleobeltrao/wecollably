@@ -22,6 +22,7 @@ import businessRoutes from "./routes/business.routes.js"
 import aiTeamRoutes from "./routes/aiTeam.routes.js"
 import talentRoutes from "./routes/talent.routes.js"
 import { trackOpen, trackClick } from "./controllers/tracking.controller.js"
+import { getRuntimeIdentity } from "./services/runtimeIdentity.js"
 
 const app = express()
 app.set("trust proxy", 1)
@@ -29,6 +30,7 @@ app.use(helmet({ crossOriginResourcePolicy: false }))
 
 // Health
 app.get("/health", (_req: Request, res: Response) => res.status(200).send("ok"))
+app.get("/health/runtime", (_req: Request, res: Response) => res.status(200).json({ status: "ok", ...getRuntimeIdentity() }))
 
 // Open-tracking pixel — público, sem auth, retorna gif transparente 1x1.
 // Roteado ANTES dos middlewares de auth/json pra ser o mais leve possível.

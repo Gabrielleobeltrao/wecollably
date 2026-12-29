@@ -1,6 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { buildAiTeamRegisteredChecklist, resolveAiTeamRegisteredOutcome, runAiTeamRegisteredDomainHandler, runAiTeamRegisteredWorkflow } from "../src/services/aiTeamWorkflowEngine.js"
+import { mergeRegisteredCapabilityReceipts } from "../src/services/aiTeamManager.js"
 import { getAiTeamWorkflowDefinition, getAiTeamWorkflowForManagerAction, listAiTeamCapabilityDefinitions, listAiTeamWorkflowDefinitions, validateAiTeamWorkflowRegistry } from "../src/services/aiTeamWorkflowRegistry.js"
 import type { AiTeamToolResult, AiTeamTypedTool } from "../src/services/aiTeamAgentLoop.js"
 
@@ -203,6 +204,24 @@ test("registered brand search, recommendation, and individual or batch send requ
     workflowId: "creator.brand.outreach", executionStatus: "succeeded", metadata: { kind: "account_profile_answer" },
     steps: [{ kind: "tool", toolName: "read_creator_profile", status: "succeeded" }],
   }).disposition, "failed")
+})
+
+test("nested recommendation receipt survives the Hub adapter and still satisfies exact Registry evidence", () => {
+  const execution: any = { steps: [] }
+  mergeRegisteredCapabilityReceipts(execution, [{ result: {
+    workflowId: "creator.brand.recommendations",
+    metadata: { kind: "brand_search_results", recommendationMode: true },
+    evidenceSteps: [{ kind: "tool", toolName: "recommend_profile_matched_brands", status: "succeeded" }],
+  } }])
+  assert.deepEqual(resolveAiTeamRegisteredOutcome({
+    workflowId: "creator.brand.recommendations", executionStatus: "succeeded",
+    metadata: { kind: "brand_search_results", recommendationMode: true }, steps: execution.steps,
+  }), { disposition: "completed" })
+  mergeRegisteredCapabilityReceipts(execution, [{ result: { evidenceSteps: [{ kind: "tool", toolName: "recommend_profile_matched_brands", status: "succeeded" }] } }])
+  assert.equal(execution.steps.length, 1, "receipt replay is deduplicated")
+  const unsafe: any = { steps: [] }
+  mergeRegisteredCapabilityReceipts(unsafe, [{ result: { evidenceSteps: [{ kind: "tool", toolName: "recommend_profile_matched_brands", status: "failed" }] } }])
+  assert.equal(unsafe.steps.length, 0, "failed evidence is never promoted")
 })
 
 test("registered checklist labels and task domain come from the selected workflow catalog", () => {

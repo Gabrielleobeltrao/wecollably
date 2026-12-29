@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test, { afterEach, beforeEach } from "node:test"
-import { createResponsesHubTurn, normalizeResponsesHubRouteOutput } from "../src/services/aiTeamManager.js"
+import { createResponsesHubTurn, isExactPendingGeneratedBioApproval, normalizeResponsesHubRouteOutput } from "../src/services/aiTeamManager.js"
 
 const originalApiKey = process.env.OPENAI_API_KEY
 beforeEach(() => { process.env.OPENAI_API_KEY = "test-key" })
@@ -31,6 +31,17 @@ test("action-argument deliverable language survives router normalization", () =>
   assert.equal(plan.responseLanguage, "en")
   assert.equal(plan.requestedContentLanguage, "French")
   assert.equal(plan.pitchBody, "Bonjour.")
+})
+
+test("a profile write may reuse only the exact persisted bio from the matching pending draft", () => {
+  const conversation = {
+    activeWorkflow: { status: "awaiting_confirmation", action: "account_request", interactionKind: "profile_bio_draft" },
+    messages: [{ role: "assistant", metadata: { kind: "profile_bio_draft", bio: "A ceramics creator focused on thoughtful home pieces." } }],
+  }
+  const pendingReply = { turnIntent: "pending_reply" } as any
+  assert.equal(isExactPendingGeneratedBioApproval(conversation, "A ceramics creator focused on thoughtful home pieces.", pendingReply), true)
+  assert.equal(isExactPendingGeneratedBioApproval(conversation, "A different bio.", pendingReply), false)
+  assert.equal(isExactPendingGeneratedBioApproval(conversation, "A ceramics creator focused on thoughtful home pieces.", { turnIntent: "conversation" } as any), false)
 })
 
 test("Responses Hub is the default native Registry function-call path", async () => {
@@ -83,6 +94,56 @@ test("Responses Hub is the default native Registry function-call path", async ()
     assert.ok(inboxTool)
     assert.equal(inboxTool.parameters.properties.inboxOperation.enum.includes("delete_permanently"), false)
     assert.equal(requests[0].reasoning.effort, "low")
+  } finally {
+    if (priorApiKey === undefined) delete process.env.OPENAI_API_KEY
+    else process.env.OPENAI_API_KEY = priorApiKey
+  }
+})
+
+test("a request to turn the previous generated email into a template reaches the Hub with its exact body", async () => {
+  const priorApiKey = process.env.OPENAI_API_KEY
+  process.env.OPENAI_API_KEY = "test-key"
+  const emailBody = "Hello Armani Beauty, I create editorial beauty content and would love to discuss a collaboration."
+  const requests: any[] = []
+  let dispatched: any = null
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body || "{}"))
+    requests.push(body)
+    if (requests.length === 1) {
+      const available = body.tools.flatMap((tool: any) => tool.type === "namespace" ? tool.tools : [tool])
+      const templateTool = available.find((tool: any) => tool.name === "hub_capability_template_request")
+      assert.ok(templateTool)
+      const args: Record<string, unknown> = {}
+      for (const [key, schema] of Object.entries(templateTool.parameters.properties as Record<string, any>)) {
+        args[key] = Array.isArray(schema.enum) ? schema.enum[0]
+          : schema.type === "array" ? []
+            : schema.type === "boolean" ? false
+              : schema.type === "number" ? 0 : ""
+      }
+      Object.assign(args, { templateOperation: "create", templateType: "initial", templateName: "Armani introduction", templateTitle: "A creator introduction", templateBody: emailBody })
+      return new Response(JSON.stringify({ output: [
+        { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: templateTool.name }] },
+        { type: "function_call", name: templateTool.name, call_id: "template-from-prior-email", arguments: JSON.stringify(args) },
+      ], usage: { input_tokens: 91, output_tokens: 24 } }), { status: 200 })
+    }
+    return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "I prepared the template for review." }] }], usage: { input_tokens: 37, output_tokens: 10 } }), { status: 200 })
+  }
+  try {
+    const result = await createResponsesHubTurn(
+      { _id: "creator-1", plan: "max", aiCreditsUsage: {} },
+      "legal, cria um template para mim com esse email",
+      { collabId: null, messages: [{ role: "assistant", content: emailBody, metadata: { kind: "email_draft_created", body: emailBody } }], workflowTasks: [], pendingActions: [] },
+      settings, false, false, false, [], "",
+      { responsesFetch: fetchImpl, skipResponsesUsageCharge: true, executeRoute: async (action, args, workflowId) => {
+        dispatched = { action, args, workflowId }
+        return { ok: true, disposition: "awaiting_confirmation", text: "I prepared the template for review.", metadata: { kind: "creator_template_change" }, stopLoop: true }
+      } },
+    )
+    assert.ok(JSON.stringify(requests[0].input).includes(emailBody))
+    assert.equal(dispatched.action, "template_request")
+    assert.equal(dispatched.args.templateBody, emailBody)
+    assert.equal(dispatched.workflowId, "creator.templates")
+    assert.equal(result.value.action, "template_request")
   } finally {
     if (priorApiKey === undefined) delete process.env.OPENAI_API_KEY
     else process.env.OPENAI_API_KEY = priorApiKey

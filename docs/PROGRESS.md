@@ -1,5 +1,14 @@
 # Progresso e checkpoints
 
+## Correções de continuidade/observabilidade do Hub (2026-12-28)
+
+- Corrigida a leitura determinística falsa de identidade de email que interceptava pedidos de conteúdo para uso próprio; perguntas reais sobre identidade continuam na leitura account-scoped.
+- O contexto LLM-first agora carrega os campos de conteúdo de resultados estruturados recentes; aplicação de bio só reutiliza o texto exato de um draft persistido com fluxo de confirmação pendente correspondente. A descoberta da capability de templates permanece ligada ao Registry.
+- O adapter da capability propaga workflowId e recibos bem-sucedidos efetivamente devolvidos pelo handler; a validação de evidência do Registry permanece ativa.
+- Incluídos endpoint `/health/runtime`, metadados de runtime por execução e telemetria de chamadas/capabilities/contexto sem prompts ou argumentos. O chat agora renderiza Markdown seguro.
+- Build backend e frontend passaram; testes focados passaram (43/43) e suíte backend passou (144/144). Há aviso Mongoose preexistente de índice duplicado em `relationshipId`.
+- Não houve acesso a logs de produção nem chamada real à LLM; o relato da execução Armani não está disponível como trace verificável nesta sessão. Causa da interceptação foi reproduzida pelo código e teste local. Commit, push e deploy ainda pendentes de verificação final.
+
 ## Hub — consolidação do workflow compartilhado (2026-12-27)
 
 - Adicionada arquitetura server-owned em cinco camadas na documentação: Hub, Workflow Registry, Workflow Engine, Collabs e Tools.
@@ -167,3 +176,11 @@ Release note: no deployment or commit has been made. The backend suite passed; p
 - Backend build passou. Suíte completa passou **139/139** após alinhar a regressão de segurança aos controles sanitizados pelo servidor.
 - Smoke mínimo passou com `gpt-6-luna/low` e um banco temporário derivado do URI local `wecollably_dev`, removido no encerramento. Passaram conversa/mudança/retomada, busca real de marca, recuperação do resultado estruturado após novo load, update de bio em conta sintética, proposta de template e cancelamento. `brandChatSendEnabled=false`; nenhum envio ocorreu.
 - Backend build e testes passaram **139/139**; frontend build passou. `frontend lint` permanece com 532 erros `no-explicit-any` e 41 warnings em arquivos não tocados; não bloqueou o build. Nenhum benchmark amplo foi repetido.
+
+## Remoção de interceptações semânticas pré-Hub (2026-12-28)
+
+- Branch de trabalho: `experiment/llm-first-hub`. Mensagens normais passam pelo Hub antes de escolher ferramenta. Removidos atalhos por conteúdo para saudação/data, identidade de email, busca e organização de inbox, follow-up, afiliados e criação de categoria; removida também a inferência no controller que convertia uma frase curta em resposta ao último email aberto.
+- Organização e drafts de follow-up foram expostos como operações de `inbox_request` selecionáveis pelo Hub, reutilizando os serviços existentes e suas verificações. Seleção explícita de UI e confirmação/cancelamento vinculados a ações pendentes permanecem server-side.
+- Removidas substituições semânticas pós-Hub para edição de template e alguns parâmetros de busca; o modelo mantém a decisão, enquanto escopo, permissão e validações de execução permanecem determinísticos. Dados de login/recuperação não são capability do Hub.
+- Adicionada regressão simulada para “cria um template ... com esse email”: confirma que o corpo gerado anteriormente está no contexto, que a capability `creator.templates` é disponibilizada e que os argumentos chegam ao handler.
+- Validação: `npm --prefix backend run build` passou; `npm --prefix backend test` passou **145/145**; aviso de índice Mongoose duplicado `relationshipId` continua preexistente. Não houve chamada real à API, acesso/escrita em produção, commit, push ou deploy.

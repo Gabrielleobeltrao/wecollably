@@ -30,6 +30,26 @@ test("direct capability discovery preserves account feature gates", () => {
   assert.equal(tools.some((item) => item.name === "hub_capability_send_brand_email"), false)
 })
 
+test("template capability remains available to the LLM-first Hub when permissions allow it", () => {
+  const tools = createLlmFirstResponsesHubTools({
+    settings: {}, conversation: { messages: [], pendingActions: [], workflowTasks: [] },
+  })
+  assert.ok(tools.some((item) => item.name === "hub_capability_template_request" && item.workflowId === "creator.templates"))
+})
+
+test("inbox organization and follow-up operations are discovered by the Hub under existing permissions", () => {
+  const tools = createLlmFirstResponsesHubTools({
+    settings: { inboxReadEnabled: true, inboxReplyEnabled: true },
+    conversation: { messages: [], pendingActions: [], workflowTasks: [] },
+  })
+  const inbox = tools.find((item) => item.name === "hub_capability_inbox_request")
+  assert.ok(inbox)
+  const operations = ((inbox.parameters.properties as any).inboxOperation.enum as string[])
+  assert.ok(operations.includes("organize"))
+  assert.ok(operations.includes("followup_draft"))
+  assert.ok(operations.includes("opened_noreply_draft"))
+})
+
 test("direct capability adapter binds a matching pending action to its saved task", async () => {
   let dispatched: any = null
   const conversation = {
@@ -120,7 +140,7 @@ test("persisted structured result retrieval is conversation scoped and returns s
 })
 
 test("LLM-first context preserves complete recent turns and structured result references", () => {
-  const message = { _id: "result-1", role: "assistant", content: "A saved draft summary", createdAt: new Date(), metadata: { kind: "email_draft_created", workflowTaskId: "task-1" } }
+  const message = { _id: "result-1", role: "assistant", content: "A saved draft summary", createdAt: new Date(), metadata: { kind: "email_draft_created", workflowTaskId: "task-1", subject: "A subject", body: "The complete generated email body.", pendingAction: { template: { title: "Nested saved title", body: "Nested saved template content." } } } }
   const longContent = "A complete assistant response. ".repeat(100)
   const context = JSON.parse(buildLlmFirstHubContext({
     prompt: "Can you revise that saved draft?", conversation: { messages: [message, { role: "assistant", content: longContent }], activeWorkflow: null },
@@ -129,4 +149,8 @@ test("LLM-first context preserves complete recent turns and structured result re
   assert.equal(context.recentConversation[1].content, longContent)
   assert.equal(context.persistentCreatorMemory[0].value, "ceramics")
   assert.equal(context.previousStructuredResults[0].reference, "result-1")
+  assert.ok(context.previousStructuredResults[0].deliverables.some((item: any) => item.path === "metadata.subject" && item.content === "A subject"))
+  assert.ok(context.previousStructuredResults[0].deliverables.some((item: any) => item.path === "metadata.body" && item.content === "The complete generated email body."))
+  assert.ok(context.previousStructuredResults[0].deliverables.some((item: any) => item.path === "metadata.pendingAction.template.title" && item.content === "Nested saved title"))
+  assert.ok(context.previousStructuredResults[0].deliverables.some((item: any) => item.path === "metadata.pendingAction.template.body" && item.content === "Nested saved template content."))
 })

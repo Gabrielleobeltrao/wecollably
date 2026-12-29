@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { getRecentInboxReplyTarget, inferInboxSelectionOperation } from "../src/services/aiTeamInboxSelection.js"
+import { inferInboxSelectionOperation } from "../src/services/aiTeamInboxSelection.js"
 import { makeAiTeamActivityHistoryEventId, parseAiTeamActivityCursor, serializeAiTeamActivityEvent } from "../src/services/aiTeamActivity.js"
 import {
   aiTeamChatScopeAllowsAction,
@@ -84,21 +84,4 @@ test("inbox result selectors preserve an explicit reply intent, including common
   assert.equal(inferInboxSelectionOperation("hi can you awnser the last email?"), "reply")
   assert.equal(inferInboxSelectionOperation("responda essa mensagem"), "reply")
   assert.equal(inferInboxSelectionOperation("open the latest conversation"), "read")
-})
-
-test("a short reply follow-up reuses only the fresh, most recent inbox preview", () => {
-  const now = Date.parse("2026-12-15T12:00:00.000Z")
-  const threadId = "507f1f77bcf86cd799439011"
-  const preview = [{
-    role: "assistant",
-    content: "Opened the selected conversation.",
-    metadata: { kind: "inbox_thread_preview", conversationId: threadId },
-    createdAt: new Date(now - 30_000),
-  }]
-
-  assert.deepEqual(getRecentInboxReplyTarget(preview, "can you answer?", now), { conversationId: threadId })
-  assert.deepEqual(getRecentInboxReplyTarget(preview, "pode responder?", now), { conversationId: threadId })
-  assert.equal(getRecentInboxReplyTarget(preview, "what is my plan?", now), null)
-  assert.equal(getRecentInboxReplyTarget([{ ...preview[0], createdAt: new Date(now - 21 * 60_000) }], "can you answer?", now), null)
-  assert.equal(getRecentInboxReplyTarget([{ ...preview[0], role: "user" }], "can you answer?", now), null)
 })

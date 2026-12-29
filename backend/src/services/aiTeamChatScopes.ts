@@ -282,8 +282,8 @@ export function aiTeamChatScopeAllowsInboxSend(scopeId: string | null | undefine
 
 export function aiTeamChatScopeAllowsInboxOperation(scopeId: string | null | undefined, operation: string, draftPurpose?: string | null) {
   if (!scopeId) return true
-  if (scopeId === "follow-up-operations-manager" || scopeId === "workflow:outreach-followup") return operation === "reply" && (!draftPurpose || ["followup", "opened_noreply"].includes(String(draftPurpose)))
-  if (scopeId === "inbox-classifier") return operation === "read" || operation === "categorize"
+  if (scopeId === "follow-up-operations-manager" || scopeId === "workflow:outreach-followup") return ["reply", "followup_draft", "opened_noreply_draft"].includes(operation) && (!draftPurpose || ["followup", "opened_noreply"].includes(String(draftPurpose)))
+  if (scopeId === "inbox-classifier") return operation === "read" || operation === "categorize" || operation === "organize"
   const scope = getAiTeamChatScope(scopeId)
   return Boolean((scope?.inboxOperations as readonly string[] | undefined)?.includes(operation))
 }

@@ -33,16 +33,15 @@ import { getAiTeamPlatformControl } from "../services/aiTeamPlatformControl.js"
 import { isCreatorVisibleAssignment, serializeAiTeamAssignment, syncAiTeamAssignmentsFromSettings } from "../services/aiTeamAssignments.js"
 import { makeAiTeamActivityHistoryEventId, parseAiTeamActivityCursor, recordAiTeamEntityActivity, serializeAiTeamActivityEvent, trackAiTeamExecutionActivity } from "../services/aiTeamActivity.js"
 import { aiTeamChatScopeAllowsInboxOperation, aiTeamChatScopeAllowsPendingAction, getAiTeamChatCollabIdentity, getAiTeamChatScope, getAiTeamCreatorCollabs, isAiTeamChatScopeId } from "../services/aiTeamChatScopes.js"
-import { getRecentInboxReplyTarget } from "../services/aiTeamInboxSelection.js"
 import { recoverAiInboxCategorizationQueue, wakeAiInboxCategorizationQueue } from "../services/aiInboxCategorizationQueue.js"
 import { processDueInboxFollowupReminders, recoverFailedInboxWorkflowEvents } from "../services/aiInboxWorkflowRouter.js"
 import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
 import { creatorVisibleBrandFilter } from "../lib/brandVisibility.js"
 import { processDueBrandDiscoveryWorkflows } from "../services/brandDiscoveryWorkflow.js"
 import { listBrandIntelligence } from "../services/brandIntelligence.js"
-import { sendPushOnce } from "../services/webPush.js"
 import { listAiTeamCapabilityDefinitions, listAiTeamWorkflowDefinitions } from "../services/aiTeamWorkflowRegistry.js"
 import { presentHubClarification, presentHubOperationalFallback } from "../services/aiTeamConversationPolicy.js"
+import { getRuntimeIdentity } from "../services/runtimeIdentity.js"
 
 const MINUTE = 60_000
 const CATEGORIES_LIMIT = 40
@@ -154,6 +153,11 @@ function serializeChatExecution(row: any) {
     inputTokens: Number(row.inputTokens || 0), outputTokens: Number(row.outputTokens || 0),
     creditsCharged: Number(row.creditsCharged || 0), estimatedCostUsd: row.estimatedCostUsd == null ? null : Number(row.estimatedCostUsd),
     durationMs: Number(row.durationMs || 0),
+    runtimeId: row.runtimeId || null, runtimeCommitSha: row.runtimeCommitSha || null,
+    architectureVersion: row.architectureVersion || null,
+    modelCalls: Array.isArray(row.modelCalls) ? row.modelCalls : [],
+    contextMetrics: row.contextMetrics || null,
+    capabilityEvents: Array.isArray(row.capabilityEvents) ? row.capabilityEvents : [],
     steps: serializeExecutionSteps(row),
   }
 }
@@ -1414,31 +1418,15 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     && Date.now() - new Date(previousMessage.createdAt || 0).getTime() <= 20 * 60_000
     ? String(previousMessage.metadata?.conversationId || "")
     : ""
-  const recentInboxReplyTarget = !requestedInboxConversationId && !requestedInboxOperation
-    ? getRecentInboxReplyTarget(previousMessages, content)
-    : null
   let selectedInboxConversationId = requestedInboxConversationId
-    || (recentInboxReplyTarget && mongoose.isValidObjectId(recentInboxReplyTarget.conversationId) ? recentInboxReplyTarget.conversationId : "")
     || (mongoose.isValidObjectId(previousInboxClarification) ? previousInboxClarification : "")
-  let inferredInboxOperation = ""
-  if (recentInboxReplyTarget && selectedInboxConversationId === recentInboxReplyTarget.conversationId) {
-    // A short explicit follow-up such as “can you answer?” refers to the
-    // immediately preceding thread preview. Revalidate ownership before the
-    // inbox service acts; this avoids asking the user to pick the same thread
-    // again without allowing stale/cross-account conversation IDs.
-    const recentThread: any = await Conversation.findOne({ _id: selectedInboxConversationId, userId: new mongoose.Types.ObjectId(userId), talentManagerPrivate: { $ne: true } }).select({ subject: 1 }).lean()
-    if (recentThread) {
-      inferredInboxOperation = "reply"
-      selectedInboxSubject = String(recentThread.subject || "Inbox conversation").trim().slice(0, 180)
-    } else {
-      selectedInboxConversationId = ""
-    }
-  }
   let execution: any
   try {
+    const runtimeIdentity = getRuntimeIdentity()
     execution = await AiTeamExecution.create({
       userId: new mongoose.Types.ObjectId(userId), conversationId: conversation._id, clientRequestId: requestId,
-      trigger: "chat", status: "running", promptVersion: "hub-router-2026-12-27.1",
+      trigger: "chat", status: "running", promptVersion: `responses-${runtimeIdentity.architectureVersion}`,
+      runtimeId: runtimeIdentity.runtimeId, runtimeCommitSha: runtimeIdentity.commitSha, architectureVersion: runtimeIdentity.architectureVersion,
       requestSummary: executionPrompt, planSnapshot: String(user.plan || "free"), startedAt: now,
     })
   } catch (error: any) {
@@ -1478,7 +1466,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     selectedBrandId: requestedBrandId || null, selectedBrandIds, selectedTemplateId: requestedTemplateId || null,
     operationalState: conversation.activeWorkflow?.operationalState?.toObject?.() || conversation.activeWorkflow?.operationalState || null,
     selectedBrandContactEmails, selectedBrandBatchRecipients, selectedInboxConversationId: selectedInboxConversationId || workflowSourceInboxConversationId,
-    selectedInboxOperation: requestedInboxOperation || inferredInboxOperation || null, selectedInboxRequestPrompt: requestedInboxPrompt || undefined,
+    selectedInboxOperation: requestedInboxOperation || null, selectedInboxRequestPrompt: requestedInboxPrompt || undefined,
     selectedInboxCategoryName: requestedInboxCategoryName || undefined, selectedInboxDraftPurpose,
     collabId: conversation.collabId || null,
   }
@@ -1614,6 +1602,11 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
           summary: String(step.outputSummary || step.promptSummary || "").slice(0, 400),
         })),
         deliverables,
+        onModelCall: (event) => {
+          const callIndex = (execution.modelCalls || []).length + 1
+          execution.modelCalls = [...(execution.modelCalls || []), { callIndex, ...event, stage: "deliverable_evaluator" }].slice(-16)
+          console.info(JSON.stringify({ event: "ai_hub_model_call", executionId: String(execution._id || ""), conversationId: String(conversation._id || ""), taskId: String(execution.workflowTaskId || "") || null, runtimeId: execution.runtimeId || getRuntimeIdentity().runtimeId, commitSha: execution.runtimeCommitSha || getRuntimeIdentity().commitSha, architectureVersion: execution.architectureVersion || getRuntimeIdentity().architectureVersion, model: event.model, reasoningEffort: event.reasoningEffort, callIndex, stage: "deliverable_evaluator", inputTokens: event.inputTokens, outputTokens: event.outputTokens, durationMs: event.durationMs, status: event.status, errorCode: event.errorCode || null }))
+        },
       })
       result.text = evaluation.text
       if (evaluation.deliverables?.length) {
@@ -1753,12 +1746,24 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   // on activeWorkflow is canonical and task-id scoped.
   conversation.hubTaskMemory = aiTeamWorkflowMemory(workflowTransition.workflow, managerHubTaskMemory) as any
   execution.workflowTaskId = workflowTransition.workflow.taskId
+  execution.modelCalls = (execution.modelCalls || []).map((call: any) => ({ ...call, taskId: workflowTransition.workflow.taskId })).slice(-16)
+  execution.capabilityEvents = (execution.capabilityEvents || []).map((event: any) => ({ ...event, taskId: workflowTransition.workflow.taskId })).slice(-32)
   execution.workflowStatus = workflowTransition.workflow.status
   execution.workflowTransition = workflowTransition.transition
   execution.workflowInteractionKind = workflowTransition.workflow.interactionKind || null
   execution.workflowInteractionField = typeof result.metadata?.field === "string"
     ? result.metadata.field.slice(0, 80)
     : null
+  const runtimeIdentity = getRuntimeIdentity()
+  console.info(JSON.stringify({
+    event: "ai_hub_execution_completed", executionId: String(execution._id || ""), conversationId: String(conversation._id || ""),
+    taskId: workflowTransition.workflow.taskId, runtimeId: execution.runtimeId || runtimeIdentity.runtimeId,
+    commitSha: execution.runtimeCommitSha || runtimeIdentity.commitSha, architectureVersion: execution.architectureVersion || runtimeIdentity.architectureVersion,
+    status: execution.status, disposition: workflowTransition.workflow.status, apiCallCount: (execution.modelCalls || []).length,
+    inputTokens: Number(execution.inputTokens || 0), outputTokens: Number(execution.outputTokens || 0),
+    capabilityNames: [...new Set((execution.capabilityEvents || []).map((event: any) => String(event.capability || "")))].filter(Boolean),
+    evidenceToolNames: [...new Set((execution.steps || []).filter((step: any) => step?.status === "succeeded").map((step: any) => String(step.toolName || "")))].filter(Boolean),
+  }))
   await execution.save()
   const workflowMessageMetadata = result.metadata && typeof result.metadata === "object"
     ? { ...result.metadata, workflowTaskId: workflowTransition.workflow.taskId }
@@ -1796,13 +1801,8 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     }
   }
   await conversation.save()
-  const assistantMessage = conversation.messages[conversation.messages.length - 1]
-  const chatIdentity = getAiTeamChatCollabIdentity(conversation.collabId)
-  void sendPushOnce(userId, `collabs:assistant-message:${String(conversation._id)}:${String(assistantMessage?._id)}`, "collabs", {
-    title: `${chatIdentity?.name || "Hub"} sent a reply`,
-    body: "A new reply is waiting in your Collabs chat.",
-    url: `/collabs?chatConversationId=${encodeURIComponent(String(conversation._id))}`,
-  }).catch((error) => console.warn("[ai-team/chat] push notification failed:", error?.message || error))
+  // This endpoint returns the assistant response directly to the active chat.
+  // Sending a push here would notify the same user about a reply they just requested.
   return res.json({
     conversationId: String(conversation._id),
     message: serializeMessage(conversation.messages[conversation.messages.length - 1], execution),
