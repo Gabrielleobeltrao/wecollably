@@ -35,13 +35,15 @@ test("action-argument deliverable language survives router normalization", () =>
 
 test("a profile write may reuse only the exact persisted bio from the matching pending draft", () => {
   const conversation = {
-    activeWorkflow: { status: "awaiting_confirmation", action: "account_request", interactionKind: "profile_bio_draft" },
-    messages: [{ role: "assistant", metadata: { kind: "profile_bio_draft", bio: "A ceramics creator focused on thoughtful home pieces." } }],
+    activeWorkflow: { taskId: "bio-task-1", status: "awaiting_confirmation", action: "account_request", interactionKind: "profile_bio_draft" },
+    messages: [{ role: "assistant", metadata: { kind: "profile_bio_draft", workflowTaskId: "bio-task-1", bio: "A ceramics creator focused on thoughtful home pieces." } }],
   }
   const pendingReply = { turnIntent: "pending_reply" } as any
   assert.equal(isExactPendingGeneratedBioApproval(conversation, "A ceramics creator focused on thoughtful home pieces.", pendingReply), true)
   assert.equal(isExactPendingGeneratedBioApproval(conversation, "A different bio.", pendingReply), false)
   assert.equal(isExactPendingGeneratedBioApproval(conversation, "A ceramics creator focused on thoughtful home pieces.", { turnIntent: "conversation" } as any), false)
+  assert.equal(isExactPendingGeneratedBioApproval({ ...conversation, activeWorkflow: { ...conversation.activeWorkflow, taskId: "bio-task-2" } }, "A ceramics creator focused on thoughtful home pieces.", pendingReply), false)
+  assert.equal(isExactPendingGeneratedBioApproval({ ...conversation, messages: [{ role: "assistant", metadata: { ...conversation.messages[0]?.metadata, workflowTaskId: "bio-task-2" } }] }, "A ceramics creator focused on thoughtful home pieces.", pendingReply), false)
 })
 
 test("Responses Hub is the default native Registry function-call path", async () => {

@@ -4869,10 +4869,12 @@ function promptIncludesValue(prompt: string, value: unknown) {
 export function isExactPendingGeneratedBioApproval(conversation: any, value: unknown, plan: ManagerPlan) {
   const bio = String(value || "").trim()
   const active = conversation?.activeWorkflow
+  const activeTaskId = String(active?.taskId || "")
   if (!bio || plan.turnIntent !== "pending_reply" || active?.status !== "awaiting_confirmation"
-    || String(active?.action || "") !== "account_request" || String(active?.interactionKind || "") !== "profile_bio_draft") return false
+    || !activeTaskId || String(active?.action || "") !== "account_request" || String(active?.interactionKind || "") !== "profile_bio_draft") return false
   const messages = Array.isArray(conversation?.messages) ? conversation.messages : []
   const latestDraft = [...messages].reverse().find((message: any) => message?.role === "assistant" && message?.metadata?.kind === "profile_bio_draft")
+  if (String(latestDraft?.metadata?.workflowTaskId || "") !== activeTaskId) return false
   const exactDraft = String(latestDraft?.metadata?.bio || "").trim()
   return Boolean(exactDraft && exactDraft === bio)
 }
@@ -7609,13 +7611,15 @@ export async function executeCreatorManagerRequest({
           inputTokens: 0, outputTokens: 0, totalTokens: 0, creditsCharged: 0,
           estimatedCostUsd: 0, providerRetryAttempts: 0, credits: null,
         }
+        const evidenceStartIndex = Array.isArray(execution.steps) ? execution.steps.length : 0
         const inner = await executeCreatorManagerRequest({
           user, conversation, prompt, settings, execution,
           context: { ...context, responsesHubPlanResult: innerPlanResult },
         })
         const receiptMetadata: any = inner.metadata && typeof inner.metadata === "object" ? inner.metadata : null
         const receiptWorkflowId = String(receiptMetadata?.workflowId || workflowId || "")
-        const evidenceSteps = (Array.isArray(execution.steps) ? execution.steps : []).map((step: any) => step?.toObject?.() || step)
+        const handlerExecutionSteps = (Array.isArray(execution.steps) ? execution.steps : []).slice(evidenceStartIndex)
+        const evidenceSteps = handlerExecutionSteps.map((step: any) => step?.toObject?.() || step)
           .filter((step: any) => step?.status === "succeeded" && ["tool", "workflow"].includes(String(step.kind || "")) && String(step.toolName || ""))
           .map((step: any) => ({ kind: String(step.kind), toolName: String(step.toolName), status: String(step.status) }))
         const registeredOutcome = receiptWorkflowId ? resolveAiTeamRegisteredOutcome({
@@ -7623,13 +7627,13 @@ export async function executeCreatorManagerRequest({
           operation: receiptMetadata?.operation,
           executionStatus: String(execution.status || "running"),
           metadata: receiptMetadata,
-          steps: Array.isArray(execution.steps) ? execution.steps : [],
+          steps: handlerExecutionSteps,
         }) : null
         const disposition = registeredOutcome?.disposition || String(receiptMetadata?.workflowDisposition || classifyAiTeamDomainOutcome({
           action: routed.action,
           executionStatus: String(execution.status || "running"),
           metadata: receiptMetadata,
-          steps: Array.isArray(execution.steps) ? execution.steps : [],
+          steps: handlerExecutionSteps,
         }))
         const irreversibleDispatch = action === "send_brand_email"
           || action === "inbox_request" && ["reply", "delete_permanently"].includes(String(args.inboxOperation || ""))
