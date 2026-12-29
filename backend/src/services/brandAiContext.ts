@@ -7,6 +7,7 @@
  * before they can be persisted or included in pitch context.
  */
 import mongoose from "mongoose"
+import { createHash, randomUUID } from "node:crypto"
 import { Brand, type BrandAiContext } from "../models/brand.js"
 import { creatorVisibleBrandFilter } from "../lib/brandVisibility.js"
 import { AiTeamExecution } from "../models/aiTeamExecution.js"
@@ -15,7 +16,9 @@ import { estimateAiModelCostUsd } from "./aiModelCosts.js"
 import { BRAND_DESCRIPTION_MAX_LENGTH } from "../lib/brandDescription.js"
 import {
   createVoyageEmbedding,
+  createVoyageEmbeddings,
   getVoyageBrandVectorIndexName,
+  getVoyageEmbeddingModel,
   isVoyageConfigured,
   inspectAtlasVectorIndex,
   hasCompatibleVoyageEmbeddings,
@@ -324,6 +327,157 @@ export function buildBrandKnowledgeText(brand: any) {
   ].filter((part) => part.length > 0).join("\n")
 }
 
+const EMBEDDING_LEASE_MS = 2 * 60 * 1000
+
+export function getBrandKnowledgeFingerprint(brand: any) {
+  return createHash("sha256").update(buildBrandKnowledgeText(brand), "utf8").digest("hex")
+}
+
+const brandKnowledgeHash = getBrandKnowledgeFingerprint
+
+function hasCurrentBrandVector(brand: any) {
+  const dimensions = getVoyageExpectedEmbeddingDimensions()
+  return Boolean(dimensions && brand?.aiContext?.embeddingModel === getVoyageEmbeddingModel()
+    && Number(brand?.aiContext?.embeddingDimensions) === dimensions
+    && Array.isArray(brand?.aiContext?.embedding) && brand.aiContext.embedding.length === dimensions)
+}
+
+async function claimBrandEmbedding(brand: any) {
+  const leaseToken = randomUUID()
+  const now = new Date()
+  const claimed = await Brand.findOneAndUpdate({
+    _id: brand._id,
+    updatedAt: brand.updatedAt,
+    $or: [
+      { "aiContext.embeddingLeaseExpiresAt": { $exists: false } },
+      { "aiContext.embeddingLeaseExpiresAt": null },
+      { "aiContext.embeddingLeaseExpiresAt": { $lt: now } },
+    ],
+  }, { $set: {
+    "aiContext.embeddingLeaseToken": leaseToken,
+    "aiContext.embeddingLeaseExpiresAt": new Date(now.getTime() + EMBEDDING_LEASE_MS),
+  } }, { new: true })
+    .select("+aiContext.embedding +aiContext.embeddingSourceHash +aiContext.embeddingLeaseToken +aiContext.embeddingLeaseExpiresAt")
+    .lean() as any
+  return claimed ? { brand: claimed, leaseToken } : null
+}
+
+async function releaseBrandEmbeddingClaim(brandId: unknown, leaseToken: string) {
+  await Brand.updateOne({ _id: brandId, "aiContext.embeddingLeaseToken": leaseToken }, { $unset: {
+    "aiContext.embeddingLeaseToken": 1,
+    "aiContext.embeddingLeaseExpiresAt": 1,
+  } })
+}
+
+async function persistBrandEmbedding(claim: { brand: any; leaseToken: string }, vector: { vector: number[]; model: string; dimensions: number }, sourceHash: string) {
+  const expectedDimensions = getVoyageExpectedEmbeddingDimensions()
+  if (!expectedDimensions || vector.dimensions !== expectedDimensions || vector.vector.length !== expectedDimensions) return false
+  const result = await Brand.updateOne({
+    _id: claim.brand._id,
+    updatedAt: claim.brand.updatedAt,
+    "aiContext.embeddingLeaseToken": claim.leaseToken,
+  }, { $set: {
+    "aiContext.embedding": vector.vector,
+    "aiContext.embeddingProvider": "voyage",
+    "aiContext.embeddingModel": vector.model,
+    "aiContext.embeddingDimensions": vector.dimensions,
+    "aiContext.embeddedAt": new Date(),
+    "aiContext.embeddingSourceHash": sourceHash,
+  }, $unset: {
+    "aiContext.embeddingLeaseToken": 1,
+    "aiContext.embeddingLeaseExpiresAt": 1,
+  } })
+  return Number(result.modifiedCount || 0) === 1
+}
+
+/** Refreshes a brand vector only after its searchable source changes. */
+export async function ensureBrandAiContextEmbedding(brandId: string, options: { force?: boolean; userId?: string | null } = {}) {
+  const brand: any = await Brand.findById(brandId)
+    .select("name nameLower description tags updatedAt aiContext.summary aiContext.recentItems aiContext.descriptionNeedsReview aiContext.embeddingModel aiContext.embeddingDimensions +aiContext.embedding +aiContext.embeddingSourceHash")
+    .lean()
+  if (!brand) return { status: "not_found" as const }
+  const sourceHash = brandKnowledgeHash(brand)
+  if (hasCurrentBrandVector(brand) && (!options.force || brand.aiContext?.embeddingSourceHash === sourceHash)) {
+    return { status: "unchanged" as const }
+  }
+  if (!isVoyageConfigured()) return { status: "provider_unavailable" as const }
+  const claim = await claimBrandEmbedding(brand)
+  if (!claim) return { status: "busy_or_changed" as const }
+  try {
+    const claimedHash = brandKnowledgeHash(claim.brand)
+    if (hasCurrentBrandVector(claim.brand) && claim.brand.aiContext?.embeddingSourceHash === claimedHash) return { status: "unchanged" as const }
+    const vector = await createVoyageEmbedding(buildBrandKnowledgeText(claim.brand), "document", {
+      userId: options.userId,
+      operation: "brand_directory_embedding",
+    })
+    if (!vector) return { status: "provider_unavailable" as const }
+    const persisted = await persistBrandEmbedding(claim, vector, claimedHash)
+    return { status: persisted ? "updated" as const : "changed_during_generation" as const }
+  } finally {
+    await releaseBrandEmbeddingClaim(claim.brand._id, claim.leaseToken).catch(() => undefined)
+  }
+}
+
+/** Controlled, idempotent backfill for missing/incompatible visible brand vectors. */
+export async function backfillMissingBrandAiContextEmbeddings(options: {
+  batchSize?: number
+  pauseMs?: number
+  onUsage?: (tokens: number, model: string) => void
+  onProgress?: (stats: { attempted: number; saved: number; skipped: number; failed: number }) => void
+} = {}) {
+  const expectedDimensions = getVoyageExpectedEmbeddingDimensions()
+  const batchSize = Math.max(1, Math.min(16, Math.floor(options.batchSize || 8)))
+  const pauseMs = Math.max(0, Math.min(5000, Math.floor(options.pauseMs ?? 250)))
+  const stats = { attempted: 0, saved: 0, skipped: 0, failed: 0 }
+  if (!expectedDimensions || !isVoyageConfigured()) return { ...stats, reason: "voyage_not_configured" }
+  const candidates = await Brand.find({
+    ...creatorVisibleBrandFilter(),
+    $or: [
+      { "aiContext.embedding": { $exists: false } },
+      { "aiContext.embeddingDimensions": { $ne: expectedDimensions } },
+      { "aiContext.embeddingModel": { $ne: getVoyageEmbeddingModel() } },
+    ],
+  }).select("name nameLower description tags updatedAt aiContext.summary aiContext.recentItems aiContext.descriptionNeedsReview aiContext.embeddingModel aiContext.embeddingDimensions +aiContext.embedding")
+    .lean() as any[]
+
+  for (let offset = 0; offset < candidates.length; offset += batchSize) {
+    const group = candidates.slice(offset, offset + batchSize)
+    const claims: Array<{ claim: { brand: any; leaseToken: string }; hash: string }> = []
+    for (const candidate of group) {
+      const claim = await claimBrandEmbedding(candidate)
+      if (!claim) { stats.skipped += 1; continue }
+      // A concurrent worker may have filled this document while this batch was queued.
+      if (hasCurrentBrandVector(claim.brand)) {
+        stats.skipped += 1
+        await releaseBrandEmbeddingClaim(claim.brand._id, claim.leaseToken).catch(() => undefined)
+        continue
+      }
+      claims.push({ claim, hash: brandKnowledgeHash(claim.brand) })
+    }
+    if (claims.length) {
+      stats.attempted += claims.length
+      let vectors: Array<{ vector: number[]; model: string; dimensions: number } | null> = []
+      try {
+        vectors = await createVoyageEmbeddings(claims.map(({ claim }) => buildBrandKnowledgeText(claim.brand)), "document", {
+          operation: "brand_embedding_backfill",
+          onUsage: options.onUsage,
+        })
+      } catch { vectors = [] }
+      for (let index = 0; index < claims.length; index += 1) {
+        const entry = claims[index]
+        const vector = vectors[index]
+        if (!vector) stats.failed += 1
+        else if (await persistBrandEmbedding(entry.claim, vector, entry.hash)) stats.saved += 1
+        else stats.skipped += 1
+        await releaseBrandEmbeddingClaim(entry.claim.brand._id, entry.claim.leaseToken).catch(() => undefined)
+      }
+      options.onProgress?.({ ...stats })
+    }
+    if (pauseMs && offset + batchSize < candidates.length) await new Promise((resolve) => setTimeout(resolve, pauseMs))
+  }
+  return { ...stats, candidates: candidates.length, reason: "completed" }
+}
+
 export function formatBrandAiContextForPrompt(context: BrandAiContextResult) {
   const stable = cleanText(context.summary, 2000)
   const current = context.recentItems.map((item) => {
@@ -453,8 +607,13 @@ export async function getBrandAiContext(brandId: string, opts?: { force?: boolea
     set["aiContext.embeddingModel"] = vector.model
     set["aiContext.embeddingDimensions"] = vector.dimensions
     set["aiContext.embeddedAt"] = fetchedAtNow
+    set["aiContext.embeddingSourceHash"] = brandKnowledgeHash({ ...brand, aiContext: newContext })
     for (const key of Object.keys(unset)) delete unset[key]
+  } else {
+    unset["aiContext.embeddingSourceHash"] = 1
   }
+  unset["aiContext.embeddingLeaseToken"] = 1
+  unset["aiContext.embeddingLeaseExpiresAt"] = 1
   await Brand.updateOne({ _id: brand._id }, { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) })
   const result: BrandAiContextResult = { ...fresh, fetchedAt: fetchedAtNow.toISOString(), updated: true }
   await recordBrandResearchExecution({ actorUserId: opts?.actorUserId, brandId, brandName: brand.name, result, durationMs: Date.now() - startedAt, persisted: true })

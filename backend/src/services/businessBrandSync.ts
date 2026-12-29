@@ -5,6 +5,7 @@ import { BUSINESS_CATEGORIES, BusinessWorkspace } from "../models/businessWorksp
 import { Message } from "../models/message.js"
 import { User } from "../models/user.js"
 import { BRAND_DESCRIPTION_MAX_LENGTH } from "../lib/brandDescription.js"
+import { buildBrandKnowledgeText, ensureBrandAiContextEmbedding } from "./brandAiContext.js"
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -258,7 +259,7 @@ export async function syncWorkspaceBrand(workspace: any, logo?: { data: Buffer; 
   }
   const emailRows = businessBrandEmailList(workspace, teamContacts, String(sharedMailbox?.address || ""))
   const priorBrand = await Brand.findById(workspace._id)
-    .select({ emailList: 1, emailVerificationHistory: 1 })
+    .select({ name: 1, description: 1, tags: 1, "aiContext.summary": 1, "aiContext.recentItems": 1, "aiContext.descriptionNeedsReview": 1, emailList: 1, emailVerificationHistory: 1 })
     .lean() as any
   const latestDeliveryByEmail = new Map<string, Date>()
   for (const row of [...(priorBrand?.emailVerificationHistory || []), ...(priorBrand?.emailList || [])]) {
@@ -337,6 +338,17 @@ export async function syncWorkspaceBrand(workspace: any, logo?: { data: Buffer; 
       { $set: { emailList: synchronizedEmailList(emailRows, internalDomains) } },
     ] as any,
   )
+
+  const syncedBrand: any = await Brand.findById(workspace._id)
+    .select("name description tags aiContext.summary aiContext.recentItems aiContext.descriptionNeedsReview")
+    .lean()
+  if (syncedBrand && (!priorBrand || buildBrandKnowledgeText(priorBrand) !== buildBrandKnowledgeText(syncedBrand))) {
+    try {
+      await ensureBrandAiContextEmbedding(String(workspace._id), { force: true })
+    } catch (error: any) {
+      console.warn("[businessBrandSync] brand embedding refresh failed", error?.name || "embedding_error")
+    }
+  }
 }
 
 /** Idempotently materializes legacy workspaces as Creator-visible brand records. */

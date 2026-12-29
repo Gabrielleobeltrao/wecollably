@@ -271,3 +271,9 @@ Validação desta revisão: build do backend passou; regressões focadas de Engi
 - Cada chamada de modelo incrementa um contador monotônico. Todos os recibos individuais ficam preservados e totais de tokens/custos continuam acumulando inclusive chamadas falhas e execuções parciais.
 - Critérios explícitos de recomendação definem o conjunto candidato antes dos sinais do perfil. O perfil não acrescenta palavras genéricas à busca solicitada. Pesquisa de marca reutiliza briefing dentro do TTL; enriquecimento externo só ocorre quando o contexto armazenado está ausente ou expirado.
 - Validação direcionada: build do backend e testes de Hub, referências tipadas e recomendação passaram. Não houve chamada real à API ou alteração de produção.
+
+## Busca vetorial de marcas e inbox (2026-12-29)
+
+- Busca semântica é descoberta pela prontidão real do Atlas; a ausência do índice, incompatibilidade ou erro mantém disponível o fallback textual. O índice de inbox filtra por `userScope`, com validação posterior de owner e consentimento existentes.
+- Marcas recebem fingerprint SHA-256 do texto de busca. Criação, edição relevante e sincronização Business atualizam o vetor automaticamente; leases e comparação de `updatedAt` evitam duplicação e gravações baseadas em conteúdo obsoleto.
+- Backfill executado em lote não toca embeddings válidos da inbox. O estado operacional e os números desta execução estão em `docs/PROGRESS.md`.

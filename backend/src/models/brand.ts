@@ -79,6 +79,9 @@ export interface BrandAiContext {
   embeddingModel?: string | null
   embeddingDimensions?: number | null
   embeddedAt?: Date | null
+  embeddingSourceHash?: string | null
+  embeddingLeaseToken?: string | null
+  embeddingLeaseExpiresAt?: Date | null
 }
 
 export interface BrandDocument extends Document {
@@ -230,6 +233,9 @@ const brandSchema = new Schema<BrandDocument>(
       embeddingModel: { type: String, default: null, maxlength: 100 },
       embeddingDimensions: { type: Number, default: null, min: 1 },
       embeddedAt: { type: Date, default: null },
+      embeddingSourceHash: { type: String, default: null, maxlength: 64, select: false },
+      embeddingLeaseToken: { type: String, default: null, maxlength: 64, select: false },
+      embeddingLeaseExpiresAt: { type: Date, default: null, select: false },
     },
   },
   {
