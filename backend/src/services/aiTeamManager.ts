@@ -33,7 +33,7 @@ import { AI_MANAGER_ROUTE_TARGET_IDS, AI_TEAM_AGENTS, getAiAgentInputContract, g
 import { estimateAiModelCostUsd } from "./aiModelCosts.js"
 import { getRuntimeIdentity } from "./runtimeIdentity.js"
 import { getBrandAiContext, getCurrentBrandRecentItems, brandDescriptionNeedsReview, searchBrandKnowledge } from "./brandAiContext.js"
-import { createVoyageEmbeddings, createVoyageEmbedding, getVoyageEmbeddingModel, getVoyageVectorIndexName, isVoyageConfigured, isVoyageVectorSearchConfigured } from "./voyageEmbeddings.js"
+import { createVoyageEmbeddings, createVoyageEmbedding, getVoyageEmbeddingModel, getVoyageExpectedEmbeddingDimensions, getVoyageVectorIndexName, isVoyageConfigured, inspectAtlasVectorIndex, hasCompatibleVoyageEmbeddings } from "./voyageEmbeddings.js"
 import { parseCreatorFeaturedVideoUrl, resolveCreatorFeaturedVideoUrl } from "../lib/creatorFeaturedWork.js"
 import { PROFILE_BANNER_THEMES, getMinimumPlanForProfileBanner, isTalentProfileBannerTheme, planMeetsMinimum } from "../config/planCatalog.js"
 import { isAffiliateAccessEnabled } from "./affiliateAccess.js"
@@ -3573,6 +3573,15 @@ function marketingCategoryName(categoryNames: string[], canCreateCategories: boo
   return canCreateCategories ? "Marketing" : "Uncategorised"
 }
 
+async function getInboxVectorIndexStatus() {
+  return inspectAtlasVectorIndex({
+    collection: AiEmailAnalysis.collection,
+    indexName: getVoyageVectorIndexName(),
+    vectorPath: "embedding",
+    expectedDimensions: getVoyageExpectedEmbeddingDimensions(),
+  })
+}
+
 async function loadOrAnalyzeEmailMetadata({
   user,
   messages,
@@ -3746,7 +3755,7 @@ async function loadOrAnalyzeEmailMetadata({
     .map((row) => [keyFor(row.messageId, row.contentHash), row]))
 
   let embeddedCount = 0
-  if (createEmbeddings && settings?.inboxEmbeddingEnabled === true && isVoyageVectorSearchConfigured()) {
+  if (createEmbeddings && settings?.inboxEmbeddingEnabled === true && (await getInboxVectorIndexStatus()).ready) {
     const needingEmbedding = messages.filter((message) => {
       const row = analysisByKey.get(keyFor(message.messageId, message.contentHash))
       return row && (!Array.isArray(row.embedding) || row.embedding.length === 0 || String(row.embeddingModel || "") !== getVoyageEmbeddingModel())
@@ -3806,7 +3815,7 @@ async function loadOrAnalyzeEmailMetadata({
 }
 
 async function embedPendingEmailAnalyses(userId: string, eligibleSince: Date, limit = 40) {
-  if (!isVoyageVectorSearchConfigured()) return 0
+  if (!(await getInboxVectorIndexStatus()).ready) return 0
   const user: any = await getAiTeamUser(userId)
   if (!user || !isActiveMaxCreatorPlan(user) || !(eligibleSince instanceof Date) || !Number.isFinite(eligibleSince.getTime())) return 0
   const ownerId = new mongoose.Types.ObjectId(userId)
@@ -3865,39 +3874,64 @@ async function searchCreatorInbox({ userId, searchTerms, settings, execution, el
   const ownerId = new mongoose.Types.ObjectId(userId)
   const coverage = { eligibleFrom: eligibleSince.toISOString(), eligibleThrough: new Date().toISOString() }
   const terms = [...new Set(searchTerms.flatMap(tokenize))].slice(0, 8)
-  if (!terms.length) return { results: [], semantic: false, coverage }
+  if (!terms.length) return { results: [], semantic: false, semanticSearchReason: "search_terms_empty", coverage }
   const startedAt = Date.now()
   let analysisRows: any[] = []
   let semantic = false
+  let semanticSearchReason = settings?.inboxEmbeddingEnabled === true ? "vector_search_not_attempted" : "inbox_embedding_consent_disabled"
 
-  if (settings?.inboxEmbeddingEnabled === true && isVoyageVectorSearchConfigured()) {
-    if (settings?.inboxAutoIndexEnabled !== true) await embedPendingEmailAnalyses(userId, eligibleSince, 40)
-    const queryEmbedding = await createVoyageEmbedding(terms.join(" "), "query", { userId, operation: "inbox_semantic_search" })
-    if (queryEmbedding) {
-      try {
-        analysisRows = await AiEmailAnalysis.aggregate([
-          { $vectorSearch: {
-            index: getVoyageVectorIndexName(),
-            path: "embedding",
-            queryVector: queryEmbedding.vector,
-            numCandidates: 120,
-            limit: 120,
-            filter: { userScope: userId },
-          } },
-          { $match: { userId: ownerId, analysisVersion: EMAIL_ANALYSIS_VERSION } },
-          { $project: {
-            userId: 1, conversationId: 1, messageId: 1, intent: 1, suggestedCategory: 1,
-            confidence: 1, summary: 1, requestedAction: 1, urgency: 1, sentiment: 1,
-            entities: 1, score: { $meta: "vectorSearchScore" },
-          } },
-          { $limit: 120 },
-        ])
-        semantic = analysisRows.length > 0
-      } catch {
-        // The application remains usable while an Atlas vector index is being
-        // created or if the deployment does not support Vector Search yet.
-        console.warn("[ai-team] inbox vector search unavailable; using scoped text search")
+  if (settings?.inboxEmbeddingEnabled === true) {
+    const indexStatus = await getInboxVectorIndexStatus()
+    if (indexStatus.ready) {
+      if (settings?.inboxAutoIndexEnabled !== true) await embedPendingEmailAnalyses(userId, eligibleSince, 40)
+      const queryEmbedding = await createVoyageEmbedding(terms.join(" "), "query", { userId, operation: "inbox_semantic_search" })
+      if (!queryEmbedding) {
+        semanticSearchReason = "query_embedding_unavailable"
+      } else if (queryEmbedding.dimensions !== indexStatus.dimensions) {
+        semanticSearchReason = "atlas_vector_dimensions_mismatch"
+      } else {
+        const hasCoverage = await hasCompatibleVoyageEmbeddings({
+          collection: AiEmailAnalysis.collection,
+          match: { userId: ownerId, userScope: userId, analysisVersion: EMAIL_ANALYSIS_VERSION },
+          dimensionsField: "embeddingDimensions",
+          embeddingField: "embedding",
+          modelField: "embeddingModel",
+          model: queryEmbedding.model,
+          dimensions: queryEmbedding.dimensions,
+        })
+        if (!hasCoverage) {
+          semanticSearchReason = "embedding_coverage_missing"
+        } else {
+          try {
+            analysisRows = await AiEmailAnalysis.aggregate([
+              { $vectorSearch: {
+                index: getVoyageVectorIndexName(),
+                path: "embedding",
+                queryVector: queryEmbedding.vector,
+                numCandidates: 120,
+                limit: 120,
+                filter: { userScope: userId },
+              } },
+              { $match: { userId: ownerId, analysisVersion: EMAIL_ANALYSIS_VERSION, embeddingModel: queryEmbedding.model, embeddingDimensions: queryEmbedding.dimensions } },
+              { $project: {
+                userId: 1, conversationId: 1, messageId: 1, intent: 1, suggestedCategory: 1,
+                confidence: 1, summary: 1, requestedAction: 1, urgency: 1, sentiment: 1,
+                entities: 1, score: { $meta: "vectorSearchScore" },
+              } },
+              { $limit: 120 },
+            ])
+            semantic = analysisRows.length > 0
+            semanticSearchReason = semantic ? "vector_matches_found" : "no_vector_matches"
+          } catch (error: any) {
+            // Keep account-scoped text search available if Atlas loses readiness.
+            const code = String(error?.codeName || error?.code || "").slice(0, 80)
+            semanticSearchReason = code ? `atlas_vector_search_failed:${code}` : "atlas_vector_search_failed"
+            console.warn("[ai-team] inbox vector search unavailable; using scoped text search", semanticSearchReason)
+          }
+        }
       }
+    } else {
+      semanticSearchReason = indexStatus.reason
     }
   }
 
@@ -3984,11 +4018,11 @@ async function searchCreatorInbox({ userId, searchTerms, settings, execution, el
   execution.steps.push({
     agentId: "inbox-operations-manager", agentName: "Inbox Workflow Service", kind: "tool", toolName: semantic ? "semantic_search_creator_inbox" : "search_creator_inbox",
     status: "succeeded",
-    promptSummary: semantic ? "Run Atlas Vector Search using the signed-in creator's tenant filter and their explicitly enabled Voyage embeddings." : "Search inbound messages with a tenant-scoped text query; no external embedding provider was used.",
+    promptSummary: semantic ? "Run Atlas Vector Search using the signed-in creator's tenant filter and their explicitly enabled Voyage embeddings." : `Search inbound messages with a tenant-scoped text query; semantic search was unavailable (${semanticSearchReason}).`,
     outputSummary: `Returned ${results.length} matching conversation${results.length === 1 ? "" : "s"}${semantic ? " with semantic relevance" : " using text matching"}.`,
     durationMs: Math.max(0, Date.now() - startedAt),
   })
-  return { results, semantic, coverage }
+  return { results, semantic, semanticSearchReason, coverage }
 }
 
 type ResponsesHubTurnDependencies = {
@@ -8818,7 +8852,7 @@ export async function executeCreatorManagerRequest({
     execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
     return {
       text, execution, credits: managerPlanResult.credits,
-      metadata: { kind: "inbox_search", workflowDisposition: "awaiting_input", operation: "search", coverage: search.coverage, selectionOperation: plan.inboxSelectionOperation || "read", requestPrompt: prompt, semantic: search.semantic, capabilities: inboxCapabilities(settings), results: search.results },
+      metadata: { kind: "inbox_search", workflowDisposition: "awaiting_input", operation: "search", coverage: search.coverage, selectionOperation: plan.inboxSelectionOperation || "read", requestPrompt: prompt, semantic: search.semantic, semanticSearchReason: search.semanticSearchReason, capabilities: inboxCapabilities(settings), results: search.results },
     }
       },
     })
@@ -9043,7 +9077,7 @@ export async function runMaxInboxAutoIndexBatch({ user, settings }: { user: any;
     ? new mongoose.Types.ObjectId(String(settings.inboxAutoIndexCursorMessageId))
     : null
   const batch = await loadNextAutomaticInboxBatch(userId, eligibleSince, cursor)
-  const vectorReady = settings?.inboxEmbeddingEnabled === true && isVoyageVectorSearchConfigured()
+  const vectorReady = settings?.inboxEmbeddingEnabled === true && (await getInboxVectorIndexStatus()).ready
 
   // Keep scheduled executions useful: idle Max accounts should not create six
   // empty log records per hour. Still retry any derived metadata that needs a

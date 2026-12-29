@@ -251,6 +251,7 @@ export default function CreatorManagerChat() {
   const [canAutoIndexInbox, setCanAutoIndexInbox] = useState(false)
   const [voyageConfigured, setVoyageConfigured] = useState(false)
   const [voyageVectorSearchConfigured, setVoyageVectorSearchConfigured] = useState(false)
+  const [voyageVectorSearchReason, setVoyageVectorSearchReason] = useState<string | undefined>()
   const [usernameActionBusy, setUsernameActionBusy] = useState(false)
   const [openActionsId, setOpenActionsId] = useState<string | null>(null)
   const [editingConversationId, setEditingConversationId] = useState<string | null>(null)
@@ -406,6 +407,7 @@ export default function CreatorManagerChat() {
           setCanAutoIndexInbox(settingResult.canAutoIndexInbox)
           setVoyageConfigured(settingResult.voyageConfigured)
           setVoyageVectorSearchConfigured(settingResult.voyageVectorSearchConfigured)
+          setVoyageVectorSearchReason(settingResult.voyageVectorSearchReason)
           setCanOpenManager(true)
         } catch (cause: any) {
           if (!active) return
@@ -1361,6 +1363,7 @@ export default function CreatorManagerChat() {
       setCanAutoIndexInbox(result.canAutoIndexInbox)
       setVoyageConfigured(result.voyageConfigured)
       setVoyageVectorSearchConfigured(result.voyageVectorSearchConfigured)
+      setVoyageVectorSearchReason(result.voyageVectorSearchReason)
     } catch (cause: any) { setError(friendlyError(cause)) }
   }
 
@@ -1538,7 +1541,7 @@ export default function CreatorManagerChat() {
       {totalUnread > 0 ? <span aria-label={`${totalUnread} new messages`} className="absolute -right-1 -top-1 grid h-6 min-w-6 place-items-center rounded-full border-2 border-white bg-gradient-to-r from-[#f3bf3f] via-[#e87428] to-[#bf2d99] px-1 text-[9px] font-extrabold leading-none text-white shadow-md">{totalUnread > 9 ? "9+" : totalUnread}</span> : <span className="absolute right-0.5 top-0.5 h-3 w-3 rounded-full border-2 border-white bg-[#81dfb2]" />}
     </button>}
 
-    {settingsOpen && <ManagerSettingsDialog settings={settings} canUseAI={canUseAI} canAutoIndexInbox={canAutoIndexInbox} voyageConfigured={voyageConfigured} voyageVectorSearchConfigured={voyageVectorSearchConfigured} onClose={() => setSettingsOpen(false)} onSaved={(next, configured, vectorConfigured, canAutoIndex) => { setSettings(next); window.dispatchEvent(new Event("wecollably:manager-workflows-updated")); if (configured !== undefined) setVoyageConfigured(configured); if (vectorConfigured !== undefined) setVoyageVectorSearchConfigured(vectorConfigured); if (canAutoIndex !== undefined) setCanAutoIndexInbox(canAutoIndex) }} />}
+    {settingsOpen && <ManagerSettingsDialog settings={settings} canUseAI={canUseAI} canAutoIndexInbox={canAutoIndexInbox} voyageConfigured={voyageConfigured} voyageVectorSearchConfigured={voyageVectorSearchConfigured} voyageVectorSearchReason={voyageVectorSearchReason} onClose={() => setSettingsOpen(false)} onSaved={(next, configured, vectorConfigured, canAutoIndex, vectorReason) => { setSettings(next); window.dispatchEvent(new Event("wecollably:manager-workflows-updated")); if (configured !== undefined) setVoyageConfigured(configured); if (vectorConfigured !== undefined) setVoyageVectorSearchConfigured(vectorConfigured); if (vectorReason !== undefined) setVoyageVectorSearchReason(vectorReason); if (canAutoIndex !== undefined) setCanAutoIndexInbox(canAutoIndex) }} />}
 
     {brandComposer && <BrandComposerErrorBoundary key={`${brandComposer.brand._id}:${brandComposer.draft?.id || "new"}`} onClose={() => setBrandComposer(null)}>
       <BrandPopup
@@ -1567,7 +1570,7 @@ export default function CreatorManagerChat() {
   </div>, document.body)
 }
 
-function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox, voyageConfigured, voyageVectorSearchConfigured, onClose, onSaved }: { settings: AiTeamSettings; canUseAI: boolean; canAutoIndexInbox: boolean; voyageConfigured: boolean; voyageVectorSearchConfigured: boolean; onClose: () => void; onSaved: (settings: AiTeamSettings, voyageConfigured?: boolean, vectorSearchConfigured?: boolean, canAutoIndex?: boolean) => void }) {
+function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox, voyageConfigured, voyageVectorSearchConfigured, voyageVectorSearchReason, onClose, onSaved }: { settings: AiTeamSettings; canUseAI: boolean; canAutoIndexInbox: boolean; voyageConfigured: boolean; voyageVectorSearchConfigured: boolean; voyageVectorSearchReason?: string; onClose: () => void; onSaved: (settings: AiTeamSettings, voyageConfigured?: boolean, vectorSearchConfigured?: boolean, canAutoIndex?: boolean, vectorSearchReason?: string) => void }) {
   const [draft, setDraft] = useState(initial)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -1577,7 +1580,7 @@ function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox,
     setBusy(true); setError(""); setSaved(false)
     try {
       const result = await updateCreatorManagerSettings(draft)
-      onSaved(result.settings, result.voyageConfigured, result.voyageVectorSearchConfigured, result.canAutoIndexInbox)
+      onSaved(result.settings, result.voyageConfigured, result.voyageVectorSearchConfigured, result.canAutoIndexInbox, result.voyageVectorSearchReason)
       setDraft(result.settings)
       setSaved(true)
     } catch (cause: any) {
@@ -1667,7 +1670,7 @@ function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox,
                 <SettingToggle title="Create categories and organize inbox" description="Allow category creation and assignment to conversations. Other inbox actions have separate permissions below." checked={draft.inboxCategoryWriteEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxCategoryWriteEnabled", value)} />
               </div>
               <p className="mt-3 rounded-xl bg-[#f4f0f8] px-3 py-2.5 text-xs leading-5 text-[#746b85]">Turning off semantic search removes saved embeddings but keeps metadata. Turning off inbox access removes both metadata and embeddings for this account.</p>
-              {!voyageConfigured ? <p className="mt-2 rounded-xl border border-[#eeeaf4] bg-white px-3 py-2.5 text-xs leading-5 text-[#797289]">Voyage AI is not configured yet. This preference is saved, but embeddings will not be sent until the API key and Atlas Vector Search are configured.</p> : !voyageVectorSearchConfigured && <p className="mt-2 rounded-xl border border-[#eeeaf4] bg-white px-3 py-2.5 text-xs leading-5 text-[#797289]">The Voyage key is present. Semantic indexing will start once the Atlas vector index is ready and `VOYAGE_VECTOR_SEARCH_ENABLED` is enabled.</p>}
+              {!voyageConfigured ? <p className="mt-2 rounded-xl border border-[#eeeaf4] bg-white px-3 py-2.5 text-xs leading-5 text-[#797289]">Voyage AI is not configured yet. This preference is saved, but embeddings will not be sent until the API key and Atlas Vector Search are configured.</p> : !voyageVectorSearchConfigured && <p className="mt-2 rounded-xl border border-[#eeeaf4] bg-white px-3 py-2.5 text-xs leading-5 text-[#797289]">Semantic indexing is unavailable because Atlas Vector Search is not ready ({voyageVectorSearchReason || "index_status_unknown"}). Embeddings resume automatically when the configured index is ready.</p>}
             </section>
 
             <section className="rounded-2xl border border-[#ece7f2] bg-[#fcfbfe] p-4 sm:p-5">

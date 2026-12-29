@@ -1,5 +1,14 @@
 # Progresso e checkpoints
 
+## Busca semântica e configuração de runtime — 2026-12-29
+
+- `/health/runtime` confirmou em produção o merge `9ddb60274d139638bcb6ecc72817116b6d8377d1`, `status=ok`, arquitetura `llm-first-v1`.
+- Na branch `developer`, removidos os gates de ambiente para busca vetorial de marcas/inbox e o fallback de modelo por variável de ambiente. O Hub mantém catálogo central e overrides temporários de conta; indexação de inbox continua condicionada à permissão, plano e consentimento já existentes.
+- Busca semântica agora inspeciona o índice Atlas e valida readiness, path, dimensões do índice, dimensão/modelo da query e cobertura compatível. Se faltar infraestrutura, usa busca textual e expõe o motivo sanitizado.
+- Verificação read-only do Atlas de produção em `brands` e `aiemailanalyses`: `listSearchIndexes` retornou zero índices; há 13 embeddings de marca e 500 de inbox, todos registrados como Voyage `voyage-4-lite`/1024 dimensões. Sem índice, a busca semântica permanece indisponível até a infraestrutura ser provisionada; nenhum índice foi criado e nenhum embedding foi regenerado.
+- Regressões direcionadas: 23/23; suíte completa backend: 189/189; builds backend e frontend passaram. O build frontend reporta avisos existentes de divisão de chunks/import dinâmico.
+- Alterações apresentadas na `developer`; sem commit, merge, push ou novo deploy nesta etapa.
+
 ## Correções direcionadas Demo User — 2026-12-29
 
 - O caminho de contato preparado agora preserva o recibo de envio mesmo se a persistência do status final da ação falhar; a ação já reivindicada continua bloqueando replay e a falha de persistência gera evento sanitizado.

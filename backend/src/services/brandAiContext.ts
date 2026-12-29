@@ -17,7 +17,9 @@ import {
   createVoyageEmbedding,
   getVoyageBrandVectorIndexName,
   isVoyageConfigured,
-  isVoyageBrandVectorSearchConfigured,
+  inspectAtlasVectorIndex,
+  hasCompatibleVoyageEmbeddings,
+  getVoyageExpectedEmbeddingDimensions,
 } from "./voyageEmbeddings.js"
 
 const OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
@@ -549,32 +551,47 @@ Put a launch, collaboration, campaign, or company update in recentItems only whe
 /** Brand knowledge is embedded once per refresh for explicit query-based directory search. */
 export async function searchBrandKnowledge(query: string, limit = 80, userId?: string): Promise<{ scores: Record<string, number>; semantic: boolean; reason: string }> {
   if (!isVoyageConfigured()) return { scores: {}, semantic: false, reason: "voyage_not_configured" }
-  if (!isVoyageBrandVectorSearchConfigured()) return { scores: {}, semantic: false, reason: "brand_vector_search_disabled" }
   const cleanQuery = cleanText(query, 1200)
   if (cleanQuery.length < 3) return { scores: {}, semantic: false, reason: "query_too_short" }
   const resultLimit = Math.max(1, Math.floor(Number(limit) || 80))
+  const indexName = getVoyageBrandVectorIndexName()
+  const indexStatus = await inspectAtlasVectorIndex({ collection: Brand.collection, indexName, vectorPath: "aiContext.embedding", expectedDimensions: getVoyageExpectedEmbeddingDimensions() })
+  if (!indexStatus.ready) return { scores: {}, semantic: false, reason: indexStatus.reason }
   const embedding = await createVoyageEmbedding(cleanQuery, "query", { userId, operation: "brand_directory_search" })
   if (!embedding) return { scores: {}, semantic: false, reason: "query_embedding_unavailable" }
+  if (embedding.dimensions !== indexStatus.dimensions) return { scores: {}, semantic: false, reason: "atlas_vector_dimensions_mismatch" }
+  const compatibleEmbeddingExists = await hasCompatibleVoyageEmbeddings({
+    collection: Brand.collection,
+    match: { "aiContext.embeddingProvider": "voyage" },
+    dimensionsField: "aiContext.embeddingDimensions",
+    embeddingField: "aiContext.embedding",
+    modelField: "aiContext.embeddingModel",
+    model: embedding.model,
+    dimensions: embedding.dimensions,
+  })
+  if (!compatibleEmbeddingExists) return { scores: {}, semantic: false, reason: "embedding_coverage_missing" }
   try {
     const rows: any[] = await Brand.aggregate([
       { $vectorSearch: {
-        index: getVoyageBrandVectorIndexName(),
+        index: indexName,
         path: "aiContext.embedding",
         queryVector: embedding.vector,
         numCandidates: Math.max(120, Math.min(10_000, resultLimit * 12)),
         limit: resultLimit,
       } },
-      { $match: creatorVisibleBrandFilter() },
+      { $match: { ...creatorVisibleBrandFilter(), "aiContext.embeddingModel": embedding.model, "aiContext.embeddingDimensions": embedding.dimensions } },
       { $project: { _id: 1, score: { $meta: "vectorSearchScore" } } },
     ])
     const scores: Record<string, number> = {}
     for (const row of rows) scores[String(row._id)] = Number(row.score) || 0
     const semantic = Object.keys(scores).length > 0
     return { scores, semantic, reason: semantic ? "vector_matches_found" : "no_vector_matches" }
-  } catch {
+  } catch (error: any) {
     // Atlas Vector Search is optional; the Manager falls back to matching
     // explicit search terms against directory text while the index is absent.
-    console.warn("[brandAiContext] Atlas brand vector search unavailable; using explicit query-term matching")
-    return { scores: {}, semantic: false, reason: "atlas_vector_search_failed" }
+    const code = String(error?.codeName || error?.code || "").slice(0, 80)
+    const reason = code ? `atlas_vector_search_failed:${code}` : "atlas_vector_search_failed"
+    console.warn("[brandAiContext] Atlas brand vector search unavailable; using explicit query-term matching", reason)
+    return { scores: {}, semantic: false, reason }
   }
 }

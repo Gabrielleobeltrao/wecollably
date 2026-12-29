@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { getResponsesHubModelConfig } from "./aiTeamCatalog.js"
 
 export type HubDiscoveredTool = {
   name: string
@@ -269,8 +270,9 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
     const remainingMs = deadline - Date.now()
     if (remainingMs <= 0) throw new Error("ai_provider_timeout")
     let response: Response | null = null
-    const model = input.model || process.env.WECOLLABLY_RESPONSES_HUB_MODEL || "gpt-5.4"
-    const reasoningEffort = input.reasoningEffort || null
+    const catalogConfig = getResponsesHubModelConfig()
+    const model = input.model || catalogConfig.model
+    const reasoningEffort = input.reasoningEffort ?? catalogConfig.reasoningEffort
     const callIndex = ++modelCallIndex
     const callStartedAt = Date.now()
     const recordCall = (status: "succeeded" | "failed", usage?: any, errorCode?: string, providerError?: SanitizedResponsesApiError, effectiveModel?: string) => input.onModelCall?.({

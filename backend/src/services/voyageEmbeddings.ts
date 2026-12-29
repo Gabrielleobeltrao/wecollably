@@ -11,24 +11,83 @@ export function getVoyageEmbeddingModel() {
   return process.env.VOYAGE_EMBEDDING_MODEL?.trim() || DEFAULT_MODEL
 }
 
-export function isVoyageConfigured() {
-  return Boolean(process.env.VOYAGE_API_KEY?.trim())
+export function getVoyageExpectedEmbeddingDimensions(model = getVoyageEmbeddingModel()) {
+  return model === "voyage-4-lite" ? 1024 : null
 }
 
-export function isVoyageVectorSearchConfigured() {
-  return isVoyageConfigured() && process.env.VOYAGE_VECTOR_SEARCH_ENABLED === "true"
+export function isVoyageConfigured() {
+  return Boolean(process.env.VOYAGE_API_KEY?.trim())
 }
 
 export function getVoyageVectorIndexName() {
   return process.env.VOYAGE_VECTOR_INDEX?.trim() || "ai_email_analysis_vector"
 }
 
-export function isVoyageBrandVectorSearchConfigured() {
-  return isVoyageConfigured() && process.env.VOYAGE_BRAND_VECTOR_SEARCH_ENABLED === "true"
-}
-
 export function getVoyageBrandVectorIndexName() {
   return process.env.VOYAGE_BRAND_VECTOR_INDEX?.trim() || "brand_ai_context_vector"
+}
+
+export type AtlasVectorIndexStatus = {
+  ready: boolean
+  reason: "voyage_not_configured" | "atlas_index_metadata_unavailable" | "atlas_vector_index_missing" | "atlas_vector_index_not_ready" | "atlas_vector_path_missing" | "atlas_vector_dimensions_mismatch" | "atlas_vector_index_ready"
+  indexName: string
+  dimensions: number | null
+}
+
+/** Read Atlas Vector Search state directly; environment toggles cannot mask a ready index. */
+export async function inspectAtlasVectorIndex(input: {
+  collection: any
+  indexName: string
+  vectorPath: string
+  expectedDimensions?: number | null
+}): Promise<AtlasVectorIndexStatus> {
+  const base = { indexName: input.indexName }
+  if (!isVoyageConfigured()) return { ...base, ready: false, reason: "voyage_not_configured", dimensions: null }
+  let indexes: any[]
+  try {
+    indexes = await input.collection.listSearchIndexes().toArray()
+  } catch {
+    return { ...base, ready: false, reason: "atlas_index_metadata_unavailable", dimensions: null }
+  }
+  const index = indexes.find((candidate) => String(candidate?.name || "") === input.indexName)
+  if (!index) return { ...base, ready: false, reason: "atlas_vector_index_missing", dimensions: null }
+  const state = String(index.status || "").toUpperCase()
+  if (index.queryable === false || (state && state !== "READY")) {
+    return { ...base, ready: false, reason: "atlas_vector_index_not_ready", dimensions: null }
+  }
+  const definition = index.latestDefinition || index.definition || {}
+  const fields = Array.isArray(definition.fields) ? definition.fields : []
+  const vectorField = fields.find((field: any) => field?.type === "vector" && field?.path === input.vectorPath)
+  if (!vectorField) return { ...base, ready: false, reason: "atlas_vector_path_missing", dimensions: null }
+  const dimensions = Number(vectorField.numDimensions)
+  if (!Number.isInteger(dimensions) || dimensions < 1) {
+    return { ...base, ready: false, reason: "atlas_vector_dimensions_mismatch", dimensions: null }
+  }
+  if (input.expectedDimensions && dimensions !== input.expectedDimensions) {
+    return { ...base, ready: false, reason: "atlas_vector_dimensions_mismatch", dimensions }
+  }
+  return { ...base, ready: true, reason: "atlas_vector_index_ready", dimensions }
+}
+
+export async function hasCompatibleVoyageEmbeddings(input: {
+  collection: any
+  match: Record<string, unknown>
+  dimensionsField: string
+  embeddingField: string
+  modelField: string
+  model: string
+  dimensions: number
+}): Promise<boolean> {
+  try {
+    return await input.collection.countDocuments({
+      ...input.match,
+      [input.embeddingField]: { $exists: true },
+      [input.dimensionsField]: input.dimensions,
+      [input.modelField]: input.model,
+    }, { maxTimeMS: 5_000 }) > 0
+  } catch {
+    return false
+  }
 }
 
 /**
