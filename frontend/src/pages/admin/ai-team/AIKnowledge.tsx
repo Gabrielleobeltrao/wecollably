@@ -89,7 +89,7 @@ export default function AIKnowledge() {
       const response = editorId ? await updateAdminAiKnowledge(editorId, draft) : await createAdminAiKnowledge(draft)
       const published = await publishAdminAiKnowledge(response.document.id)
       setEditorId(published.document.id)
-      setNotice(published.embedded ? `Published version ${published.document.publishedVersion} with semantic search enabled.` : `Published version ${published.document.publishedVersion}. Keyword search is active; configure Voyage to add semantic retrieval.`)
+      setNotice(published.embedded ? `Published version ${published.document.publishedVersion} with a stored Voyage vector.` : `Published version ${published.document.publishedVersion}; lexical retrieval remains available, but no vector was stored for this version.`)
       await reload()
     } catch (cause: any) { setNotice(errorText(cause)) }
     finally { setBusy(false) }
@@ -115,7 +115,7 @@ export default function AIKnowledge() {
   if (error && !library) return <><AIPageHeader eyebrow="Shared AI context" title="Knowledge & Guides" description="Publish product tutorials and strategy playbooks for Manager chat; inspect code-enforced guardrails separately." /><AIRequestError message={error} onRetry={() => void reload()} /></>
 
   return <>
-    <AIPageHeader eyebrow="Shared AI context" title="Knowledge & Guides" description="Maintain three distinct layers: click-by-click tutorials, editorial strategy playbooks, and fixed product guardrails. Only published Creator or shared entries reach the current Creator Manager chat." action={<button type="button" onClick={openNew} className="inline-flex h-10 items-center gap-2 rounded-xl bg-gradient-to-r from-[#514786] to-[#8a579b] px-4 text-xs font-bold text-white shadow-sm hover:brightness-105"><Plus size={15} /> New guide</button>} />
+    <AIPageHeader eyebrow="Shared AI context" title="Knowledge & Guides" description="Published Creator or shared tutorials and playbooks can be retrieved for guidance requests by the current Context Engine. Drafts and guardrails are separate; guides never grant permissions." action={<button type="button" onClick={openNew} className="inline-flex h-10 items-center gap-2 rounded-xl bg-gradient-to-r from-[#514786] to-[#8a579b] px-4 text-xs font-bold text-white shadow-sm hover:brightness-105"><Plus size={15} /> New guide</button>} />
 
     <div className="mb-4 grid gap-3 sm:grid-cols-3">
       <LayerCard number="01" title="Product tutorials" detail="Exact navigation steps, icon labels, and internal links the user can open." icon={BookOpen} />
@@ -124,8 +124,8 @@ export default function AIKnowledge() {
     </div>
 
     <div className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl border border-[#e9e5ef] bg-white px-3.5 py-3 text-[10px] text-[#77718f] shadow-[0_2px_10px_rgba(47,43,84,0.025)]">
-      <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-bold ${library?.semanticConfigured ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}><span className={`h-1.5 w-1.5 rounded-full ${library?.semanticConfigured ? "bg-emerald-500" : "bg-amber-500"}`} />{library?.semanticConfigured ? "Voyage semantic retrieval available" : "Keyword retrieval active"}</span>
-      <span>{library?.semanticConfigured ? "Published entries are embedded on publish; relevant published content is selected for the creator audience." : "The library works now with keyword matching. Set VOYAGE_API_KEY to add semantic retrieval when ready."}</span>
+      <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-bold ${library?.semanticConfigured ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}><span className={`h-1.5 w-1.5 rounded-full ${library?.semanticConfigured ? "bg-emerald-500" : "bg-amber-500"}`} />{library?.semanticConfigured ? "Voyage embedding provider configured" : "Keyword retrieval fallback"}</span>
+      <span>{documents.filter((document) => document.published && document.embedded).length} published entries have stored vectors. For qualifying guidance requests, the Context Engine combines lexical matching with local cosine scoring of compatible stored embeddings; it does not query Atlas Vector Search for this library. Provider configuration alone does not prove complete coverage or a successful live request.</span>
       <span className="ml-auto inline-flex items-center gap-1 font-semibold text-[#8b849b]"><LockKeyhole size={11} /> Shared editorial knowledge · no user inbox/profile data</span>
     </div>
 

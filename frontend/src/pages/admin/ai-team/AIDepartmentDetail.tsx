@@ -20,7 +20,7 @@ export default function AIDepartmentDetail() {
   const tools = catalog?.tools.filter((tool) => tool.agentIds.some((id) => memberIds.has(id))) || []
 
   if (loading) return <><AIPageHeader eyebrow="Organization · department" title="Department" description="Current configured department detail." /><AILoadingState /></>
-  if (error || !catalog) return <><AIPageHeader eyebrow="Organization · department" title="Department" description="Current configured department detail." /><AIRequestError message={error || "AI Team catalog is unavailable."} onRetry={() => void reload()} /></>
+  if (error || !catalog) return <><AIPageHeader eyebrow="Organization · department" title="Department" description="Current configured department detail." /><AIRequestError message={error || "AI Studio catalog is unavailable."} onRetry={() => void reload()} /></>
   if (!department) return <div className="rounded-2xl border border-[#e9e5ef] bg-white p-6"><p className="text-sm font-bold text-[#2f2b54]">Department not configured</p><Link to="/adm/ai-team/organization" className="mt-3 inline-flex text-xs font-bold text-[#5e51a8]">Back to organization</Link></div>
 
   const members = [manager, ...specialists].filter(Boolean)

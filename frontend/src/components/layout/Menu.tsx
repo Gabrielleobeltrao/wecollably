@@ -255,13 +255,13 @@ export default function Menu() {
 
   const pageAdmAITeam = {
     key: "aiTeam",
-    label: "AI Team",
+    label: "AI Studio",
     path: "/adm/ai-team",
     icon: <BrainCircuit {...ICON_PROPS} />,
   }
 
   // Users e Email logs são acessados pelos atalhos do Admin Overview.
-  // O histórico detalhado de IA fica em AI Team → Execution Logs e Usage & Costs.
+  // O histórico detalhado de IA fica em AI Studio → Execution Logs e Usage & Costs.
 
   // 🔒 Página de busca de e-mails (desativada)
   // const pageAdmSearchEmail = {

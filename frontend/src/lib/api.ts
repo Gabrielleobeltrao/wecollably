@@ -1818,6 +1818,12 @@ export type AiTeamExecution = {
   userEmail: string
   plan: string
   conversationId: string | null
+  workflowTaskId?: string | null
+  traceId?: string | null
+  runtimeId?: string | null
+  runtimeCommitSha?: string | null
+  architectureVersion?: string | null
+  workflowStatus?: string | null
   automationId: string | null
   assignmentId: string | null
   trigger: "chat" | "schedule" | "event"
@@ -1838,6 +1844,32 @@ export type AiTeamExecution = {
   creditsCharged: number
   estimatedCostUsd: number | null
   durationMs: number
+  modelCallCount?: number
+  modelCallSummaries?: Array<{ stage: string; model: string; reasoningEffort: string | null; status: string }>
+  cachedInputTokens?: number
+  cacheWriteTokens?: number
+  cacheTelemetryCalls?: number
+  cacheTelemetryComplete?: boolean
+  modelCalls?: Array<{
+    callIndex: number; stage: string; model: string; requestedModel?: string; reasoningEffort?: string | null
+    inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number
+    estimatedCostUsd?: number | null; durationMs: number; status: string; providerRequestId?: string | null
+    errorCode?: string | null; providerError?: Record<string, unknown> | null
+  }>
+  contextMetrics?: Record<string, unknown> | null
+  capabilityEvents?: Array<Record<string, unknown>>
+  toolDiscoveryEvents?: Array<Record<string, unknown>>
+  traceEvents?: Array<{
+    sequence: number; traceId: string; executionId: string | null; conversationId: string | null; taskId: string | null
+    at: string; component: string; stage: string; status: string; durationMs: number | null; callId: string | null
+    callIndex: number | null; capability: string | null; handler: string | null; workflowId: string | null
+    disposition: string | null; model: string | null; requestedModel: string | null; reasoningEffort: string | null
+    inputTokens: number; outputTokens: number; cachedInputTokens: number; cacheWriteTokens: number
+    estimatedCostUsd: number | null; providerRequestId: string | null; contextMetrics: Record<string, unknown> | null
+    argumentSummary: Record<string, unknown> | null; evidenceToolNames: string[]
+    error: Record<string, any> | null; runtimeId: string; commitSha: string; architectureVersion: string
+  }>
+  failureDetails?: Record<string, any> | null
   steps: Array<{
     agentId: string
     agentName: string
@@ -1898,7 +1930,7 @@ export type AiTeamAgentConfig = {
 
 export type AiTeamDepartmentConfig = { id: string; name: string; summary: string; managerId: string | null; agentIds: string[]; availability: "Active" | "Planned" }
 export type AiTeamToolConfig = { name: string; purpose: string; access: "Read" | "Write" | "Internal"; agentIds: string[]; tags: string[]; availability: "Active" | "Planned"; executionCount: number; recentExecutionAt: string | null }
-export type AiTeamAutomationConfig = { id: string; name: string; trigger: string; description: string; sequence: string[]; requiredSettings: string[]; upstreamAgents?: string[]; upstreamWorkflows?: string[]; downstreamWorkflows?: string[]; queueCounts?: Record<string, number> | null; tags: string[]; availability: "Active" | "Planned"; adminOnly?: boolean; executionCount: number; recentExecutionAt: string | null }
+export type AiTeamAutomationConfig = { id: string; name: string; trigger: string; description: string; sequence: string[]; requiredSettings: string[]; upstreamAgents?: string[]; upstreamWorkflows?: string[]; downstreamWorkflows?: string[]; queueCounts?: Record<string, number> | null; tags: string[]; availability: "Active" | "Planned"; adminOnly?: boolean; executionCount: number; recentExecutionAt: string | null; recentExecutionStatus?: AiTeamExecution["status"] | null; recentExecutionErrorCode?: string | null; succeededCount?: number; partialCount?: number; failedCount?: number }
 export type AiTeamAdminCatalog = {
   generatedAt: string
   organization: { generalManagerId: string; managerHandoffAgentIds: string[]; departments: AiTeamDepartmentConfig[] }
@@ -1942,9 +1974,11 @@ export type AiKnowledgeLibrary = { documents: AiKnowledgeDocument[]; guardrails:
 export type AiTeamUsage = {
   days: number
   window?: AdminNotificationWindow | null
-  summary: { calls: number; succeeded: number; failed: number; inputTokens: number; outputTokens: number; totalTokens: number; credits: number; estimatedCostUsd: number | null; averageDurationMs: number }
+  summary: { calls: number; succeeded: number; partial: number; failed: number; blocked: number; running: number; skipped: number; awaitingInput: number; awaitingConfirmation: number; modelCalls: number; inputTokens: number; outputTokens: number; cachedInputTokens: number; cacheWriteTokens: number; cacheTelemetryCalls: number; totalTokens: number; credits: number; estimatedCostUsd: number | null; averageDurationMs: number }
   byAgent: Array<{ _id: string; label: string; calls: number; inputTokens: number; outputTokens: number; creditsCharged: number; failures: number; averageDurationMs: number; estimatedCostUsd: number | null }>
-  byModel: Array<{ _id: string | null; calls: number; inputTokens: number; outputTokens: number; credits: number; estimatedCostUsd: number | null }>
+  byModel: Array<{ _id: string | null; reasoningEffort?: string | null; calls: number; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; credits: number; estimatedCostUsd: number | null }>
+  byCapability?: Array<{ name: string; calls: number; failed: number; blocked: number; estimatedCostUsd: number | null }>
+  byErrorCode?: Array<{ code: string; calls: number; latestAt: string | null }>
   byWorkflow: Array<{ category: string; trigger: string; intent: string; automationId: string | null; calls: number; inputTokens: number; outputTokens: number; estimatedCostUsd: number | null }>
   routingOutcomes?: Array<{ action: string; status: string; failureStage: string | null; confidence: string | null; calls: number; recoveryAttempts: number; helpfulFeedback: number; needsImprovementFeedback: number; averageDurationMs: number; totalTokens: number; estimatedCostUsd: number | null }>
   daily: Array<{ _id: string; calls: number; tokens: number; credits: number }>
@@ -1985,6 +2019,13 @@ async function aiTeamRequest<T>(path: string, init: RequestInit = {}): Promise<T
     throw error
   }
   return data as T
+}
+
+export type RuntimeIdentity = { status: string; runtimeId: string; instanceId: string | null; commitSha: string; architectureVersion: string }
+export async function getRuntimeIdentity(): Promise<RuntimeIdentity> {
+  const response = await apiFetch(`${BASE_URL}/health/runtime`, { globalLoading: false, timeoutMs: 5_000 })
+  if (!response.ok) throw new Error("runtime_identity_unavailable")
+  return response.json() as Promise<RuntimeIdentity>
 }
 
 export function getCreatorManagerSettings() {

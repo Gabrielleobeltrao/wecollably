@@ -10,7 +10,7 @@ export function useAiTeamAdminCatalog() {
     setError("")
     return getAdminAiTeamCatalog()
       .then(setCatalog)
-      .catch((cause: any) => setError(cause?.message || "Could not load AI Team configuration."))
+      .catch((cause: any) => setError(cause?.message || "Could not load AI Studio catalog."))
       .finally(() => setLoading(false))
   }, [])
   useEffect(() => { void reload() }, [reload])

@@ -1,5 +1,7 @@
 import { BrainCircuit, Activity, BarChart3, BookOpen, Bot, CircleAlert, LayoutDashboard, MessageCircle, Network, Workflow, Wrench } from "lucide-react"
+import { useEffect, useState } from "react"
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom"
+import { getRuntimeIdentity, type RuntimeIdentity } from "../../../lib/api"
 
 const AI_TEAM_NAV = [
   { label: "Overview", path: "/adm/ai-team", icon: LayoutDashboard, match: (path: string) => path === "/adm/ai-team" },
@@ -14,6 +16,8 @@ const AI_TEAM_NAV = [
 
 export default function AITeamLayout() {
   const location = useLocation()
+  const [runtime, setRuntime] = useState<RuntimeIdentity | null>(null)
+  useEffect(() => { let active = true; getRuntimeIdentity().then((value) => { if (active) setRuntime(value) }).catch(() => { if (active) setRuntime(null) }); return () => { active = false } }, [])
 
   return (
     <div className="min-h-full bg-white px-3 pb-10 pt-4 text-[#2f2b54] sm:px-5 sm:pt-6 lg:px-8">
@@ -25,23 +29,24 @@ export default function AITeamLayout() {
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-xl font-extrabold tracking-tight sm:text-2xl">AI Team</h1>
+                <h1 className="text-xl font-extrabold tracking-tight sm:text-2xl">AI Studio</h1>
                 <span className="inline-flex items-center gap-1 rounded-full border border-[#e5dff0] bg-white px-2 py-1 text-[9px] font-extrabold uppercase tracking-wide text-[#6b5da5]"><CircleAlert size={11} /> Architecture read-only · guides editable</span>
               </div>
-              <p className="mt-0.5 text-xs text-[#77718f] sm:text-sm">AI Team architecture, shared knowledge, runtime status, executions, and usage.</p>
+              <p className="mt-0.5 text-xs text-[#77718f] sm:text-sm">AI Studio architecture, shared knowledge, runtime status, executions, and usage.</p>
             </div>
           </div>
-          <div className="inline-flex w-fit items-center gap-2 rounded-full border border-[#e9e3f3] bg-white px-3 py-2 text-[10px] font-semibold text-[#77718f]">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" /> OpenAI · gpt-6-luna
+          <div className="max-w-full rounded-xl border border-[#e9e3f3] bg-white px-3 py-2 text-[9px] font-semibold text-[#77718f] sm:text-right">
+            <span className="inline-flex items-center gap-1.5"><span className={`h-2 w-2 rounded-full ${runtime?.status === "ok" ? "bg-emerald-500" : "bg-amber-400"}`} />{runtime ? runtime.architectureVersion : "Runtime status unavailable"}</span>
+            {runtime && <span className="mt-1 block break-all font-mono text-[8px]">{runtime.commitSha} · {runtime.runtimeId}</span>}
           </div>
         </header>
 
         <div role="status" className="mb-4 flex items-start gap-2.5 rounded-2xl border border-[#ebdff4] bg-gradient-to-r from-white to-[#fbf7ff] px-3.5 py-3 shadow-sm sm:items-center sm:px-4">
           <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[#f1edf8] text-[#5e51a8] sm:mt-0"><CircleAlert size={15} /></span>
-          <div className="min-w-0 flex-1"><p className="text-[11px] leading-relaxed text-[#665d7e] sm:text-xs"><strong className="font-extrabold text-[#514786]">AI Team control room:</strong> inspect the coordinator, departments, agents, tools, automations, execution paths, shared guides, and real usage here. The user-facing Manager is the floating conversation button in the Creator workspace; chat requests currently run through enabled workflows.</p><Link to="/HomeCreator" className="mt-2 inline-flex items-center gap-1.5 text-[10px] font-extrabold text-[#5e51a8] hover:underline"><MessageCircle size={12} /> Open Creator workspace and Manager chat</Link></div>
+          <div className="min-w-0 flex-1"><p className="text-[11px] leading-relaxed text-[#665d7e] sm:text-xs"><strong className="font-extrabold text-[#514786]">AI Studio control room:</strong> inspect the LLM-first Hub, capabilities, specialists, workflow services, shared guides, execution traces, and recorded usage. The user-facing Hub is available in the Creator workspace.</p><Link to="/HomeCreator" className="mt-2 inline-flex items-center gap-1.5 text-[10px] font-extrabold text-[#5e51a8] hover:underline"><MessageCircle size={12} /> Open Creator workspace and Hub</Link></div>
         </div>
 
-        <nav aria-label="AI Team pages" className="mb-5 -mx-1 flex gap-1 overflow-x-auto rounded-2xl border border-[#ebe7f2] bg-white p-1.5 shadow-sm [scrollbar-width:thin]">
+        <nav aria-label="AI Studio pages" className="mb-5 -mx-1 flex gap-1 overflow-x-auto rounded-2xl border border-[#ebe7f2] bg-white p-1.5 shadow-sm [scrollbar-width:thin]">
           {AI_TEAM_NAV.map(({ label, path, icon: Icon, match }) => {
             const selected = match(location.pathname)
             return <NavLink

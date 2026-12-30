@@ -80,7 +80,13 @@ function recordControllerModelCall(execution: any, event: {
   const inputTokens = Math.max(0, Number(event.inputTokens) || 0)
   const outputTokens = Math.max(0, Number(event.outputTokens) || 0)
   const estimatedCostUsd = estimateAiModelCostUsd(event.model, inputTokens, outputTokens, { cachedInputTokens, cacheWriteTokens })
-  const callIndex = (execution.modelCalls || []).length + 1
+  execution.modelCallCount = Number(execution.modelCallCount || 0) + 1
+  const callIndex = execution.modelCallCount
+  if (event.cachedInputTokens !== undefined || event.cacheWriteTokens !== undefined) {
+    execution.cachedInputTokens = Number(execution.cachedInputTokens || 0) + cachedInputTokens
+    execution.cacheWriteTokens = Number(execution.cacheWriteTokens || 0) + cacheWriteTokens
+    execution.cacheTelemetryCalls = Number(execution.cacheTelemetryCalls || 0) + 1
+  }
   execution.modelCalls = [...(execution.modelCalls || []), { ...event, callIndex, stage, cachedInputTokens, cacheWriteTokens, estimatedCostUsd }].slice(-16)
   execution.inputTokens = Number(execution.inputTokens || 0) + inputTokens
   execution.outputTokens = Number(execution.outputTokens || 0) + outputTokens
@@ -192,14 +198,13 @@ function serializeChatExecution(row: any) {
     workflowInteractionKind: row.workflowInteractionKind || null,
     workflowInteractionField: row.workflowInteractionField || null,
     workflowStatus: row.workflowStatus || null, workflowTransition: row.workflowTransition || null,
+    runtimeId: row.runtimeId || null, runtimeCommitSha: row.runtimeCommitSha || null, architectureVersion: row.architectureVersion || null,
     recoveryAttempts: Number(row.recoveryAttempts || 0), failureStage: row.failureStage || null,
     userOutcome: row.userOutcome || null,
     resultSummary: String(row.resultSummary || ""), model: row.model || null,
     inputTokens: Number(row.inputTokens || 0), outputTokens: Number(row.outputTokens || 0),
     creditsCharged: Number(row.creditsCharged || 0), estimatedCostUsd: row.estimatedCostUsd == null ? null : Number(row.estimatedCostUsd),
     durationMs: Number(row.durationMs || 0),
-    runtimeId: row.runtimeId || null, runtimeCommitSha: row.runtimeCommitSha || null,
-    architectureVersion: row.architectureVersion || null,
     modelCalls: Array.isArray(row.modelCalls) ? row.modelCalls : [],
     contextMetrics: row.contextMetrics || null,
     capabilityEvents: Array.isArray(row.capabilityEvents) ? row.capabilityEvents : [],
@@ -249,22 +254,48 @@ function serializeExecutionSteps(execution: any) {
       "inbox-workflow-router": "Inbox Workflow Router",
     }
     if (workflowServiceNames[String(value?.agentId || "")] && !hasModelCall && value?.kind === "department_manager") {
-      return [{ ...value, kind: "workflow", agentName: workflowServiceNames[String(value.agentId)] }]
+      return [serializeAdminStepText({ ...value, kind: "workflow", agentName: workflowServiceNames[String(value.agentId)] })]
     }
     const agentId = canonicalAiAgentId(String(value?.agentId || ""))
     if (agentId === value?.agentId) {
       const currentServiceName = workflowServiceNames[agentId]
-      return [currentServiceName ? { ...value, agentName: currentServiceName } : value]
+      return [serializeAdminStepText(currentServiceName ? { ...value, agentName: currentServiceName } : value)]
     }
     const agentName = agentId === "pitch-writer" ? "Pitch Writer"
       : agentId === "follow-up-writer" ? "Follow-up Writer"
       : agentId === "general-manager" ? "General Manager"
       : value?.agentName
-    return [{ ...value, agentId, agentName }]
+    return [serializeAdminStepText({ ...value, agentId, agentName })]
   }).map((step) => {
     const collabIdentity = getAiTeamCollabIdentity(String(step?.agentId || ""))
     return collabIdentity ? { ...step, collabIdentity } : step
   })
+}
+
+function serializeAdminStepText(step: any) {
+  return {
+    ...step,
+    // Historical step summaries may contain generated copy or email-derived
+    // text. Keep operational evidence and counts, but never return that text
+    // through the admin trace API.
+    promptSummary: "Prompt content is omitted from AI Studio. Inspect stage and call metadata.",
+    outputSummary: step.status === "failed" || step.status === "blocked"
+      ? "Step did not complete; see the sanitized error and correlated trace event."
+      : step.kind === "tool" || step.kind === "workflow"
+        ? "Handler/workflow status is recorded; inspect correlated capability evidence."
+        : "Model or policy step status is recorded; content is omitted for privacy.",
+  }
+}
+
+export function safeAdminExecutionOutcomeSummary(status: string, workflowStatus?: string | null) {
+  if (workflowStatus === "awaiting_confirmation") return "The workflow is waiting for a final confirmation. No external action is implied by this status."
+  if (workflowStatus === "awaiting_input") return "The workflow is waiting for required user input."
+  if (status === "partial") return "The execution completed some recorded operations and then stopped; inspect persisted receipts and failed steps."
+  if (status === "failed") return "The execution failed; inspect the sanitized error and persisted steps."
+  if (status === "blocked") return "The execution was blocked by a policy or permission boundary."
+  if (status === "running") return "The execution is still in progress."
+  if (status === "skipped") return "The execution did not run an operation."
+  return "The execution completed with succeeded status. Inspect steps and receipts to distinguish a direct reply from an operation."
 }
 
 function serializeConversation(conversation: any, includeMessages = false, executions: Map<string, any> = new Map()) {
@@ -1965,9 +1996,18 @@ function serializeExecution(row: any, user?: any, includeTrace = false) {
     workflowStatus: row.workflowStatus || null, workflowTransition: row.workflowTransition || null,
     recoveryAttempts: Number(row.recoveryAttempts || 0), failureStage: row.failureStage || null,
     userOutcome: row.userOutcome || null,
-    requestSummary: row.requestSummary, resultSummary: row.resultSummary, errorCode: row.errorCode || null,
+    requestSummary: row.traceId ? row.requestSummary : "Execution predates sanitized trace summaries; request details are unavailable.",
+    resultSummary: safeAdminExecutionOutcomeSummary(String(row.status || "unknown"), row.workflowStatus || null), errorCode: row.errorCode || null,
     model: row.model || null, inputTokens: Number(row.inputTokens || 0), outputTokens: Number(row.outputTokens || 0),
     traceId: row.traceId || null,
+    runtimeId: row.runtimeId || null, runtimeCommitSha: row.runtimeCommitSha || null, architectureVersion: row.architectureVersion || null,
+    modelCallCount: Number(row.modelCallCount || row.modelCalls?.length || 0),
+    modelCallSummaries: (Array.isArray(row.modelCalls) ? row.modelCalls : []).slice(-8).map((call: any) => ({
+      stage: String(call.stage || "model_call").slice(0, 80), model: String(call.model || "").slice(0, 80),
+      reasoningEffort: call.reasoningEffort ? String(call.reasoningEffort).slice(0, 20) : null, status: String(call.status || "unknown").slice(0, 20),
+    })),
+    cachedInputTokens: Number(row.cachedInputTokens || 0), cacheWriteTokens: Number(row.cacheWriteTokens || 0),
+    cacheTelemetryCalls: Number(row.cacheTelemetryCalls || 0), cacheTelemetryComplete: Boolean(row.traceId) && Number(row.cacheTelemetryCalls || 0) >= Number(row.modelCallCount || row.modelCalls?.length || 0),
     totalTokens: Number(row.inputTokens || 0) + Number(row.outputTokens || 0), creditsCharged: Number(row.creditsCharged || 0),
     estimatedCostUsd: row.estimatedCostUsd == null ? null : Number(row.estimatedCostUsd),
     durationMs: Number(row.durationMs || 0), steps: serializeExecutionSteps(row),
@@ -2007,7 +2047,13 @@ export async function getAdminAiTeamCatalog(_req: Request, res: Response) {
     AiTeamExecution.aggregate([
       { $match: REAL_AI_EXECUTIONS_FILTER },
       { $match: { automationId: { $type: "string" } } },
-      { $group: { _id: "$automationId", calls: { $sum: 1 }, latestAt: { $max: "$createdAt" } } },
+      { $sort: { createdAt: -1, _id: -1 } },
+      { $group: {
+        _id: "$automationId", calls: { $sum: 1 }, latestAt: { $first: "$createdAt" }, latestStatus: { $first: "$status" }, latestErrorCode: { $first: "$errorCode" },
+        succeeded: { $sum: { $cond: [{ $eq: ["$status", "succeeded"] }, 1, 0] } },
+        partial: { $sum: { $cond: [{ $eq: ["$status", "partial"] }, 1, 0] } },
+        failed: { $sum: { $cond: [{ $eq: ["$status", "failed"] }, 1, 0] } },
+      } },
     ]),
     AiInboxWorkflowEvent.aggregate([
       { $match: { route: { $in: ["inbox-reply", "brand-opportunity", "outreach-followup"] }, status: { $in: ["queued", "processing", "failed", "scheduled"] } } },
@@ -2059,7 +2105,11 @@ export async function getAdminAiTeamCatalog(_req: Request, res: Response) {
         return sum
       }, { ...emptyQueue } as Record<string, number>)
       : inboxQueueRoutes.includes(automation.id) ? { ...emptyQueue, ...(byWorkflowQueue.get(automation.id) || {}) } : null
-    return { ...automation, queueCounts: queueCounts || null, tags: AI_TEAM_AUTOMATION_TAGS[automation.id], executionCount: Number(row?.calls || 0), recentExecutionAt: row?.latestAt || null }
+    return {
+      ...automation, queueCounts: queueCounts || null, tags: AI_TEAM_AUTOMATION_TAGS[automation.id], executionCount: Number(row?.calls || 0),
+      recentExecutionAt: row?.latestAt || null, recentExecutionStatus: row?.latestStatus || null, recentExecutionErrorCode: row?.latestErrorCode || null,
+      succeededCount: Number(row?.succeeded || 0), partialCount: Number(row?.partial || 0), failedCount: Number(row?.failed || 0),
+    }
   })
   return res.json({
     generatedAt: new Date().toISOString(),
@@ -2086,34 +2136,7 @@ export async function getAdminAiTeamBrandIntelligence(req: Request, res: Respons
 export async function listAdminAiTeamExecutions(req: Request, res: Response) {
   const page = Math.max(1, Math.floor(Number(req.query.page) || 1))
   const limit = Math.min(50, Math.max(1, Math.floor(Number(req.query.limit) || 20)))
-  const filter: any = {}
-  const status = String(req.query.status || "")
-  if (["running", "succeeded", "partial", "failed", "blocked", "skipped"].includes(status)) filter.status = status
-  const intent = String(req.query.intent || "")
-  if (intent) filter.intent = intent.slice(0, 100)
-  const automationId = String(req.query.automationId || "")
-  if (automationId) filter.automationId = automationId.slice(0, 80)
-  const agentId = String(req.query.agentId || "")
-  if (agentId) {
-    const canonicalId = canonicalAiAgentId(agentId.slice(0, 80))
-    const agentIds = canonicalId === "pitch-writer" ? ["pitch-writer", "plus-pitch-writer"]
-      : canonicalId === "follow-up-writer" ? ["follow-up-writer", "plus-follow-up-writer"]
-      : canonicalId === "general-manager" ? ["general-manager", "creator-experience-manager"]
-      : [canonicalId]
-    filter.steps = { $elemMatch: { agentId: { $in: agentIds } } }
-  }
-  const from = typeof req.query.from === "string" ? new Date(req.query.from) : null
-  const windowStart = adminWindowStart(req.query.window)
-  const effectiveFrom = windowStart || (from && Number.isFinite(from.getTime()) ? from : null)
-  if (effectiveFrom) filter.createdAt = { $gte: effectiveFrom }
-  const search = String(req.query.search || "").trim().slice(0, 100)
-  if (search) {
-    const regex = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
-    filter.$or = [{ requestSummary: regex }, { resultSummary: regex }, { intent: regex }, { automationId: regex }]
-  }
-  // Hide historical successful polls that only confirmed there was no work.
-  // New empty polls are not persisted by the scheduler anymore.
-  filter.$nor = [EMPTY_AUTO_CATEGORIZATION_EXECUTION]
+  const filter = buildAdminAiTeamExecutionFilter(req.query)
   const [rows, total] = await Promise.all([
     AiTeamExecution.find(filter).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
     AiTeamExecution.countDocuments(filter),
@@ -2122,6 +2145,54 @@ export async function listAdminAiTeamExecutions(req: Request, res: Response) {
     .select({ firstName: 1, lastName: 1, name: 1, email: 1, plan: 1 }).lean()
   const userById = new Map(users.map((user: any) => [String(user._id), user]))
   return res.json({ data: rows.map((row: any) => serializeExecution(row, userById.get(String(row.userId)))), page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) })
+}
+
+export function buildAdminAiTeamExecutionFilter(query: Request["query"]) {
+  const filter: any = {}
+  const disjunctions: any[] = []
+  const stepCriteria: any = {}
+  const status = String(query.status || "")
+  if (["running", "succeeded", "partial", "failed", "blocked", "skipped"].includes(status)) filter.status = status
+  const intent = String(query.intent || "")
+  if (intent) filter.intent = intent.slice(0, 100)
+  const automationId = String(query.automationId || "")
+  if (automationId) filter.automationId = automationId.slice(0, 80)
+  const executionId = String(query.executionId || "").trim()
+  if (executionId && mongoose.isValidObjectId(executionId)) filter._id = new mongoose.Types.ObjectId(executionId)
+  const accountId = String(query.accountId || "").trim()
+  if (accountId) filter.userId = mongoose.isValidObjectId(accountId) ? new mongoose.Types.ObjectId(accountId) : { $in: [] }
+  const conversationId = String(query.conversationId || "").trim()
+  if (conversationId && mongoose.isValidObjectId(conversationId)) filter.conversationId = new mongoose.Types.ObjectId(conversationId)
+  const traceId = String(query.traceId || "").trim().slice(0, 80)
+  if (traceId) filter.traceId = traceId
+  const model = String(query.model || "").trim().slice(0, 80)
+  if (model) disjunctions.push({ $or: [{ model }, { "modelCalls.model": model }, { "steps.model": model }] })
+  const capability = String(query.capability || "").trim().slice(0, 100)
+  if (capability) stepCriteria.toolName = capability
+  const agentId = String(query.agentId || "")
+  if (agentId) {
+    const canonicalId = canonicalAiAgentId(agentId.slice(0, 80))
+    const agentIds = canonicalId === "pitch-writer" ? ["pitch-writer", "plus-pitch-writer"]
+      : canonicalId === "follow-up-writer" ? ["follow-up-writer", "plus-follow-up-writer"]
+      : canonicalId === "general-manager" ? ["general-manager", "creator-experience-manager"]
+      : [canonicalId]
+    stepCriteria.agentId = { $in: agentIds }
+  }
+  if (Object.keys(stepCriteria).length) filter.steps = { $elemMatch: stepCriteria }
+  const from = typeof query.from === "string" ? new Date(query.from) : null
+  const windowStart = adminWindowStart(query.window)
+  const effectiveFrom = windowStart || (from && Number.isFinite(from.getTime()) ? from : null)
+  if (effectiveFrom) filter.createdAt = { $gte: effectiveFrom }
+  const search = String(query.search || "").trim().slice(0, 100)
+  if (search) {
+    const regex = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
+    disjunctions.push({ $or: [{ requestSummary: regex }, { resultSummary: regex }, { intent: regex }, { automationId: regex }] })
+  }
+  if (disjunctions.length) filter.$and = disjunctions
+  // Hide historical successful polls that only confirmed there was no work.
+  // New empty polls are not persisted by the scheduler anymore.
+  filter.$nor = [EMPTY_AUTO_CATEGORIZATION_EXECUTION]
+  return filter
 }
 
 export async function getAdminAiTeamExecution(req: Request, res: Response) {
@@ -2143,8 +2214,21 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
     $nor: [EMPTY_AUTO_CATEGORIZATION_EXECUTION],
   }
   const providerMatch = window === "all" ? {} : { createdAt: { $gte: windowStart || new Date(Date.now() - days * 24 * 60 * MINUTE) } }
-  const [totals, byAgent, daily, byModel, byWorkflow, byUserRows, providerRows, providerUserRows, byRoute] = await Promise.all([
-    AiTeamExecution.aggregate([{ $match: match }, { $group: { _id: null, calls: { $sum: 1 }, succeeded: { $sum: { $cond: [{ $eq: ["$status", "succeeded"] }, 1, 0] } }, failed: { $sum: { $cond: [{ $in: ["$status", ["failed", "partial"]] }, 1, 0] } }, inputTokens: { $sum: "$inputTokens" }, outputTokens: { $sum: "$outputTokens" }, credits: { $sum: "$creditsCharged" }, estimatedCostUsd: { $sum: "$estimatedCostUsd" }, knownCostExecutions: { $sum: { $cond: [{ $isNumber: "$estimatedCostUsd" }, 1, 0] } }, averageDurationMs: { $avg: "$durationMs" } } }]),
+  const [totals, byAgent, daily, byModel, byWorkflow, byUserRows, providerRows, providerUserRows, byRoute, byCapability, byError] = await Promise.all([
+    AiTeamExecution.aggregate([{ $match: match }, { $group: {
+      _id: null, calls: { $sum: 1 }, succeeded: { $sum: { $cond: [{ $eq: ["$status", "succeeded"] }, 1, 0] } },
+      partial: { $sum: { $cond: [{ $eq: ["$status", "partial"] }, 1, 0] } }, failed: { $sum: { $cond: [{ $eq: ["$status", "failed"] }, 1, 0] } },
+      blocked: { $sum: { $cond: [{ $eq: ["$status", "blocked"] }, 1, 0] } }, running: { $sum: { $cond: [{ $eq: ["$status", "running"] }, 1, 0] } },
+      skipped: { $sum: { $cond: [{ $eq: ["$status", "skipped"] }, 1, 0] } },
+      awaitingInput: { $sum: { $cond: [{ $eq: ["$workflowStatus", "awaiting_input"] }, 1, 0] } },
+      awaitingConfirmation: { $sum: { $cond: [{ $eq: ["$workflowStatus", "awaiting_confirmation"] }, 1, 0] } },
+      modelCalls: { $sum: { $cond: [{ $gt: [{ $ifNull: ["$modelCallCount", 0] }, 0] }, "$modelCallCount", { $size: { $ifNull: ["$modelCalls", []] } }] } },
+      inputTokens: { $sum: "$inputTokens" }, outputTokens: { $sum: "$outputTokens" },
+      cachedInputTokens: { $sum: { $ifNull: ["$cachedInputTokens", 0] } }, cacheWriteTokens: { $sum: { $ifNull: ["$cacheWriteTokens", 0] } },
+      cacheTelemetryCalls: { $sum: { $ifNull: ["$cacheTelemetryCalls", 0] } },
+      credits: { $sum: "$creditsCharged" }, estimatedCostUsd: { $sum: "$estimatedCostUsd" },
+      knownCostExecutions: { $sum: { $cond: [{ $isNumber: "$estimatedCostUsd" }, 1, 0] } }, averageDurationMs: { $avg: "$durationMs" },
+    } }]),
     AiTeamExecution.aggregate([
       { $match: match }, { $unwind: "$steps" },
       { $match: { "steps.agentId": { $ne: "creator-fit-analyst" }, "steps.kind": { $in: ["manager", "department_manager", "specialist"] }, "steps.model": { $type: "string", $ne: "" } } },
@@ -2156,39 +2240,30 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
       { $match: match },
       { $addFields: {
         stepCount: { $size: { $ifNull: ["$steps", []] } },
-        modelStepCount: { $size: { $filter: {
+        modelCallCountActual: { $size: { $ifNull: ["$modelCalls", []] } },
+        legacyModelSteps: { $filter: {
           input: { $ifNull: ["$steps", []] }, as: "step",
           cond: { $and: [{ $eq: [{ $type: "$$step.model" }, "string"] }, { $ne: ["$$step.model", ""] }] },
-        } } },
+        } },
       } },
-      { $unwind: { path: "$steps", preserveNullAndEmptyArrays: true } },
-      { $project: {
-        model: { $cond: [
-          { $gt: ["$modelStepCount", 0] }, "$steps.model",
-          { $cond: [{ $eq: ["$stepCount", 0] }, "$model", null] },
-        ] },
-        inputTokens: { $cond: [
-          { $gt: ["$modelStepCount", 0] }, "$steps.inputTokens",
-          { $cond: [{ $eq: ["$stepCount", 0] }, "$inputTokens", 0] },
-        ] },
-        outputTokens: { $cond: [
-          { $gt: ["$modelStepCount", 0] }, "$steps.outputTokens",
-          { $cond: [{ $eq: ["$stepCount", 0] }, "$outputTokens", 0] },
-        ] },
-        credits: { $cond: [
-          { $gt: ["$modelStepCount", 0] }, "$steps.creditsCharged",
-          { $cond: [{ $eq: ["$stepCount", 0] }, "$creditsCharged", 0] },
-        ] },
-        estimatedCostUsd: { $cond: [
-          { $gt: ["$modelStepCount", 0] }, "$steps.estimatedCostUsd",
-          { $cond: [{ $eq: ["$stepCount", 0] }, "$estimatedCostUsd", null] },
-        ] },
-      } },
-      { $match: { model: { $type: "string", $ne: "" } } },
+      { $addFields: { modelRows: { $cond: [
+        { $gt: ["$modelCallCountActual", 0] }, "$modelCalls",
+        { $cond: [{ $gt: [{ $size: "$legacyModelSteps" }, 0] }, "$legacyModelSteps", [{
+          model: "$model", inputTokens: "$inputTokens", outputTokens: "$outputTokens", creditsCharged: "$creditsCharged",
+          estimatedCostUsd: "$estimatedCostUsd", cachedInputTokens: 0, cacheWriteTokens: 0, reasoningEffort: null,
+        }]] },
+      ] } } },
+      { $unwind: "$modelRows" },
+      { $match: { "modelRows.model": { $type: "string", $ne: "" } } },
       { $group: {
-        _id: "$model", calls: { $sum: 1 }, inputTokens: { $sum: "$inputTokens" }, outputTokens: { $sum: "$outputTokens" },
-        credits: { $sum: "$credits" }, estimatedCostUsd: { $sum: "$estimatedCostUsd" },
-        knownCostExecutions: { $sum: { $cond: [{ $isNumber: "$estimatedCostUsd" }, 1, 0] } },
+        _id: { model: "$modelRows.model", reasoningEffort: { $ifNull: ["$modelRows.reasoningEffort", null] } },
+        calls: { $sum: 1 }, inputTokens: { $sum: { $ifNull: ["$modelRows.inputTokens", 0] } },
+        outputTokens: { $sum: { $ifNull: ["$modelRows.outputTokens", 0] } },
+        cachedInputTokens: { $sum: { $ifNull: ["$modelRows.cachedInputTokens", 0] } },
+        cacheWriteTokens: { $sum: { $ifNull: ["$modelRows.cacheWriteTokens", 0] } },
+        credits: { $sum: { $ifNull: ["$modelRows.creditsCharged", 0] } },
+        estimatedCostUsd: { $sum: "$modelRows.estimatedCostUsd" },
+        knownCostCalls: { $sum: { $cond: [{ $isNumber: "$modelRows.estimatedCostUsd" }, 1, 0] } },
       } },
       { $sort: { calls: -1 } },
     ]),
@@ -2260,6 +2335,20 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
         knownCostExecutions: { $sum: { $cond: [{ $isNumber: "$estimatedCostUsd" }, 1, 0] } },
       } },
       { $sort: { calls: -1, "_id.action": 1 } },
+    ]),
+    AiTeamExecution.aggregate([
+      { $match: match }, { $unwind: "$steps" },
+      { $match: { "steps.kind": "tool", "steps.toolName": { $type: "string", $ne: "" } } },
+      { $group: {
+        _id: "$steps.toolName", calls: { $sum: 1 },
+        failed: { $sum: { $cond: [{ $eq: ["$steps.status", "failed"] }, 1, 0] } },
+        blocked: { $sum: { $cond: [{ $eq: ["$steps.status", "blocked"] }, 1, 0] } },
+      } }, { $sort: { calls: -1, _id: 1 } }, { $limit: 100 },
+    ]),
+    AiTeamExecution.aggregate([
+      { $match: { ...match, errorCode: { $type: "string", $ne: "" }, status: { $in: ["failed", "partial", "blocked"] } } },
+      { $group: { _id: "$errorCode", calls: { $sum: 1 }, latestAt: { $max: "$createdAt" } } },
+      { $sort: { calls: -1, _id: 1 } }, { $limit: 8 },
     ]),
   ])
   const row: any = totals[0] || {}
@@ -2364,11 +2453,26 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
     totalTokens: Number(item.totalTokens || 0),
     estimatedCostUsd: Number(item.knownCostExecutions || 0) ? Number(item.estimatedCostUsd || 0) : null,
   }))
+  const capabilities = (byCapability as any[]).map((item: any) => ({
+    name: String(item._id || "unknown"), calls: Number(item.calls || 0),
+    failed: Number(item.failed || 0), blocked: Number(item.blocked || 0), estimatedCostUsd: null,
+  }))
+  const errorCodes = (byError as any[]).map((item: any) => ({ code: String(item._id || "unknown"), calls: Number(item.calls || 0), latestAt: item.latestAt || null }))
+  const modelUsage = serializeAiStudioModelUsage(byModel as any[])
   return res.json({
     days,
     window,
-    summary: { calls: Number(row.calls || 0), succeeded: Number(row.succeeded || 0), failed: Number(row.failed || 0), inputTokens: Number(row.inputTokens || 0), outputTokens: Number(row.outputTokens || 0), totalTokens: Number(row.inputTokens || 0) + Number(row.outputTokens || 0), credits: Number(row.credits || 0), estimatedCostUsd: Number(row.knownCostExecutions || 0) ? Number(row.estimatedCostUsd || 0) : null, averageDurationMs: Math.round(Number(row.averageDurationMs || 0)) },
-    byAgent: canonicalAgentUsage, byModel, byWorkflow: workflowUsage, routingOutcomes, daily, byUser: userUsage,
+    summary: {
+      calls: Number(row.calls || 0), succeeded: Number(row.succeeded || 0), partial: Number(row.partial || 0),
+      failed: Number(row.failed || 0), blocked: Number(row.blocked || 0), running: Number(row.running || 0), skipped: Number(row.skipped || 0),
+      awaitingInput: Number(row.awaitingInput || 0), awaitingConfirmation: Number(row.awaitingConfirmation || 0),
+      modelCalls: Number(row.modelCalls || 0), inputTokens: Number(row.inputTokens || 0), outputTokens: Number(row.outputTokens || 0),
+      cachedInputTokens: Number(row.cachedInputTokens || 0), cacheWriteTokens: Number(row.cacheWriteTokens || 0), cacheTelemetryCalls: Number(row.cacheTelemetryCalls || 0),
+      totalTokens: Number(row.inputTokens || 0) + Number(row.outputTokens || 0), credits: Number(row.credits || 0),
+      estimatedCostUsd: Number(row.knownCostExecutions || 0) ? Number(row.estimatedCostUsd || 0) : null,
+      averageDurationMs: Math.round(Number(row.averageDurationMs || 0)),
+    },
+    byAgent: canonicalAgentUsage, byModel: modelUsage, byWorkflow: workflowUsage, byCapability: capabilities, byErrorCode: errorCodes, routingOutcomes, daily, byUser: userUsage,
     providerUsage: {
       calls: externalProviderUsage.reduce((sum: number, item: any) => sum + item.calls, 0),
       estimatedCostUsd: providerCostKnown ? providerEstimatedCostUsd : null,
@@ -2376,6 +2480,15 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
       byUser: providerUsageByUser,
     },
   })
+}
+
+export function serializeAiStudioModelUsage(rows: any[]) {
+  return rows.map((item: any) => ({
+    _id: String(item._id?.model || item._id || "unknown"), reasoningEffort: item._id?.reasoningEffort || null,
+    calls: Number(item.calls || 0), inputTokens: Number(item.inputTokens || 0), outputTokens: Number(item.outputTokens || 0),
+    cachedInputTokens: Number(item.cachedInputTokens || 0), cacheWriteTokens: Number(item.cacheWriteTokens || 0), credits: Number(item.credits || 0),
+    estimatedCostUsd: Number(item.knownCostCalls || 0) ? Number(item.estimatedCostUsd || 0) : null,
+  }))
 }
 
 export async function getAdminAiTeamPlatformControl(_req: Request, res: Response) {

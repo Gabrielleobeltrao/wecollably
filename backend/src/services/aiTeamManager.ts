@@ -1538,6 +1538,11 @@ function addModelUsage(execution: any, result: { model: string; inputTokens: num
   }
   if (result.requestedModel) {
     execution.modelCallCount = Number(execution.modelCallCount || 0) + 1
+    if (result.cachedInputTokens !== undefined || result.cacheWriteTokens !== undefined) {
+      execution.cachedInputTokens = Number(execution.cachedInputTokens || 0) + Math.max(0, Number(result.cachedInputTokens) || 0)
+      execution.cacheWriteTokens = Number(execution.cacheWriteTokens || 0) + Math.max(0, Number(result.cacheWriteTokens) || 0)
+      execution.cacheTelemetryCalls = Number(execution.cacheTelemetryCalls || 0) + 1
+    }
     execution.modelCalls = [...(execution.modelCalls || []), {
       callIndex: execution.modelCallCount, model: result.requestedModel,
       reasoningEffort: result.reasoningEffort || null, inputTokens: result.inputTokens, outputTokens: result.outputTokens,
@@ -1577,6 +1582,11 @@ function recordHubModelCall(execution: any, event: {
   const estimatedCostUsd = estimateAiModelCostUsd(event.model, inputTokens, outputTokens, { cachedInputTokens, cacheWriteTokens })
   execution.modelCallCount = Number(execution.modelCallCount || 0) + 1
   const callIndex = execution.modelCallCount
+  if (event.cachedInputTokens !== undefined || event.cacheWriteTokens !== undefined) {
+    execution.cachedInputTokens = Number(execution.cachedInputTokens || 0) + cachedInputTokens
+    execution.cacheWriteTokens = Number(execution.cacheWriteTokens || 0) + cacheWriteTokens
+    execution.cacheTelemetryCalls = Number(execution.cacheTelemetryCalls || 0) + 1
+  }
   execution.model = event.model || execution.model
   execution.inputTokens = Number(execution.inputTokens || 0) + inputTokens
   execution.outputTokens = Number(execution.outputTokens || 0) + outputTokens

@@ -85,7 +85,7 @@ export function AIEmptyState({ title, description }: { title: string; descriptio
   </div>
 }
 
-export function AILoadingState({ label = "Loading live AI Team data…" }: { label?: string }) {
+export function AILoadingState({ label = "Loading live AI Studio data…" }: { label?: string }) {
   return <div role="status" className="rounded-2xl border border-[#e9e5ef] bg-white px-5 py-10 text-center text-xs font-medium text-[#89839a]">{label}</div>
 }
 

@@ -12,6 +12,9 @@ const AiTeamExecutionStepSchema = new Schema({
   durationMs: { type: Number, min: 0, default: 0 },
   inputTokens: { type: Number, min: 0, default: 0 },
   outputTokens: { type: Number, min: 0, default: 0 },
+  cachedInputTokens: { type: Number, min: 0, default: 0 },
+  cacheWriteTokens: { type: Number, min: 0, default: 0 },
+  cacheTelemetryCalls: { type: Number, min: 0, default: 0 },
   creditsCharged: { type: Number, min: 0, default: 0 },
   estimatedCostUsd: { type: Number, min: 0, default: null },
 }, { _id: false })
