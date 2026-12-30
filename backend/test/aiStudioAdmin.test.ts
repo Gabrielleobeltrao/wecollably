@@ -3,7 +3,7 @@ import { test } from "node:test"
 import mongoose from "mongoose"
 import { buildAdminAiTeamExecutionFilter, safeAdminExecutionOutcomeSummary, serializeAiStudioModelUsage } from "../src/controllers/aiTeam.controller.js"
 import { AiTeamExecution } from "../src/models/aiTeamExecution.js"
-import aiTeamRoutes from "../src/routes/aiTeam.routes.js"
+import aiTeamRoutes, { managerFeedbackLimiter, managerWriteLimiter } from "../src/routes/aiTeam.routes.js"
 import { requireAdm, requireAuth } from "../src/middleware/requireAuth.js"
 
 const accountId = "507f1f77bcf86cd799439011"
@@ -48,6 +48,14 @@ test("AI Studio execution, usage, catalog, and knowledge endpoints stay behind a
     assert.ok(layer.route.stack.some((handler: any) => handler.handle === requireAuth), `${path} requires authentication`)
     assert.ok(layer.route.stack.some((handler: any) => handler.handle === requireAdm), `${path} requires administrator role`)
   }
+})
+
+test("chat execution feedback is authenticated and has a separate rate limit from chat writes", () => {
+  const layer: any = (aiTeamRoutes as any).stack.find((item: any) => item.route?.path === "/manager/executions/:executionId/feedback" && item.route?.methods?.put)
+  assert.ok(layer, "feedback route exists")
+  assert.ok(layer.route.stack.some((handler: any) => handler.handle === requireAuth), "feedback remains authenticated")
+  assert.ok(layer.route.stack.some((handler: any) => handler.handle === managerFeedbackLimiter), "feedback has its own limiter")
+  assert.ok(layer.route.stack.every((handler: any) => handler.handle !== managerWriteLimiter), "chat-write limiter is not shared with feedback")
 })
 
 test("AI Studio model usage serializer preserves effective model, reasoning, cache, and unknown-cost state", () => {

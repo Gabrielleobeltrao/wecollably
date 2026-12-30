@@ -39,7 +39,7 @@ import {
 } from "../controllers/aiKnowledge.controller.js"
 
 const router = Router()
-const managerWriteLimiter = rateLimit({
+export const managerWriteLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,
   limit: 15,
   standardHeaders: "draft-8",
@@ -52,6 +52,13 @@ const managerTranscriptionLimiter = rateLimit({
   standardHeaders: "draft-8",
   legacyHeaders: false,
   message: { error: "manager_transcription_rate_limit_reached" },
+})
+export const managerFeedbackLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  limit: 60,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: { error: "manager_feedback_rate_limit_reached" },
 })
 const managerAudioUpload = multer({
   storage: multer.memoryStorage(),
@@ -89,7 +96,7 @@ router.patch("/manager/conversations/:id", requireAuth, managerWriteLimiter, ren
 router.delete("/manager/conversations/:id", requireAuth, managerWriteLimiter, deleteCreatorManagerConversation)
 router.post("/manager/conversations/:id/actions/:actionId", requireAuth, managerWriteLimiter, decideCreatorManagerAction)
 router.post("/manager/conversations/:id/messages", requireAuth, managerWriteLimiter, sendCreatorManagerMessage)
-router.put("/manager/executions/:executionId/feedback", requireAuth, managerWriteLimiter, submitCreatorManagerExecutionFeedback)
+router.put("/manager/executions/:executionId/feedback", requireAuth, managerFeedbackLimiter, submitCreatorManagerExecutionFeedback)
 router.post("/manager/transcribe", requireAuth, managerTranscriptionLimiter, handleManagerAudioUpload, transcribeCreatorManagerAudio)
 
 router.get("/admin/catalog", requireAuth, requireAdm, getAdminAiTeamCatalog)
