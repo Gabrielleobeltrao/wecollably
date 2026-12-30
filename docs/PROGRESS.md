@@ -1,5 +1,14 @@
 # Progresso e checkpoints
 
+## Validação de chats diretos Maven e Radar (2026-12-30)
+
+- Corrigido o scope direto do Maven para expor busca somente de leitura da inbox, com consentimento e janela elegível revalidados; a projeção do usuário agora inclui `role`, necessário para a descoberta segura das tools do Radar.
+- Recibos concluídos de capabilities diretas são preservados se uma chamada posterior do Hub falhar. Maven retorna o assunto da conversa junto aos termos sustentados pela proposta; Radar apresenta nome, remuneração e vagas/estado somente dos registros estruturados do handler.
+- Smoke isolado em Mongo temporário com Node `v20.20.2`: Maven localizou a proposta, passou o `conversationId` exato à revisão no mesmo turno e concluiu; Radar encontrou a campanha sintética e apresentou `Copper Pine Ceramics`, `USD 425–475`, aberta com 2 vagas restantes. Nenhum email ou candidatura foi enviado.
+- Suíte backend **254/254** e build backend passaram. No smoke final foram reconciliadas 7/7 chamadas pagas (Hub e especialistas), 17.946 tokens de entrada (12.737 cache), 1.590 de saída, US$ 0,012889 e 1,2889 créditos; zero reservas pendentes. Estimativa acumulada das tentativas isoladas desta etapa: US$ 0,083889, abaixo do limite de US$ 0,10. Bancos temporários descartados.
+- Commit `8be4852` em `developer`, merge enviado a `main` como `d1a96a2`. Rollback preservado no tag `rollback-prod-3c9d056-2026-12-30` (`3c9d0569cd8ddc9e881db58025086c55fbc79a16`).
+- **Deploy pendente:** após o push, `/health/runtime` ainda retorna `3c9d0569cd8ddc9e881db58025086c55fbc79a16`, não `d1a96a2`. O host de navegação Coolify não está disponível e não há CLI/token de deploy neste ambiente. Não declarar as alterações ativas em produção; próximo passo é implantar pelo Coolify e confirmar `/health/runtime` em `d1a96a2`.
+
 ## Exibição de Pulse, Maven e Radar em Collabs (2026-12-30)
 
 - Corrigida a lacuna entre `AI_TEAM_CATALOG` e `AI_TEAM_CHAT_SCOPES`: Pulse, Maven e Radar agora possuem scopes próprios visíveis ao creator, usados pelo endpoint do diretório de Collabs.
