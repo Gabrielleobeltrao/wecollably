@@ -27,13 +27,17 @@ export default function TalentWorkspaceLayout() {
     const refreshIfVisible = () => {
       if (document.visibilityState === "visible") refreshWorkspace()
     }
-    const interval = window.setInterval(refreshIfVisible, 30_000)
+    // Keep Lifetime activity counters fresh while another Talent account
+    // records delegated sends. No realtime transport is configured here.
+    const interval = window.setInterval(refreshIfVisible, 10_000)
     window.addEventListener("talent:offers-updated", refreshWorkspace)
+    window.addEventListener("talent:activity-updated", refreshWorkspace)
     window.addEventListener("focus", refreshIfVisible)
     document.addEventListener("visibilitychange", refreshIfVisible)
     return () => {
       window.clearInterval(interval)
       window.removeEventListener("talent:offers-updated", refreshWorkspace)
+      window.removeEventListener("talent:activity-updated", refreshWorkspace)
       window.removeEventListener("focus", refreshIfVisible)
       document.removeEventListener("visibilitychange", refreshIfVisible)
     }
