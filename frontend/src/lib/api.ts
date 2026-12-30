@@ -1843,7 +1843,7 @@ export type AiTeamExecution = {
     agentName: string
     collabIdentity?: AiTeamCollabIdentity | null
     kind: "manager" | "department_manager" | "specialist" | "workflow" | "tool" | "policy"
-    status: "succeeded" | "failed" | "skipped"
+    status: "succeeded" | "failed" | "blocked" | "skipped"
     model?: string | null
     toolName?: string | null
     promptSummary: string

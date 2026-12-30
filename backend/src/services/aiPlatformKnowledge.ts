@@ -1,5 +1,5 @@
 import { AiKnowledgeDocument } from "../models/aiKnowledgeDocument.js"
-import { createVoyageEmbedding, getVoyageEmbeddingModel, isVoyageConfigured } from "./voyageEmbeddings.js"
+import { createVoyageEmbedding, getVoyageEmbeddingModel, isVoyageConfigured, type VoyageUsageContext } from "./voyageEmbeddings.js"
 
 export const AI_PLATFORM_GUARDRAILS = [
   { id: "account-scope", title: "Account data stays account-scoped", detail: "Profile, inbox, templates, and affiliate reads/writes use the signed-in account. A chat message cannot select another account or broaden its access.", enforcement: "Server-side ownership checks and allowlisted operations", source: "Creator account and inbox workflows" },
@@ -74,7 +74,7 @@ export async function embedAiKnowledgeContent(content: any, userId?: string) {
     : { vector: null, model: null, dimensions: null }
 }
 
-export async function searchAiPlatformKnowledge(prompt: string, audience: AiKnowledgeAudience, limit = 4, userId?: string) {
+export async function searchAiPlatformKnowledge(prompt: string, audience: AiKnowledgeAudience, limit = 4, userId?: string, traceContext: Pick<VoyageUsageContext, "traceId" | "onTrace"> = {}) {
   const empty = { hits: [] as AiKnowledgeHit[], searched: false, semantic: false }
   if (!shouldRetrievePlatformKnowledge(prompt)) return empty
 
@@ -90,7 +90,7 @@ export async function searchAiPlatformKnowledge(prompt: string, audience: AiKnow
   const queryTokens = [...new Set(tokenize(safeQuery))]
   let queryVector: number[] | null = null
   if (isVoyageConfigured() && docs.some((doc) => Array.isArray(doc.embedding) && String(doc.embeddingModel || "") === getVoyageEmbeddingModel())) {
-    const queryEmbedding = await createVoyageEmbedding(safeQuery, "query", { userId, operation: "platform_knowledge_search" })
+    const queryEmbedding = await createVoyageEmbedding(safeQuery, "query", { userId, operation: "platform_knowledge_search", ...traceContext })
     queryVector = queryEmbedding?.vector || null
   }
 

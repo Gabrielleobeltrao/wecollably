@@ -23,6 +23,7 @@ import {
   inspectAtlasVectorIndex,
   hasCompatibleVoyageEmbeddings,
   getVoyageExpectedEmbeddingDimensions,
+  type VoyageUsageContext,
 } from "./voyageEmbeddings.js"
 
 const OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
@@ -708,7 +709,7 @@ Put a launch, collaboration, campaign, or company update in recentItems only whe
 }
 
 /** Brand knowledge is embedded once per refresh for explicit query-based directory search. */
-export async function searchBrandKnowledge(query: string, limit = 80, userId?: string): Promise<{ scores: Record<string, number>; semantic: boolean; reason: string }> {
+export async function searchBrandKnowledge(query: string, limit = 80, userId?: string, traceContext: Pick<VoyageUsageContext, "traceId" | "onTrace"> = {}): Promise<{ scores: Record<string, number>; semantic: boolean; reason: string }> {
   if (!isVoyageConfigured()) return { scores: {}, semantic: false, reason: "voyage_not_configured" }
   const cleanQuery = cleanText(query, 1200)
   if (cleanQuery.length < 3) return { scores: {}, semantic: false, reason: "query_too_short" }
@@ -716,7 +717,7 @@ export async function searchBrandKnowledge(query: string, limit = 80, userId?: s
   const indexName = getVoyageBrandVectorIndexName()
   const indexStatus = await inspectAtlasVectorIndex({ collection: Brand.collection, indexName, vectorPath: "aiContext.embedding", expectedDimensions: getVoyageExpectedEmbeddingDimensions() })
   if (!indexStatus.ready) return { scores: {}, semantic: false, reason: indexStatus.reason }
-  const embedding = await createVoyageEmbedding(cleanQuery, "query", { userId, operation: "brand_directory_search" })
+  const embedding = await createVoyageEmbedding(cleanQuery, "query", { userId, operation: "brand_directory_search", ...traceContext })
   if (!embedding) return { scores: {}, semantic: false, reason: "query_embedding_unavailable" }
   if (embedding.dimensions !== indexStatus.dimensions) return { scores: {}, semantic: false, reason: "atlas_vector_dimensions_mismatch" }
   const compatibleEmbeddingExists = await hasCompatibleVoyageEmbeddings({

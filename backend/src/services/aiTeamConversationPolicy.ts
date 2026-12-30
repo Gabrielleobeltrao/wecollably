@@ -221,10 +221,13 @@ export function buildHubQueryRecoveryPrompt(input: {
 /** User-facing fallback text. Internal error codes and Engine terminology stay server-side. */
 export function presentHubOperationalFallback(input: {
   responseLanguage: "pt" | "en"
-  disposition: "awaiting_input" | "active" | "failed" | "blocked" | "completed"
+  disposition: "awaiting_input" | "awaiting_confirmation" | "active" | "partial" | "failed" | "blocked" | "completed"
   errorCode?: string | null
 }): string {
   const pt = input.responseLanguage === "pt"
+  if (input.disposition === "awaiting_confirmation") {
+    return pt ? "Preparei a ação para sua revisão. Nada será executado até você confirmar." : "I prepared the action for your review. Nothing will run until you confirm."
+  }
   if (input.disposition === "awaiting_input") {
     return pt
       ? "Para eu continuar, falta uma informação. Me diga o detalhe que você quer usar e eu sigo daqui."
@@ -238,6 +241,9 @@ export function presentHubOperationalFallback(input: {
   }
   if (input.disposition === "failed") {
     return pt ? "Não consegui concluir essa solicitação agora. Nenhuma alteração foi confirmada; tente novamente em instantes." : "I couldn’t complete that request right now. No change was confirmed; please try again shortly."
+  }
+  if (input.disposition === "partial") {
+    return pt ? "Concluí uma parte da solicitação, mas uma etapa posterior falhou. Os resultados concluídos continuam válidos; a tarefa não está completa." : "I completed part of the request, but a later step failed. Completed results remain valid; the overall task is not finished."
   }
   return pt ? "Não consegui confirmar o resultado dessa solicitação." : "I couldn’t confirm the result of that request."
 }

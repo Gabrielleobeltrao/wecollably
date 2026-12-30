@@ -1,5 +1,12 @@
 # Progresso e checkpoints
 
+## Falhas de capability, etapas do Hub e orçamento de contexto (2026-12-29)
+
+- Na branch `developer`, falhas de handlers passam ao recibo do Hub com causa sanitizada, estágio, código, correlação por `callId`/índice e resumo seguro de argumentos; campos ausentes e inválidos ficam distinguíveis. Recibos concluídos são preservados diante de falha posterior e a execução fica parcial; falha obrigatória sem evidência fica `failed` ou `blocked`. Estados `awaiting_confirmation` e `awaiting_input` permanecem explícitos em `workflowStatus` sem confirmar ou executar automaticamente a ação.
+- Cada chamada real do Responses Hub e cada capability/handler com evidência aparece nas etapas persistidas. O frontend apresenta falha/parcial mesmo sem etapas e lista ferramentas observadas; os recibos de fallback ficam atribuídos ao Hub, sem agentes sintéticos.
+- O orçamento interno continua em 12.000 tokens. O loop reserva até 900 tokens para finalizar após ferramentas, estima schemas deferred pelo diretório de descoberta em vez de contar schemas que não foram enviados, e compacta contexto/repetições entre chamadas preservando tarefa e resultados estruturados ordenados. Uma falha de orçamento após escrita conserva o recibo e contabilização observada e não repete a operação.
+- Regressões simuladas: erro de capability após chamada à API, falha do provider com etapa persistida, orçamento excedido após handler bem-sucedido, retomada/mudança de assunto com envio pendente, recibos de marca, conteúdo estruturado mantido após compactação com endereço redigido e ausência de sucesso sem evidência. Suíte completa backend: **216/216**; builds backend e frontend passaram; `git diff --check` passou. O frontend ainda mostra avisos existentes de import dinâmico/chunk grande e a suíte mostra aviso Mongoose preexistente de índice duplicado. Nenhuma chamada real, envio, merge ou deploy foi realizado.
+
 ## Busca semântica e configuração de runtime — 2026-12-29
 
 - `/health/runtime` confirmou em produção o merge `9ddb60274d139638bcb6ecc72817116b6d8377d1`, `status=ok`, arquitetura `llm-first-v1`.
@@ -303,3 +310,10 @@ Release note: no deployment or commit has been made. The backend suite passed; p
 - Auto Categorize desligado impede criação e atribuição por automação, sem afetar workflows habilitados. A categorização explícita pelo Hub continua autorizada quando a permissão de escrita permite. A proteção existente de categorias manuais foi mantida; Inbox Reply, Brand Opportunity e Outreach Follow-up continuam roteados por suas próprias configurações.
 - Regressões direcionadas cobrem mudança de categorias/permissão, concorrência simulada, escrita automática versus explícita, rótulos manuais, roteamento dos três workflows e reutilização de análises/embeddings válidos. `npm --prefix backend run build` passou; suíte completa `npm --prefix backend test`: **203/203 passou**. Permanecem avisos Mongoose preexistentes sobre índice duplicado de `relationshipId`.
 - Nenhuma inbox foi reprocessada, nenhum email foi enviado e nenhum deploy/merge foi feito. As alterações Talent preexistentes em `frontend/src/components/talent/TalentWorkspaceLayout.tsx` e `frontend/src/pages/TalentManagerWorkspace.tsx` foram preservadas sem edição adicional.
+
+## Falhas do Hub e Execution Trace (2026-12-29)
+
+- Em `developer`, a trilha correlacionada usa `traceId` no registro de execução existente e cobre controller/preflight, contexto, Registry, chamadas ao provider, especialistas, handlers/adapters, Workflow Engine, RAG/embeddings e persistência. Eventos têm limite de 64 por execução e 8 KiB por evento; detalhes ficam disponíveis apenas na resposta administrativa de detalhe do AI Studio. Nenhuma tela foi adicionada.
+- Erros incluem estágio/componente, categoria/código sanitizados, causa, HTTP/provider request ID, recuperabilidade/retry e stack limitado para diagnóstico administrativo. Logs de aplicação omitem stack e resumos estruturados removem texto de prompt/conteúdo, emails, URLs, credenciais, IDs e caminhos. `requestSummary` passou a ser descritivo, sem copiar a mensagem inteira.
+- Chamadas principais, resumo e avaliação registram modelo/reasoning, uso/cache/custo/duração e IDs de requisição quando fornecidos; falhas de preflight também persistem evidência mesmo sem chamada à LLM.
+- Validação direcionada: 69/69 testes focados passaram. Suíte backend completa: **218/218**; build backend e build frontend passaram; `git diff --check` passou. O frontend mantém avisos de import dinâmico/chunk grande e os testes avisam sobre índice Mongoose duplicado já existente. Sem chamadas reais ao provider, envios, merge ou deploy. Aguardando revisão antes de merge; trabalho permanece em `developer`.

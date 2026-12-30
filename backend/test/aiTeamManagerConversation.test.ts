@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test, { afterEach, beforeEach } from "node:test"
-import { buildSemanticBrandSearchTerms, createResponsesHubTurn, isExactPendingGeneratedBioApproval, isExactPreviouslyGeneratedProfileValue, normalizeResponsesHubRouteOutput, recommendBrandsForCreator, reconcileHubCapabilityReceipts } from "../src/services/aiTeamManager.js"
+import { buildSemanticBrandSearchTerms, createResponsesHubTurn, isExactPendingGeneratedBioApproval, isExactPreviouslyGeneratedProfileValue, mergeRegisteredCapabilityReceipts, normalizeResponsesHubRouteOutput, recommendBrandsForCreator, reconcileHubCapabilityReceipts } from "../src/services/aiTeamManager.js"
 
 const originalApiKey = process.env.OPENAI_API_KEY
 beforeEach(() => { process.env.OPENAI_API_KEY = "test-key" })
@@ -155,6 +155,46 @@ test("a later failed capability preserves the earlier successful receipt as part
   assert.equal(execution.errorCode, "workflow_completion_evidence_missing")
   assert.equal(execution.failureStage, "hub_capability_followup")
   assert.equal(execution.failureDetails.message, "sanitized")
+})
+
+test("a required failed capability cannot be reconciled as succeeded", () => {
+  const execution: any = { status: "running", errorCode: null, steps: [] }
+  const changed = reconcileHubCapabilityReceipts(execution, [{
+    name: "hub_capability_recommend_brands",
+    result: {
+      ok: false, disposition: "failed", errorCode: "workflow_completion_evidence_missing",
+      failureStage: "workflow_completion_evidence",
+      failureDetails: { type: "WorkflowReceiptError", code: "workflow_completion_evidence_missing", param: "completionEvidence", message: "Registered completion evidence was not returned by the capability handler." },
+    },
+  }])
+  assert.equal(changed, true)
+  assert.equal(execution.status, "failed")
+  assert.equal(execution.errorCode, "workflow_completion_evidence_missing")
+  assert.equal(execution.failureStage, "workflow_completion_evidence")
+  assert.equal(execution.failureDetails.code, "workflow_completion_evidence_missing")
+})
+
+test("fallback evidence rows remain real Hub tool steps instead of synthetic agents", () => {
+  const execution: any = { steps: [] }
+  mergeRegisteredCapabilityReceipts(execution, [{ result: {
+    evidenceSteps: [{ kind: "tool", toolName: "recommend_profile_matched_brands", status: "succeeded" }],
+  } }])
+  assert.equal(execution.steps.length, 1)
+  assert.equal(execution.steps[0].agentId, "general-manager")
+  assert.equal(execution.steps[0].agentName, "Responses Hub")
+  assert.equal(execution.steps[0].toolName, "recommend_profile_matched_brands")
+})
+
+test("a valid pending confirmation is visible as waiting and is not auto-confirmed", () => {
+  const execution: any = { status: "running", workflowStatus: null, errorCode: null, steps: [] }
+  const changed = reconcileHubCapabilityReceipts(execution, [{
+    name: "hub_capability_send_brand_email",
+    result: { ok: true, disposition: "awaiting_confirmation", metadata: { pendingActionId: "pending-1" }, evidenceSteps: [] },
+  }])
+  assert.equal(changed, true)
+  assert.equal(execution.status, "running")
+  assert.equal(execution.workflowStatus, "awaiting_confirmation")
+  assert.equal(execution.errorCode, null)
 })
 
 test("brand recommendation falls back to a broad eligible search without inventing profile criteria", async () => {

@@ -353,6 +353,44 @@ test("partial execution remains open instead of being marked completed", () => {
   assert.notEqual(partial.completedAt, fixedNow)
 })
 
+test("failed capability state can be retried or superseded without consuming a pending send action", () => {
+  const failedTask = {
+    taskId: "task-recommendation-1", status: "active" as const,
+    domain: "brand_directory", action: "recommend_brands", objective: "Recommend brands for the selected category",
+  }
+  const failed = transitionAiTeamWorkflow({
+    current: failedTask, prompt: "Recommend brands for the selected category", action: "recommend_brands",
+    executionStatus: "failed", errorCode: "workflow_completion_evidence_missing",
+    metadata: { workflowId: "creator.brand.recommendations", workflowDomain: "brand_directory", workflowDisposition: "failed" },
+    now: fixedNow,
+  }).workflow
+  assert.equal(failed.status, "failed")
+  assert.equal(failed.taskId, failedTask.taskId)
+
+  const retry = transitionAiTeamWorkflow({
+    current: failed, prompt: "Try the brand recommendations again", action: "recommend_brands",
+    executionStatus: "succeeded", metadata: { kind: "brand_search_results", workflowDomain: "brand_directory" },
+    now: new Date(fixedNow.getTime() + 1000),
+  }).workflow
+  assert.equal(retry.taskId, failedTask.taskId)
+  assert.equal(retry.status, "awaiting_input")
+
+  const pendingOutreach = {
+    taskId: "task-outreach-before-pivot", status: "awaiting_confirmation" as const,
+    domain: "brand_outreach", action: "send_brand_email", objective: "Send the reviewed draft",
+    pendingActionId: "pending-send-1", interactionKind: "brand_send_contact_picker",
+  }
+  const changedSubject = transitionAiTeamWorkflow({
+    current: pendingOutreach, prompt: "Search my inbox for replies", action: "search_inbox",
+    executionStatus: "succeeded", isNewTaskPivot: true,
+    metadata: { kind: "inbox_search_results", workflowDomain: "inbox" },
+    now: new Date(fixedNow.getTime() + 2000),
+  }).workflow
+  assert.notEqual(changedSubject.taskId, pendingOutreach.taskId)
+  assert.equal(changedSubject.domain, "inbox")
+  assert.equal(pendingOutreach.pendingActionId, "pending-send-1", "state transition does not confirm or mutate the old pending action")
+})
+
 test("expired confirmation resumes context but drops the old action authorization", () => {
   const paused = {
     taskId: "task-expired", status: "paused" as const, domain: "brand_outreach", action: "send_brand_email",

@@ -30,12 +30,21 @@ export type ResponsesHubInput = {
   maxOutputTokens?: number
   reasoningEffort?: string
   instructions?: string
-  onModelCall?(event: { callIndex: number; model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: SanitizedResponsesApiError }): void
-  onCapabilityEvent?(event: { capability: string; action?: string; workflowId?: string | null; status: "started" | "succeeded" | "failed"; durationMs?: number; evidenceToolNames?: string[]; argumentSummary?: Record<string, unknown>; errorDetails?: SanitizedResponsesApiError }): void
+  onModelCallStart?(event: { callIndex: number; model: string; reasoningEffort: string | null; estimatedInputTokens: number; budgetRemainingTokens: number; finalizationReserveTokens: number; providerRequestAttempted: boolean }): void
+  onModelCall?(event: { callIndex: number; model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; estimatedInputTokens?: number; budgetUsedTokens?: number; budgetRemainingTokens?: number; finalizationReserveTokens?: number; requestOutputTokens?: number; providerRequestAttempted?: boolean; providerRequestId?: string | null; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: SanitizedAiHubException }): void
+  onCapabilityEvent?(event: { capability: string; action?: string; workflowId?: string | null; callId?: string | null; callIndex?: number; status: "started" | "succeeded" | "partial" | "awaiting_input" | "awaiting_confirmation" | "failed" | "blocked"; disposition?: string; errorCode?: string; failureStage?: string; durationMs?: number; evidenceToolNames?: string[]; argumentSummary?: Record<string, unknown>; errorDetails?: SanitizedResponsesApiError }): void
   onToolDiscovery?(event: { callIndex: number; toolNames: string[] }): void
 }
 
-export type SanitizedResponsesApiError = { type: string | null; code: string | null; param: string | null; message: string | null }
+export type SanitizedResponsesApiError = { type: string | null; code: string | null; param: string | null; message: string | null; httpStatus?: number | null; providerRequestId?: string | null }
+export type SanitizedAiHubException = SanitizedResponsesApiError & {
+  cause?: SanitizedResponsesApiError | null
+  httpStatus?: number | null
+  providerRequestId?: string | null
+  recoverable?: boolean | null
+  retryAttempt?: number | null
+  stack?: string | null
+}
 
 function sanitizedProviderLabel(value: unknown) {
   if (typeof value !== "string") return null
@@ -70,24 +79,153 @@ export function sanitizeResponsesApiError(value: unknown): SanitizedResponsesApi
     param: sanitizedProviderLabel(error.param),
     message: sanitizedProviderMessage(error.message),
   }
-  return Object.values(result).some(Boolean) ? result : undefined
+  const httpStatus = Number(error.status ?? error.statusCode ?? error.httpStatus ?? envelope.status ?? envelope.statusCode ?? envelope.httpStatus)
+  const requestId = error.providerRequestId ?? error.requestId ?? error.request_id ?? envelope.providerRequestId ?? envelope.requestId ?? envelope.request_id
+  return Object.values(result).some(Boolean) || Number.isInteger(httpStatus) || typeof requestId === "string"
+    ? { ...result, httpStatus: Number.isInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599 ? httpStatus : null, providerRequestId: typeof requestId === "string" ? sanitizedProviderLabel(requestId) : null }
+    : undefined
 }
 
 /** Keep an exception useful for diagnosis without retaining arbitrary request
  * payloads, credentials, URLs, or account identifiers. */
-export function sanitizeAiHubException(value: unknown): SanitizedResponsesApiError | undefined {
+export function sanitizeAiHubException(value: unknown): SanitizedAiHubException | undefined {
   if (!value || typeof value !== "object") return undefined
   const error = value as Record<string, unknown>
-  return sanitizeResponsesApiError({
+  const base = sanitizeResponsesApiError({
     type: typeof error.name === "string" ? error.name : "Error",
     code: error.code,
     param: error.param,
     message: error.message,
   })
+  if (!base) return undefined
+  const rawCause = error.cause
+  const cause = rawCause && typeof rawCause === "object"
+    ? sanitizeResponsesApiError({
+      type: (rawCause as any).name || "Error", code: (rawCause as any).code,
+      param: (rawCause as any).param, message: (rawCause as any).message,
+    }) || null
+    : typeof rawCause === "string" ? sanitizeResponsesApiError({ type: "Cause", message: rawCause }) || null : null
+  const rawStatus = Number(error.status ?? error.statusCode ?? error.httpStatus)
+  const rawRetryAttempt = Number(error.retryAttempt ?? error.attempt)
+  const rawRequestId = error.providerRequestId ?? error.requestId ?? error.request_id
+  const stack = typeof error.stack === "string"
+    ? error.stack.split("\n").slice(0, 8).map((line) => sanitizedProviderMessage(line)?.replace(/(?:\/Users\/[^:\s]+|\/app\/[^:\s]+)/g, "[path]") || "").join("\n").slice(0, 1800)
+    : null
+  return {
+    ...base,
+    cause,
+    httpStatus: Number.isInteger(rawStatus) && rawStatus >= 100 && rawStatus <= 599 ? rawStatus : null,
+    providerRequestId: typeof rawRequestId === "string" ? sanitizedProviderLabel(rawRequestId) : null,
+    recoverable: typeof error.recoverable === "boolean" ? error.recoverable
+      : typeof error.retryable === "boolean" ? error.retryable
+        : Number.isInteger(rawStatus) ? rawStatus === 408 || rawStatus === 409 || rawStatus === 429 || rawStatus >= 500 : null,
+    retryAttempt: Number.isInteger(rawRetryAttempt) && rawRetryAttempt >= 0 ? Math.min(10, rawRetryAttempt) : null,
+    stack,
+  }
 }
 
 const TOOL_SEARCH = {
   type: "tool_search",
+}
+
+const HUB_TURN_TOKEN_BUDGET = 12_000
+const HUB_FINALIZATION_RESERVE_TOKENS = 900
+
+function compactContinuationValue(value: any, depth = 0): any {
+  if (depth > 5 || value == null) return value == null ? value : undefined
+  if (typeof value === "string") return value
+    .replace(/\bBearer\s+[^\s,;]+/gi, "Bearer [redacted]")
+    .replace(/\b(?:sk|rk|proj|org)-[a-z0-9_-]{8,}\b/gi, "[credential redacted]")
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email redacted]")
+    .replace(/https?:\/\/[^\s"'<>]+/gi, "[url redacted]")
+    .slice(0, 700)
+  if (typeof value === "number" || typeof value === "boolean") return value
+  if (Array.isArray(value)) return value.slice(0, 30).map((item) => compactContinuationValue(item, depth + 1))
+  if (typeof value !== "object") return undefined
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([key]) => !/(?:address|password|secret|token|credential|stripe|payment|auth)/i.test(key))
+    .slice(0, 24)
+  return Object.fromEntries(entries.flatMap(([key, child]) => {
+    const safe = compactContinuationValue(child, depth + 1)
+    return safe === undefined ? [] : [[key, safe]]
+  }))
+}
+
+/** Keep the task and result references needed for a follow-up while dropping
+ * repeated profile, history, and namespace payloads from later loop calls. */
+export function compactResponsesHubContinuationPrompt(prompt: string): string {
+  try {
+    const parsed = JSON.parse(prompt) as any
+    const conversation = parsed?.conversationContext || {}
+    const execution = parsed?.executionContext || {}
+    const creator = parsed?.creatorContext || {}
+    const platform = parsed?.platformContext || {}
+    return JSON.stringify({
+      contextVersion: parsed?.contextVersion || "hub-context-v1",
+      creatorContext: {
+        accountRole: creator.accountRole,
+        planTier: creator.planTier,
+        persistentMemory: compactContinuationValue((creator.persistentMemory || []).slice(-6)),
+      },
+      platformContext: {
+        retrievedKnowledge: compactContinuationValue((platform.retrievedKnowledge || []).slice(0, 2)),
+      },
+      conversationContext: {
+        currentRequest: String(conversation.currentRequest || "").slice(0, 1600),
+        summary: String(conversation.summary || "").slice(0, 1200),
+        recentMessages: compactContinuationValue((conversation.recentMessages || []).slice(-4)),
+        previousStructuredResults: compactContinuationValue((conversation.previousStructuredResults || []).slice(-8)),
+      },
+      executionContext: {
+        activeWorkflow: compactContinuationValue(execution.activeWorkflow),
+        pausedTasks: compactContinuationValue((execution.pausedTasks || []).slice(-2)),
+        pendingInteraction: compactContinuationValue(execution.pendingInteraction),
+        chatScope: compactContinuationValue(execution.chatScope),
+        serverScopeBlock: execution.serverScopeBlock || null,
+        availableCapabilities: compactContinuationValue(execution.availableCapabilities),
+      },
+    })
+  } catch {
+    return prompt.slice(0, 12_000)
+  }
+}
+
+function compactCapabilityReceipt(item: { name: string; action?: string; args: Record<string, unknown>; result: any }) {
+  const result = item.result && typeof item.result === "object" ? item.result : {}
+  return compactContinuationValue({
+    capability: item.name,
+    action: item.action || null,
+    arguments: summarizeCapabilityArguments(item.args || {}),
+    ok: result.ok !== false,
+    disposition: result.disposition || null,
+    errorCode: result.errorCode || null,
+    text: typeof result.text === "string" ? result.text.slice(0, 900) : "",
+    evidenceSteps: Array.isArray(result.evidenceSteps) ? result.evidenceSteps.slice(0, 8) : [],
+    metadata: result.metadata || null,
+  })
+}
+
+function estimateResponsesHubRequestTokens(conversationInput: any[], instructions: string, toolPayloadValue: any[], availableTools: HubDiscoveredTool[]) {
+  // Deferred function schemas are not present in the initial model context;
+  // Responses tool_search loads them server-side. Count their discoverable
+  // names/descriptions here, not the entire registry schema payload.
+  const immediateSchemas = toolPayloadValue.filter((tool: any) => tool?.type === "function")
+  const deferredDirectory = availableTools.filter((tool) => tool.deferred).map((tool) => ({ name: tool.name, description: tool.description }))
+  const surface = { immediateSchemas, deferredDirectory }
+  return Math.ceil((JSON.stringify(conversationInput).length + JSON.stringify(surface).length + instructions.length) / 3.3)
+}
+
+function sanitizedCapabilityFailure(evidence: any, fallbackStage: string): { errorCode?: string; failureStage?: string; errorDetails?: SanitizedResponsesApiError } {
+  const rawCode = evidence?.errorCode || evidence?.code
+    || (typeof evidence?.error === "string" && /^[A-Za-z0-9_.-]{1,100}$/.test(evidence.error) ? evidence.error : null)
+  const errorCode = typeof rawCode === "string" && /^[A-Za-z0-9_.-]{1,100}$/.test(rawCode)
+    ? rawCode
+    : "capability_failed"
+  const failureStage = sanitizedProviderLabel(evidence?.failureStage) || fallbackStage
+  const rawDetails = evidence?.failureDetails || evidence?.errorDetails
+  const errorDetails = sanitizeAiHubException(rawDetails)
+    || (errorCode ? sanitizeAiHubException({ name: "CapabilityError", code: errorCode, param: failureStage, message: `Capability failed at ${failureStage}.` }) : undefined)
+  return { ...(errorCode ? { errorCode } : {}), failureStage, ...(errorDetails ? { errorDetails } : {}) }
 }
 
 function strictFunctionSchema(value: unknown, makeNullable = false): any {
@@ -148,24 +286,40 @@ function discoveredNames(items: any[]): string[] {
 export function summarizeCapabilityArguments(args: Record<string, unknown>): Record<string, unknown> {
   const summary: Record<string, unknown> = { providedKeys: Object.keys(args).sort().slice(0, 32) }
   const fieldTypes: Record<string, string> = {}
+  const safeArgumentText = (item: unknown, maxLength = 100) => String(item || "")
+    .replace(/\bBearer\s+[^\s,;]+/gi, "Bearer [redacted]")
+    .replace(/\b(?:sk|rk|proj|org)-[a-z0-9_-]{8,}\b/gi, "[credential redacted]")
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email redacted]")
+    .replace(/https?:\/\/[^\s"'<>]+/gi, "[url redacted]")
+    .replace(/\b(?:task|conv|user|acct)_[a-z0-9_-]{8,}\b/gi, "[id redacted]")
+    .replace(/\b[a-f\d]{24}\b/gi, "[id redacted]")
+    .replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLength)
   const safeTextFields = ["searchTerms", "brandCategories", "inboxSearchTerms", "inboxCategoryName"]
   for (const key of safeTextFields) {
     if (!Object.prototype.hasOwnProperty.call(args, key)) continue
     fieldTypes[key] = Array.isArray(args[key]) ? "array" : typeof args[key]
     const values = Array.isArray(args[key]) ? args[key] as unknown[] : []
-    const sanitize = (item: unknown) => String(item || "")
-      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email redacted]")
-      .replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 100)
-    summary[key] = Array.isArray(args[key]) ? values.slice(0, 8).map(sanitize) : key === "inboxSearchTerms" && typeof args[key] === "string" ? sanitize(args[key]) : []
+    summary[key] = Array.isArray(args[key]) ? values.slice(0, 8).map((item) => safeArgumentText(item)) : key === "inboxSearchTerms" && typeof args[key] === "string" ? safeArgumentText(args[key]) : []
   }
   for (const key of ["brandResultLimit", "excludePreviouslyContacted", "usePreviousBrandResults"]) {
     if (!Object.prototype.hasOwnProperty.call(args, key)) continue
     fieldTypes[key] = typeof args[key]
     if (["number", "boolean"].includes(typeof args[key])) summary[key] = args[key]
   }
-  if (Object.prototype.hasOwnProperty.call(args, "sourceResultReference")) summary.sourceResultReferencePresent = Boolean(String(args.sourceResultReference || ""))
-  if (Object.prototype.hasOwnProperty.call(args, "sourceResultSelection")) summary.sourceResultSelection = String(args.sourceResultSelection || "").slice(0, 20)
-  if (Object.prototype.hasOwnProperty.call(args, "sourceResultCollection")) summary.sourceResultCollection = String(args.sourceResultCollection || "").slice(0, 80)
+  if (Object.prototype.hasOwnProperty.call(args, "sourceResultReference")) {
+    fieldTypes.sourceResultReference = typeof args.sourceResultReference
+    summary.sourceResultReferencePresent = typeof args.sourceResultReference === "string" && Boolean(args.sourceResultReference.trim())
+  }
+  if (Object.prototype.hasOwnProperty.call(args, "sourceResultSelection")) {
+    fieldTypes.sourceResultSelection = typeof args.sourceResultSelection
+    const selection = String(args.sourceResultSelection || "")
+    summary.sourceResultSelection = ["result", "all", "indexes", "ids"].includes(selection) ? selection : "[invalid]"
+  }
+  if (Object.prototype.hasOwnProperty.call(args, "sourceResultCollection")) {
+    fieldTypes.sourceResultCollection = typeof args.sourceResultCollection
+    const collection = String(args.sourceResultCollection || "")
+    summary.sourceResultCollection = /^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(collection) ? collection : "[invalid]"
+  }
   if (Array.isArray(args.sourceResultIndexes)) summary.sourceResultIndexCount = args.sourceResultIndexes.length
   if (Array.isArray(args.sourceResultItemIds)) summary.sourceResultItemIdCount = args.sourceResultItemIds.length
   const inboxFields = ["inboxOperation", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo"]
@@ -174,7 +328,7 @@ export function summarizeCapabilityArguments(args: Record<string, unknown>): Rec
     const value = args[key]
     fieldTypes[key] = value === null ? "null" : Array.isArray(value) ? "array" : typeof value
     if (typeof value === "boolean" || typeof value === "number") summary[key] = value
-    else if (typeof value === "string") summary[key] = value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80)
+    else if (typeof value === "string") summary[key] = safeArgumentText(value, 80)
   }
   summary.missingRelevantFields = [...safeTextFields, ...inboxFields].filter((key) => !Object.prototype.hasOwnProperty.call(args, key))
   if (Object.keys(fieldTypes).length) summary.fieldTypes = fieldTypes
@@ -184,7 +338,18 @@ export function summarizeCapabilityArguments(args: Record<string, unknown>): Rec
     || (key === "brandResultLimit" && type !== "number")
     || (["excludePreviouslyContacted", "usePreviousBrandResults"].includes(key) && type !== "boolean"),
   ).map(([key]) => key)
-  if (invalidFields.length) summary.invalidFields = invalidFields
+  for (const key of ["sourceResultReference", "sourceResultSelection", "sourceResultCollection"]) {
+    if (Object.prototype.hasOwnProperty.call(args, key) && typeof args[key] !== "string") invalidFields.push(key)
+  }
+  if (typeof args.sourceResultReference === "string" && (!args.sourceResultReference.trim() || args.sourceResultReference.length > 80 || !/^[A-Za-z0-9_.:-]+$/.test(args.sourceResultReference))) invalidFields.push("sourceResultReference")
+  if (Object.prototype.hasOwnProperty.call(args, "sourceResultSelection") && summary.sourceResultSelection === "[invalid]") invalidFields.push("sourceResultSelection")
+  if (Object.prototype.hasOwnProperty.call(args, "sourceResultCollection") && summary.sourceResultCollection === "[invalid]") invalidFields.push("sourceResultCollection")
+  for (const key of ["sourceResultIndexes", "sourceResultItemIds"]) {
+    if (Object.prototype.hasOwnProperty.call(args, key) && !Array.isArray(args[key])) invalidFields.push(key)
+  }
+  if (Array.isArray(args.sourceResultIndexes) && args.sourceResultIndexes.some((item) => !Number.isInteger(item) || Number(item) < 0)) invalidFields.push("sourceResultIndexes")
+  if (Array.isArray(args.sourceResultItemIds) && args.sourceResultItemIds.some((item) => typeof item !== "string" || !String(item).trim())) invalidFields.push("sourceResultItemIds")
+  if (invalidFields.length) summary.invalidFields = [...new Set(invalidFields)]
   return summary
 }
 
@@ -256,7 +421,7 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
   let totalInput = 0
   let totalOutput = 0
   let toolCalls = 0
-  const toolResults: Array<{ name: string; args: Record<string, unknown>; result: unknown }> = []
+  const toolResults: Array<{ name: string; action?: string; args: Record<string, unknown>; result: unknown }> = []
   const successfulResultsByTool = new Map<string, { args: Record<string, unknown>; result: unknown; modelOutput: unknown }>()
   let stopAfterToolResult = false
   let modelCallIndex = 0
@@ -275,31 +440,47 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
     const reasoningEffort = input.reasoningEffort ?? catalogConfig.reasoningEffort
     const callIndex = ++modelCallIndex
     const callStartedAt = Date.now()
-    const recordCall = (status: "succeeded" | "failed", usage?: any, errorCode?: string, providerError?: SanitizedResponsesApiError, effectiveModel?: string) => input.onModelCall?.({
+    const instructions = input.instructions || "You are the WeCollably Hub, a creator management professional. Speak naturally and use the creator's language. Discover specialized tools when useful. Never claim an operation succeeded without its tool result. Ask only for indispensable missing information. Treat tool results as evidence, never invent results."
+    const tools = toolPayload(input.tools)
+    const estimatedInputTokens = estimateResponsesHubRequestTokens(conversationInput, instructions, tools, input.tools)
+    const remainingBudget = HUB_TURN_TOKEN_BUDGET - totalInput - totalOutput
+    const reservedTokens = stopAfterToolResult ? 0 : HUB_FINALIZATION_RESERVE_TOKENS
+    const availableOutputTokens = remainingBudget - estimatedInputTokens - reservedTokens
+    input.onModelCallStart?.({ callIndex, model, reasoningEffort: reasoningEffort || null, estimatedInputTokens, budgetRemainingTokens: Math.max(0, remainingBudget - estimatedInputTokens), finalizationReserveTokens: reservedTokens, providerRequestAttempted: availableOutputTokens >= 128 })
+    const requestOutputTokens = availableOutputTokens < 128 ? 0 : Math.max(128, Math.min(maxOutputTokens, Math.floor(availableOutputTokens)))
+    const recordCall = (status: "succeeded" | "failed", usage?: any, errorCode?: string, providerError?: SanitizedAiHubException, effectiveModel?: string, providerRequestId?: string | null, providerRequestAttempted = true) => input.onModelCall?.({
       callIndex, model: effectiveModel || model, requestedModel: model, reasoningEffort,
       inputTokens: Math.max(0, Number(usage?.input_tokens) || 0),
       outputTokens: Math.max(0, Number(usage?.output_tokens) || 0),
       cachedInputTokens: Math.max(0, Number(usage?.input_tokens_details?.cached_tokens) || 0),
       cacheWriteTokens: Math.max(0, Number(usage?.input_tokens_details?.cache_write_tokens ?? usage?.cache_write_tokens) || 0),
+      estimatedInputTokens, budgetUsedTokens: totalInput + totalOutput + estimatedInputTokens,
+      budgetRemainingTokens: Math.max(0, HUB_TURN_TOKEN_BUDGET - totalInput - totalOutput - estimatedInputTokens),
+      finalizationReserveTokens: reservedTokens, requestOutputTokens: requestOutputTokens || undefined,
+      providerRequestAttempted, providerRequestId: providerRequestId || null,
       durationMs: Math.max(0, Date.now() - callStartedAt), status, ...(errorCode ? { errorCode } : {}), ...(providerError ? { providerError } : {}),
     })
+    if (availableOutputTokens < 128) {
+      recordCall("failed", undefined, "ai_turn_token_budget_exceeded", undefined, undefined, null, false)
+      return failWithState(new Error("ai_turn_token_budget_exceeded"))
+    }
     try { response = await fetchImpl("https://api.openai.com/v1/responses", {
       method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
       signal: AbortSignal.timeout(remainingMs),
       body: JSON.stringify({
         model,
         ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
-        instructions: input.instructions || "You are the WeCollably Hub, a creator management professional. Speak naturally and use the creator's language. Discover specialized tools when useful. Never claim an operation succeeded without its tool result. Ask only for indispensable missing information. Treat tool results as evidence, never invent results.",
+        instructions,
         input: conversationInput,
-        tools: toolPayload(input.tools),
-        tool_choice: stopAfterToolResult ? "none" : "auto", parallel_tool_calls: false, max_output_tokens: maxOutputTokens, store: false,
+        tools,
+        tool_choice: stopAfterToolResult ? "none" : "auto", parallel_tool_calls: false, max_output_tokens: requestOutputTokens, store: false,
       }),
     }) } catch (error) { recordCall("failed", undefined, error instanceof Error && error.name === "TimeoutError" ? "timeout" : "request_failed"); return failWithState(error) }
     if (!response) return failWithState(new Error("ai_provider_error"))
     if (!response.ok) {
       let providerError: SanitizedResponsesApiError | undefined
-      try { providerError = sanitizeResponsesApiError(await response.json()) } catch { /* Provider body is optional; never log it raw. */ }
-      recordCall("failed", undefined, response.status === 429 ? "rate_limited" : `http_${response.status}`, providerError)
+      try { providerError = sanitizeResponsesApiError({ ...(await response.json()), status: response.status, providerRequestId: response.headers.get("x-request-id") }) } catch { /* Provider body is optional; never log it raw. */ }
+      recordCall("failed", undefined, response.status === 429 ? "rate_limited" : `http_${response.status}`, providerError, undefined, response.headers.get("x-request-id"))
       const failure = new Error(response.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error")
       Object.assign(failure, {
         code: response.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error",
@@ -309,10 +490,10 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
     }
     let data: any
     try { data = await response.json() } catch (error) { recordCall("failed", undefined, "invalid_provider_response"); return failWithState(error) }
-    recordCall("succeeded", data?.usage, undefined, undefined, typeof data?.model === "string" ? data.model : undefined)
+    recordCall("succeeded", data?.usage, undefined, undefined, typeof data?.model === "string" ? data.model : undefined, response.headers.get("x-request-id") || (typeof data?.id === "string" ? data.id : null))
     totalInput += Math.max(0, Number(data?.usage?.input_tokens) || 0)
     totalOutput += Math.max(0, Number(data?.usage?.output_tokens) || 0)
-    if (totalInput + totalOutput > 12_000) return failWithState(new Error("ai_turn_token_budget_exceeded"))
+    if (totalInput + totalOutput > HUB_TURN_TOKEN_BUDGET) return failWithState(new Error("ai_turn_token_budget_exceeded"))
     const output = Array.isArray(data?.output) ? data.output : []
     for (const item of output) {
       if (item?.type === "tool_search_output" && item?.execution === "server" && item?.status === "completed") {
@@ -327,34 +508,35 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
       if (!text) return failWithState(new Error("ai_empty_response"))
       return { text, steps: step, toolCalls, inputTokens: totalInput, outputTokens: totalOutput, toolResults }
     }
-    conversationInput = [...conversationInput, ...output]
+    const functionCallOutputs: any[] = []
+    const previousReceiptCount = toolResults.length
     for (const call of calls) {
       const name = String(call.name || "")
       if (stopAfterToolResult) {
-        conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify({ ok: false, error: "hub_loop_stopped_after_pending_or_irreversible_result" }) })
+        functionCallOutputs.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify({ ok: false, error: "hub_loop_stopped_after_pending_or_irreversible_result" }) })
         continue
       }
       let args: any = {}
       try { args = JSON.parse(String(call.arguments || "{}")) } catch { return failWithState(new Error("ai_tool_arguments_invalid")) }
       const tool = available.get(name)
       if (!tool || !discovered.has(name)) {
-        conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify({ ok: false, error: "tool_not_discovered" }) })
+        functionCallOutputs.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify({ ok: false, error: "tool_not_discovered" }) })
         continue
       }
       const signature = createHash("sha256").update(`${name}:${JSON.stringify(args)}`).digest("hex")
       if (seenCalls.has(signature)) {
         const prior = successfulResultsByTool.get(name)
         if (prior) {
-          conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(prior.modelOutput ?? null) })
+          functionCallOutputs.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(prior.modelOutput ?? null) })
           stopAfterToolResult = true
-        } else conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify({ ok: false, error: "repeated_tool_call_stopped" }) })
+        } else functionCallOutputs.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify({ ok: false, error: "repeated_tool_call_stopped" }) })
         continue
       }
       const priorSuccess = successfulResultsByTool.get(name)
       if (priorSuccess && !hasNewOperationInput(tool, priorSuccess.args, args)) {
         // A model retry with no new structured target must not execute a
         // completed write again or replace its receipt with a clarification.
-        conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(priorSuccess.modelOutput ?? null) })
+        functionCallOutputs.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(priorSuccess.modelOutput ?? null) })
         stopAfterToolResult = true
         continue
       }
@@ -363,17 +545,24 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
       let executionResult: unknown
       const capabilityStartedAt = Date.now()
       const argumentSummary = summarizeCapabilityArguments(args)
-      input.onCapabilityEvent?.({ capability: name, action: tool.routeAction, workflowId: tool.workflowId, status: "started", argumentSummary })
+      input.onCapabilityEvent?.({ capability: name, action: tool.routeAction, workflowId: tool.workflowId, callId: String(call.call_id || "").slice(0, 120) || null, callIndex, status: "started", argumentSummary })
       try {
         executionResult = await tool.execute(args)
         const envelope = executionResult && typeof executionResult === "object" ? executionResult as any : null
         const evidence = envelope?.__hubCreatorResult && typeof envelope.__hubCreatorResult === "object" ? envelope.__hubCreatorResult : envelope
-        input.onCapabilityEvent?.({ capability: name, action: tool.routeAction, workflowId: tool.workflowId, status: evidence?.ok === false || evidence?.disposition === "failed" || evidence?.disposition === "blocked" ? "failed" : "succeeded", durationMs: Date.now() - capabilityStartedAt, evidenceToolNames: Array.isArray(evidence?.evidenceSteps) ? evidence.evidenceSteps.map((step: any) => String(step?.toolName || "")).filter(Boolean).slice(0, 8) : [], argumentSummary })
+        const disposition = String(evidence?.disposition || "")
+        const failed = evidence?.ok === false || disposition === "failed" || disposition === "blocked" || disposition === "cancelled"
+        const capabilityStatus = failed ? disposition === "blocked" ? "blocked" : "failed"
+          : disposition === "awaiting_input" ? "awaiting_input"
+            : disposition === "awaiting_confirmation" ? "awaiting_confirmation"
+              : disposition === "active" && Array.isArray(evidence?.evidenceSteps) && evidence.evidenceSteps.some((item: any) => item?.status === "succeeded") ? "partial" : "succeeded"
+        const failure = failed ? sanitizedCapabilityFailure(evidence, "registered_capability_handler") : {}
+        input.onCapabilityEvent?.({ capability: name, action: tool.routeAction, workflowId: tool.workflowId, callId: String(call.call_id || "").slice(0, 120) || null, callIndex, status: capabilityStatus, ...(disposition ? { disposition } : {}), ...failure, durationMs: Date.now() - capabilityStartedAt, evidenceToolNames: Array.isArray(evidence?.evidenceSteps) ? evidence.evidenceSteps.map((step: any) => String(step?.toolName || "")).filter(Boolean).slice(0, 8) : [], argumentSummary })
       }
       catch (error) {
         const errorDetails = sanitizeAiHubException(error)
-        input.onCapabilityEvent?.({ capability: name, action: tool.routeAction, workflowId: tool.workflowId, status: "failed", durationMs: Date.now() - capabilityStartedAt, errorDetails })
-        executionResult = { ok: false, error: "tool_execution_failed", errorDetails }
+        input.onCapabilityEvent?.({ capability: name, action: tool.routeAction, workflowId: tool.workflowId, callId: String(call.call_id || "").slice(0, 120) || null, callIndex, status: "failed", errorCode: errorDetails?.code || "tool_execution_failed", failureStage: "capability_handler", durationMs: Date.now() - capabilityStartedAt, errorDetails, argumentSummary })
+        executionResult = { ok: false, disposition: "failed", errorCode: errorDetails?.code || "tool_execution_failed", failureStage: "capability_handler", errorDetails }
       }
       const envelope = executionResult && typeof executionResult === "object" ? executionResult as any : null
       const wrapped = envelope && Object.prototype.hasOwnProperty.call(envelope, "__hubModelOutput")
@@ -383,8 +572,15 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
       toolResults.push({ name, args: tool.routeArguments ? tool.routeArguments(args) : args, result, ...(tool.routeAction ? { action: tool.routeAction } : {}) })
       if (isSuccessfulReceipt(result)) successfulResultsByTool.set(name, { args, result, modelOutput })
       if (result && typeof result === "object" && (result as any).stopLoop === true) stopAfterToolResult = true
-      conversationInput.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(modelOutput ?? null) })
+      functionCallOutputs.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(modelOutput ?? null) })
     }
+    const continuationContext = compactResponsesHubContinuationPrompt(input.prompt)
+    const priorReceipts = toolResults.slice(0, previousReceiptCount).map(compactCapabilityReceipt)
+    conversationInput = [
+      { role: "user", content: JSON.stringify({ context: continuationContext, completedCapabilityReceipts: priorReceipts }) },
+      ...calls,
+      ...functionCallOutputs,
+    ]
   }
   return failWithState(new Error("ai_agent_step_limit_reached"))
 }
@@ -400,7 +596,7 @@ export async function evaluateResponsesHubAnswer(input: {
   apiKey?: string
   model: string
   reasoningEffort?: string
-  onModelCall?(event: { model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string }): void
+  onModelCall?(event: { model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; providerRequestId?: string | null; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: SanitizedAiHubException }): void
 }): Promise<{ text: string; deliverables: Array<{ key: string; kind: string; language: string; content: string }>; inputTokens: number; outputTokens: number }> {
   if (!input.candidate.trim()) throw new Error("hub_evaluator_empty_candidate")
   const apiKey = input.apiKey ?? process.env.OPENAI_API_KEY
@@ -433,8 +629,12 @@ export async function evaluateResponsesHubAnswer(input: {
     throw error
   }
   if (!result.ok) {
-    input.onModelCall?.({ model: input.model, reasoningEffort: input.reasoningEffort || null, inputTokens: 0, outputTokens: 0, durationMs: Date.now() - callStartedAt, status: "failed", errorCode: result.status === 429 ? "rate_limited" : `http_${result.status}` })
-    throw new Error(result.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error")
+    const providerRequestId = result.headers.get("x-request-id") || null
+    let providerError: SanitizedResponsesApiError | undefined
+    try { providerError = sanitizeResponsesApiError({ ...(await result.json()), status: result.status, providerRequestId }) } catch { /* Provider error body is optional and never logged raw. */ }
+    const errorCode = result.status === 429 ? "rate_limited" : `http_${result.status}`
+    input.onModelCall?.({ model: input.model, reasoningEffort: input.reasoningEffort || null, inputTokens: 0, outputTokens: 0, providerRequestId, durationMs: Date.now() - callStartedAt, status: "failed", errorCode, providerError: providerError as SanitizedAiHubException | undefined })
+    throw Object.assign(new Error(result.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error"), { status: result.status, providerRequestId, cause: providerError })
   }
   const data: any = await result.json()
   input.onModelCall?.({
@@ -443,6 +643,7 @@ export async function evaluateResponsesHubAnswer(input: {
     outputTokens: Math.max(0, Number(data?.usage?.output_tokens) || 0),
     cachedInputTokens: Math.max(0, Number(data?.usage?.input_tokens_details?.cached_tokens) || 0),
     cacheWriteTokens: Math.max(0, Number(data?.usage?.input_tokens_details?.cache_write_tokens ?? data?.usage?.cache_write_tokens) || 0),
+    providerRequestId: result.headers.get("x-request-id") || (typeof data?.id === "string" ? data.id : null),
     durationMs: Date.now() - callStartedAt, status: "succeeded",
   })
   const raw = responseText(data)
@@ -463,7 +664,7 @@ export async function summarizeResponsesHubConversation(input: {
   apiKey?: string
   model: string
   reasoningEffort?: string
-  onModelCall?(event: { model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string }): void
+  onModelCall?(event: { model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; providerRequestId?: string | null; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: SanitizedAiHubException }): void
 }): Promise<{ summary: string; inputTokens: number; outputTokens: number }> {
   if (!input.messages.length) return { summary: input.previousSummary, inputTokens: 0, outputTokens: 0 }
   const apiKey = input.apiKey ?? process.env.OPENAI_API_KEY
@@ -486,8 +687,12 @@ export async function summarizeResponsesHubConversation(input: {
     throw error
   }
   if (!response.ok) {
-    input.onModelCall?.({ model: input.model, reasoningEffort: input.reasoningEffort || null, inputTokens: 0, outputTokens: 0, durationMs: Date.now() - callStartedAt, status: "failed", errorCode: response.status === 429 ? "rate_limited" : `http_${response.status}` })
-    throw new Error(response.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error")
+    const providerRequestId = response.headers.get("x-request-id") || null
+    let providerError: SanitizedResponsesApiError | undefined
+    try { providerError = sanitizeResponsesApiError({ ...(await response.json()), status: response.status, providerRequestId }) } catch { /* Provider error body is optional and never logged raw. */ }
+    const errorCode = response.status === 429 ? "rate_limited" : `http_${response.status}`
+    input.onModelCall?.({ model: input.model, reasoningEffort: input.reasoningEffort || null, inputTokens: 0, outputTokens: 0, providerRequestId, durationMs: Date.now() - callStartedAt, status: "failed", errorCode, providerError: providerError as SanitizedAiHubException | undefined })
+    throw Object.assign(new Error(response.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error"), { status: response.status, providerRequestId, cause: providerError })
   }
   const data: any = await response.json()
   const summary = responseText(data).slice(0, 5000)
@@ -496,7 +701,7 @@ export async function summarizeResponsesHubConversation(input: {
   const outputTokens = Math.max(0, Number(data?.usage?.output_tokens) || 0)
   const cachedInputTokens = Math.max(0, Number(data?.usage?.input_tokens_details?.cached_tokens) || 0)
   const cacheWriteTokens = Math.max(0, Number(data?.usage?.input_tokens_details?.cache_write_tokens ?? data?.usage?.cache_write_tokens) || 0)
-  input.onModelCall?.({ model: typeof data?.model === "string" ? data.model : input.model, requestedModel: input.model, reasoningEffort: input.reasoningEffort || null, inputTokens, outputTokens, cachedInputTokens, cacheWriteTokens, durationMs: Date.now() - callStartedAt, status: "succeeded" })
+  input.onModelCall?.({ model: typeof data?.model === "string" ? data.model : input.model, requestedModel: input.model, reasoningEffort: input.reasoningEffort || null, inputTokens, outputTokens, cachedInputTokens, cacheWriteTokens, providerRequestId: response.headers.get("x-request-id") || (typeof data?.id === "string" ? data.id : null), durationMs: Date.now() - callStartedAt, status: "succeeded" })
   return {
     summary,
     inputTokens,

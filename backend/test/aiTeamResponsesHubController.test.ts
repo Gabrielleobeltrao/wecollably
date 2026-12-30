@@ -70,6 +70,7 @@ test("controller → Responses Hub → account handler persists one real handler
   const originalFetch = originals.fetch
   let apiCalls = 0
   let hubCalls = 0
+  let failProvider = false
 
   try {
     ;(AiTeamPlatformControl as any).findOneAndUpdate = () => ({ lean: async () => ({ managerChatEnabled: true }) })
@@ -95,7 +96,7 @@ test("controller → Responses Hub → account handler persists one real handler
     })
     ;(AiTeamExecution as any).create = async (input: any) => {
       const row: any = {
-        ...input, userId: "test-user", _id: "test-hub-execution", steps: [],
+        ...input, userId: "test-user", steps: [],
         async save() { executionSaves += 1; executionRows.push(this) },
       }
       persistedExecution = row
@@ -105,6 +106,7 @@ test("controller → Responses Hub → account handler persists one real handler
     globalThis.fetch = (async (url: any, init?: any) => {
       if (!String(url).startsWith("https://api.openai.com/v1/responses")) return originalFetch(url, init)
       apiCalls += 1
+      if (failProvider) return new Response(JSON.stringify({ error: { type: "invalid_request_error", code: "simulated_rejection", param: "input", message: "Synthetic provider rejection for test@example.test" } }), { status: 400 })
       const body = JSON.parse(String(init?.body || "{}"))
       if (Array.isArray(body.input) && hubCalls === 0) {
         hubCalls += 1
@@ -161,6 +163,13 @@ test("controller → Responses Hub → account handler persists one real handler
     assert.equal(responseBody.execution.inputTokens, 100)
     assert.equal(responseBody.execution.outputTokens, 32)
     assert.equal(responseBody.execution.model, "gpt-6-luna", "the execution identifies the model used by the Hub")
+    assert.equal(responseBody.execution.traceId, responseBody.execution.id)
+    assert.equal(persistedExecution.traceId, String(persistedExecution._id))
+    assert.equal(persistedExecution.requestSummary, "Authenticated Hub conversation request.")
+    assert.ok(persistedExecution.traceEvents.some((event: any) => event.component === "context_engine" && event.stage === "build_context" && event.status === "succeeded"))
+    assert.ok(persistedExecution.traceEvents.some((event: any) => event.component === "responses_api" && event.stage === "model_request" && event.status === "started"))
+    assert.ok(responseBody.execution.steps.some((step: any) => step.agentId === "general-manager" && step.agentName === "Responses Hub" && step.model === "gpt-6-luna"), "each actual Hub model call is represented by its real execution step")
+    assert.ok(persistedExecution.steps.some((step: any) => step.agentId === "general-manager" && step.model === "gpt-6-luna"), "Hub model steps are persisted with the execution")
     assert.equal(persistedExecution.modelCalls.reduce((sum: number, call: any) => sum + Number(call.inputTokens || 0), 0), responseBody.execution.inputTokens)
     assert.equal(persistedExecution.modelCalls.reduce((sum: number, call: any) => sum + Number(call.outputTokens || 0), 0), responseBody.execution.outputTokens)
     assert.ok(persistedExecution.modelCalls.every((call: any) => Number.isFinite(call.estimatedCostUsd)))
@@ -177,6 +186,42 @@ test("controller → Responses Hub → account handler persists one real handler
     assert.equal(replayBody.message.content, responseBody.message.content)
     assert.equal(apiCalls, callsBeforeReplay, "request replay returns the persisted receipt without rerunning the handler/model")
     assert.equal(conversation.messages.length, 2)
+
+    failProvider = true
+    conversation.messages = []
+    conversation.activeWorkflow = null
+    conversation.workflowTasks = []
+    conversation.pendingActions = []
+    persistedExecution = null
+    const failedReq: any = { params: { id: chatId }, body: { content: "Check my account plan", requestId: "hub-controller-provider-failure-0002" }, user: { _id: userId, role: "Creator", plan: "max" } }
+    let failedBody: any
+    await sendCreatorManagerMessage(failedReq, { status() { return this }, json(value: any) { failedBody = value; return this } } as any)
+    assert.equal(failedBody.execution.status, "failed")
+    assert.equal(failedBody.message.execution.modelCalls[0].status, "failed")
+    assert.ok(failedBody.execution.steps.some((step: any) => step.agentId === "general-manager" && step.status === "failed"), "the failed real model call is persisted as an execution step")
+    assert.ok(persistedExecution.steps.some((step: any) => step.agentId === "general-manager" && step.status === "failed"))
+    assert.doesNotMatch(JSON.stringify(persistedExecution.failureDetails), /test@example\.test/)
+    assert.match(persistedExecution.modelCalls[0].providerError.message, /\[email redacted\]/)
+    assert.ok(persistedExecution.traceEvents.some((event: any) => event.component === "responses_api" && event.status === "failed" && event.error?.httpStatus === 400))
+
+    // Missing credentials fail before the Responses API is called, but still
+    // leave a correlated preflight event and a persisted execution failure.
+    failProvider = false
+    delete process.env.OPENAI_API_KEY
+    conversation.messages = []
+    conversation.activeWorkflow = null
+    conversation.workflowTasks = []
+    conversation.pendingActions = []
+    persistedExecution = null
+    const callsBeforePreflight = apiCalls
+    const unconfiguredReq: any = { params: { id: chatId }, body: { content: "Check my account plan", requestId: "hub-controller-preflight-failure-0003" }, user: { _id: userId, role: "Creator", plan: "max" } }
+    let unconfiguredBody: any
+    await sendCreatorManagerMessage(unconfiguredReq, { status() { return this }, json(value: any) { unconfiguredBody = value; return this } } as any)
+    assert.equal(unconfiguredBody.execution.status, "failed")
+    assert.equal(unconfiguredBody.execution.errorCode, "ai_not_configured")
+    assert.equal(apiCalls, callsBeforePreflight, "no provider request is made when preflight has no API key")
+    assert.ok(persistedExecution.traceEvents.some((event: any) => event.component === "responses_hub" && event.stage === "provider_preflight" && event.status === "failed" && event.error?.code === "ai_not_configured"))
+    assert.equal(unconfiguredBody.execution.traceId, String(persistedExecution._id))
   } finally {
     ;(AiTeamPlatformControl as any).findOneAndUpdate = originals.platform
     ;(AiTeamSettings as any).findOneAndUpdate = originals.settings

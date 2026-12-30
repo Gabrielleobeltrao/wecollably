@@ -44,6 +44,7 @@ import { listAiTeamCapabilityDefinitions, listAiTeamWorkflowDefinitions } from "
 import { presentHubClarification, presentHubOperationalFallback } from "../services/aiTeamConversationPolicy.js"
 import { getRuntimeIdentity } from "../services/runtimeIdentity.js"
 import { estimateAiModelCostUsd } from "../services/aiModelCosts.js"
+import { recordAiTeamExecutionTrace } from "../services/aiTeamExecutionTrace.js"
 
 const MINUTE = 60_000
 const CATEGORIES_LIMIT = 40
@@ -70,7 +71,9 @@ function uid(req: Request) { return String((req.user as any)?._id || "") }
 
 function recordControllerModelCall(execution: any, event: {
   model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number;
-  cachedInputTokens?: number; cacheWriteTokens?: number; durationMs: number; status: "succeeded" | "failed"; errorCode?: string
+  cachedInputTokens?: number; cacheWriteTokens?: number; estimatedInputTokens?: number; budgetUsedTokens?: number;
+  budgetRemainingTokens?: number; finalizationReserveTokens?: number; requestOutputTokens?: number; providerRequestAttempted?: boolean;
+  providerRequestId?: string | null; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: any
 }, stage: string) {
   const cachedInputTokens = Math.max(0, Number(event.cachedInputTokens) || 0)
   const cacheWriteTokens = Math.max(0, Number(event.cacheWriteTokens) || 0)
@@ -82,6 +85,22 @@ function recordControllerModelCall(execution: any, event: {
   execution.inputTokens = Number(execution.inputTokens || 0) + inputTokens
   execution.outputTokens = Number(execution.outputTokens || 0) + outputTokens
   if (estimatedCostUsd != null) execution.estimatedCostUsd = Number(execution.estimatedCostUsd || 0) + estimatedCostUsd
+  recordAiTeamExecutionTrace(execution, {
+    component: "model_provider", stage, status: event.status, callIndex,
+    model: event.model, requestedModel: event.requestedModel, reasoningEffort: event.reasoningEffort,
+    inputTokens, outputTokens, cachedInputTokens, cacheWriteTokens, estimatedCostUsd,
+    providerRequestId: event.providerRequestId,
+    contextMetrics: {
+      estimatedInputTokens: event.estimatedInputTokens ?? null, budgetUsedTokens: event.budgetUsedTokens ?? null,
+      budgetRemainingTokens: event.budgetRemainingTokens ?? null, finalizationReserveTokens: event.finalizationReserveTokens ?? null,
+      requestOutputTokens: event.requestOutputTokens ?? null, providerRequestAttempted: event.providerRequestAttempted ?? true,
+    },
+    error: event.errorCode ? { component: "model_provider", stage, type: "ProviderCallError", code: event.errorCode,
+      message: event.providerRequestAttempted === false ? "Provider request was not sent because the internal token budget was exhausted." : "Model call failed; sanitized provider detail is available in the call record.",
+      httpStatus: event.providerError?.httpStatus ?? null, providerRequestId: event.providerRequestId || null,
+      cause: event.providerError?.cause || null, recoverable: event.providerError?.recoverable ?? null,
+      retryAttempt: event.providerError?.retryAttempt ?? null, stack: event.providerError?.stack || null } : null,
+  })
   return { callIndex, cachedInputTokens, cacheWriteTokens, estimatedCostUsd }
 }
 
@@ -165,7 +184,7 @@ function serializeMessage(message: any, execution?: any) {
 
 function serializeChatExecution(row: any) {
   return {
-    id: String(row._id), status: row.status, intent: row.intent,
+    id: String(row._id), traceId: row.traceId || null, status: row.status, intent: row.intent,
     routedAction: row.routedAction || null, routeConfidence: row.routeConfidence || null,
     routeOverrides: Array.isArray(row.routeOverrides) ? row.routeOverrides : [],
     promptVersion: row.promptVersion || null,
@@ -1404,6 +1423,8 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     }
   }
   const requestId = suppliedRequestId || new mongoose.Types.ObjectId().toString()
+  const executionId = new mongoose.Types.ObjectId()
+  const traceId = executionId.toString()
   const user = await User.findById(userId).select({ plan: 1, aiCreditsUsage: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, timezone: 1, affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean() as any
   if (!user) return res.status(404).json({ error: "user_not_found" })
   const conversation: any = await AiTeamConversation.findOne({ _id: req.params.id, userId: new mongoose.Types.ObjectId(userId) })
@@ -1473,15 +1494,18 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   try {
     const runtimeIdentity = getRuntimeIdentity()
     execution = await AiTeamExecution.create({
-      userId: new mongoose.Types.ObjectId(userId), conversationId: conversation._id, clientRequestId: requestId,
+    _id: executionId, traceId, userId: new mongoose.Types.ObjectId(userId), conversationId: conversation._id, clientRequestId: requestId,
       trigger: "chat", status: "running", promptVersion: `responses-${runtimeIdentity.architectureVersion}`,
       runtimeId: runtimeIdentity.runtimeId, runtimeCommitSha: runtimeIdentity.commitSha, architectureVersion: runtimeIdentity.architectureVersion,
-      requestSummary: executionPrompt, planSnapshot: String(user.plan || "free"), startedAt: now,
+      // The full request belongs to the conversation record, not the admin
+      // execution summary. Keep trace/admin storage free of duplicated user text.
+      requestSummary: "Authenticated Hub conversation request.", planSnapshot: String(user.plan || "free"), startedAt: now,
     })
   } catch (error: any) {
     if (error?.code === 11000 && await replayManagerRequest({ res, userId, conversationId: String(conversation._id), requestId, user })) return
     throw error
   }
+  recordAiTeamExecutionTrace(execution, { component: "controller", stage: "request_received", status: "started" })
   trackAiTeamExecutionActivity(execution)
   conversation.messages.push({
     role: "user",
@@ -1520,8 +1544,11 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     collabId: conversation.collabId || null,
   }
   const workflowBeforeExecution: any = conversation.activeWorkflow?.toObject?.() || conversation.activeWorkflow || null
+  const managerStartedAt = Date.now()
+  recordAiTeamExecutionTrace(execution, { component: "controller", stage: "manager_execution", status: "started" })
   try {
     result = await executeCreatorManagerRequest({ user, conversation, prompt: executionPrompt, settings, execution, context: managerContext })
+    recordAiTeamExecutionTrace(execution, { component: "controller", stage: "manager_execution", status: execution.status === "partial" ? "partial" : execution.status === "failed" ? "failed" : "succeeded", durationMs: Date.now() - managerStartedAt, disposition: execution.workflowStatus || execution.status })
   } catch (error: any) {
     const deliveryRecorded = (execution.steps || []).some((step: any) =>
       ["send_brand_email", "send_brand_email_batch", "send_brand_email_multi_brand_batch"].includes(String(step.toolName || ""))
@@ -1536,11 +1563,14 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
       : "Execution ended unexpectedly before a successful external email delivery was recorded."
     execution.completedAt = new Date()
     execution.durationMs = Date.now() - now.getTime()
+    const failureDetails = sanitizeAiHubException(error)
+    recordAiTeamExecutionTrace(execution, { component: "controller", stage: execution.failureStage || "manager_execution", status: execution.status === "partial" ? "partial" : "failed", durationMs: Date.now() - managerStartedAt, error: { component: "controller", stage: execution.failureStage || "manager_execution", ...failureDetails } })
     await execution.save()
     // Keep the original failure diagnosable without logging its free-form
     // message, which can contain user content, addresses, or provider data.
     console.error(JSON.stringify({
       event: "ai_hub_execution_failed",
+      traceId: String(execution.traceId || execution._id || ""),
       executionId: String(execution._id || ""),
       conversationId: String(conversation._id || ""),
       taskId: String(execution.workflowTaskId || conversation?.activeWorkflow?.taskId || "") || null,
@@ -1680,7 +1710,14 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
         deliverables,
         onModelCall: (event) => {
           const { callIndex, cachedInputTokens, cacheWriteTokens, estimatedCostUsd } = recordControllerModelCall(execution, event, "deliverable_evaluator")
-          console.info(JSON.stringify({ event: "ai_hub_model_call", executionId: String(execution._id || ""), conversationId: String(conversation._id || ""), taskId: String(execution.workflowTaskId || "") || null, runtimeId: execution.runtimeId || getRuntimeIdentity().runtimeId, commitSha: execution.runtimeCommitSha || getRuntimeIdentity().commitSha, architectureVersion: execution.architectureVersion || getRuntimeIdentity().architectureVersion, model: event.model, requestedModel: event.requestedModel || event.model, reasoningEffort: event.reasoningEffort, callIndex, stage: "deliverable_evaluator", inputTokens: event.inputTokens, outputTokens: event.outputTokens, cachedInputTokens, cacheWriteTokens, estimatedCostUsd, durationMs: event.durationMs, status: event.status, errorCode: event.errorCode || null }))
+          execution.steps.push({
+            agentId: "hub-response-evaluator", agentName: "Hub Response Evaluator", kind: "specialist",
+            status: event.status === "failed" ? "failed" : "succeeded", model: event.model,
+            promptSummary: "Check the Hub response and generated deliverables against structured execution evidence.",
+            outputSummary: event.status === "failed" ? `Response evaluation failed (${event.errorCode || "request_failed"}).` : "Response and deliverable evaluation completed.",
+            durationMs: Math.max(0, Number(event.durationMs) || 0), inputTokens: event.inputTokens, outputTokens: event.outputTokens,
+            creditsCharged: 0, estimatedCostUsd,
+          })
         },
       })
       result.text = evaluation.text
@@ -1723,6 +1760,8 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     } catch (error: any) {
       // Keep the already validated operation response. A failed reviewer may
       // not change workflow status or trigger another operation.
+      const details = sanitizeAiHubException(error)
+      recordAiTeamExecutionTrace(execution, { component: "evaluator", stage: "deliverable_review", status: "failed", error: { component: "evaluator", stage: "deliverable_review", ...details } })
       console.warn("[ai-team] Hub response evaluation unavailable", String(error?.code || error?.message || "evaluator_failed").slice(0, 100))
     }
   }
@@ -1828,6 +1867,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   const runtimeIdentity = getRuntimeIdentity()
   console.info(JSON.stringify({
     event: "ai_hub_execution_completed", executionId: String(execution._id || ""), conversationId: String(conversation._id || ""),
+    traceId: String(execution.traceId || execution._id || ""),
     taskId: workflowTransition.workflow.taskId, runtimeId: execution.runtimeId || runtimeIdentity.runtimeId,
     commitSha: execution.runtimeCommitSha || runtimeIdentity.commitSha, architectureVersion: execution.architectureVersion || runtimeIdentity.architectureVersion,
     status: execution.status, disposition: workflowTransition.workflow.status, apiCallCount: (execution.modelCalls || []).length,
@@ -1835,7 +1875,9 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     capabilityNames: [...new Set((execution.capabilityEvents || []).map((event: any) => String(event.capability || "")))].filter(Boolean),
     evidenceToolNames: [...new Set((execution.steps || []).filter((step: any) => step?.status === "succeeded").map((step: any) => String(step.toolName || "")))].filter(Boolean),
   }))
+  recordAiTeamExecutionTrace(execution, { component: "persistence", stage: "execution_document", status: "started" })
   await execution.save()
+  recordAiTeamExecutionTrace(execution, { component: "persistence", stage: "execution_document", status: "succeeded" })
   const workflowMessageMetadata = result.metadata && typeof result.metadata === "object"
     ? { ...result.metadata, workflowTaskId: workflowTransition.workflow.taskId }
     : { workflowTaskId: workflowTransition.workflow.taskId }
@@ -1861,7 +1903,6 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
           })),
         onModelCall: (event) => {
           const { callIndex, cachedInputTokens, cacheWriteTokens, estimatedCostUsd } = recordControllerModelCall(execution, event, "conversation_summary")
-          console.info(JSON.stringify({ event: "ai_hub_model_call", executionId: String(execution._id || ""), conversationId: String(conversation._id || ""), taskId: String(execution.workflowTaskId || "") || null, runtimeId: execution.runtimeId || getRuntimeIdentity().runtimeId, commitSha: execution.runtimeCommitSha || getRuntimeIdentity().commitSha, architectureVersion: execution.architectureVersion || getRuntimeIdentity().architectureVersion, model: event.model, requestedModel: event.requestedModel || event.model, reasoningEffort: event.reasoningEffort, callIndex, stage: "conversation_summary", inputTokens: event.inputTokens, outputTokens: event.outputTokens, cachedInputTokens, cacheWriteTokens, estimatedCostUsd, durationMs: event.durationMs, status: event.status, errorCode: event.errorCode || null }))
         },
       })
       conversation.conversationSummary = summaryResult.summary
@@ -1869,10 +1910,21 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
       execution.creditsCharged = Number(execution.creditsCharged || 0) + summaryResult.creditsCharged
       await execution.save()
     } catch (error: any) {
+      const details = sanitizeAiHubException(error)
+      recordAiTeamExecutionTrace(execution, { component: "context_engine", stage: "conversation_summary", status: "failed", error: { component: "context_engine", stage: "conversation_summary", ...details } })
       console.warn("[ai-team] Hub conversation summary unavailable", String(error?.code || error?.message || "summary_failed").slice(0, 100))
     }
   }
-  await conversation.save()
+  try {
+    await conversation.save()
+    recordAiTeamExecutionTrace(execution, { component: "persistence", stage: "conversation_document", status: "succeeded" })
+    await execution.save()
+  } catch (error: any) {
+    const details = sanitizeAiHubException(error)
+    recordAiTeamExecutionTrace(execution, { component: "persistence", stage: "conversation_document", status: "failed", error: { component: "persistence", stage: "conversation_document", ...details } })
+    await execution.save().catch(() => undefined)
+    throw error
+  }
   // This endpoint returns the assistant response directly to the active chat.
   // Sending a push here would notify the same user about a reply they just requested.
   return res.json({
@@ -1899,7 +1951,7 @@ export async function submitCreatorManagerExecutionFeedback(req: Request, res: R
   return res.json({ executionId: String(execution._id), outcome: execution.userOutcome, updatedAt: execution.userOutcomeAt })
 }
 
-function serializeExecution(row: any, user?: any) {
+function serializeExecution(row: any, user?: any, includeTrace = false) {
   return {
     id: String(row._id), userId: String(row.userId), userName: [user?.firstName, user?.lastName].filter(Boolean).join(" ") || user?.name || "Creator",
     userEmail: user?.email || "", plan: row.planSnapshot, conversationId: row.conversationId ? String(row.conversationId) : null,
@@ -1915,9 +1967,18 @@ function serializeExecution(row: any, user?: any) {
     userOutcome: row.userOutcome || null,
     requestSummary: row.requestSummary, resultSummary: row.resultSummary, errorCode: row.errorCode || null,
     model: row.model || null, inputTokens: Number(row.inputTokens || 0), outputTokens: Number(row.outputTokens || 0),
+    traceId: row.traceId || null,
     totalTokens: Number(row.inputTokens || 0) + Number(row.outputTokens || 0), creditsCharged: Number(row.creditsCharged || 0),
     estimatedCostUsd: row.estimatedCostUsd == null ? null : Number(row.estimatedCostUsd),
     durationMs: Number(row.durationMs || 0), steps: serializeExecutionSteps(row),
+    ...(includeTrace ? {
+      failureDetails: row.failureDetails || null,
+      modelCalls: Array.isArray(row.modelCalls) ? row.modelCalls.slice(-16) : [],
+      contextMetrics: row.contextMetrics || null,
+      capabilityEvents: Array.isArray(row.capabilityEvents) ? row.capabilityEvents.slice(-32) : [],
+      toolDiscoveryEvents: Array.isArray(row.toolDiscoveryEvents) ? row.toolDiscoveryEvents.slice(-32) : [],
+      traceEvents: Array.isArray(row.traceEvents) ? row.traceEvents.slice(-64) : [],
+    } : {}),
     createdAt: new Date(row.createdAt || Date.now()).toISOString(), completedAt: row.completedAt ? new Date(row.completedAt).toISOString() : null,
   }
 }
@@ -2068,7 +2129,7 @@ export async function getAdminAiTeamExecution(req: Request, res: Response) {
   const row: any = await AiTeamExecution.findById(req.params.id).lean()
   if (!row) return res.status(404).json({ error: "ai_execution_not_found" })
   const user: any = await User.findById(row.userId).select({ firstName: 1, lastName: 1, name: 1, email: 1, plan: 1 }).lean()
-  return res.json({ execution: serializeExecution(row, user) })
+  return res.json({ execution: serializeExecution(row, user, true) })
 }
 
 export async function getAdminAiTeamUsage(req: Request, res: Response) {

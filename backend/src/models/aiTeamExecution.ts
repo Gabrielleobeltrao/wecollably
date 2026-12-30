@@ -58,6 +58,11 @@ const AiTeamExecutionSchema = new Schema({
   runtimeId: { type: String, default: null, maxlength: 80 },
   runtimeCommitSha: { type: String, default: null, maxlength: 64 },
   architectureVersion: { type: String, default: null, maxlength: 40 },
+  // Same opaque execution correlation key is propagated across Hub stages.
+  traceId: { type: String, default: null, maxlength: 80, index: true },
+  // Compact per-stage events; each execution retains only the most recent 64.
+  traceEventCount: { type: Number, min: 0, default: 0 },
+  traceEvents: { type: [Schema.Types.Mixed], default: [] },
   modelCalls: { type: [Schema.Types.Mixed], default: [] },
   modelCallCount: { type: Number, min: 0, default: 0 },
   contextMetrics: { type: Schema.Types.Mixed, default: null },
