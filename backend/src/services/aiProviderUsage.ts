@@ -1,5 +1,6 @@
 import mongoose from "mongoose"
 import { AiProviderUsage } from "../models/aiProviderUsage.js"
+import { estimateAiProviderMeteredCostUsd } from "./aiModelCosts.js"
 
 type Provider = "voyage" | "openai"
 type Unit = "token" | "minute"
@@ -25,14 +26,8 @@ export async function recordAiProviderUsage(input: {
     const quantity = Number(input.quantity)
     if (!Number.isFinite(quantity) || quantity < 0) return
 
-    const voyageOverride = process.env.VOYAGE_COST_PER_MILLION_TOKENS_USD?.trim()
-    const voyageModel = String(input.model || "").toLowerCase()
-    const defaultVoyageRatePerMillion = voyageModel.includes("lite") ? 0.02 : voyageModel === "voyage-4" ? 0.06 : 0.12
-    const configuredRate = input.provider === "voyage"
-      ? Number(voyageOverride || defaultVoyageRatePerMillion) / 1_000_000
-      : Number(process.env.OPENAI_TRANSCRIPTION_COST_PER_MINUTE_USD?.trim() || 0.0045)
-    const rate = Number.isFinite(configuredRate) && configuredRate >= 0 ? configuredRate : null
-    const estimatedCostUsd = rate == null ? null : quantity * rate
+    const estimatedCostUsd = estimateAiProviderMeteredCostUsd(input.provider, input.model, input.unit, quantity)
+    const rate = quantity > 0 && estimatedCostUsd != null ? estimatedCostUsd / quantity : null
     const rawUserId = String(input.userId || "")
 
     await AiProviderUsage.create({

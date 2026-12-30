@@ -12,6 +12,7 @@ import { Brand, type BrandAiContext } from "../models/brand.js"
 import { creatorVisibleBrandFilter } from "../lib/brandVisibility.js"
 import { AiTeamExecution } from "../models/aiTeamExecution.js"
 import { getAiAgentModelConfig } from "./aiTeamCatalog.js"
+import { composeSharedAgentSystemPrompt } from "./aiAgentContext.js"
 import { estimateAiModelCostUsd } from "./aiModelCosts.js"
 import { BRAND_DESCRIPTION_MAX_LENGTH } from "../lib/brandDescription.js"
 import {
@@ -392,7 +393,7 @@ async function persistBrandEmbedding(claim: { brand: any; leaseToken: string }, 
 }
 
 /** Refreshes a brand vector only after its searchable source changes. */
-export async function ensureBrandAiContextEmbedding(brandId: string, options: { force?: boolean; userId?: string | null } = {}) {
+export async function ensureBrandAiContextEmbedding(brandId: string, options: { force?: boolean } = {}) {
   const brand: any = await Brand.findById(brandId)
     .select("name nameLower description tags updatedAt aiContext.summary aiContext.recentItems aiContext.descriptionNeedsReview aiContext.embeddingModel aiContext.embeddingDimensions +aiContext.embedding +aiContext.embeddingSourceHash")
     .lean()
@@ -408,7 +409,6 @@ export async function ensureBrandAiContextEmbedding(brandId: string, options: { 
     const claimedHash = brandKnowledgeHash(claim.brand)
     if (hasCurrentBrandVector(claim.brand) && claim.brand.aiContext?.embeddingSourceHash === claimedHash) return { status: "unchanged" as const }
     const vector = await createVoyageEmbedding(buildBrandKnowledgeText(claim.brand), "document", {
-      userId: options.userId,
       operation: "brand_directory_embedding",
     })
     if (!vector) return { status: "provider_unavailable" as const }
@@ -583,7 +583,7 @@ export async function getBrandAiContext(brandId: string, opts?: { force?: boolea
     recentItems: fresh.recentItems.map((item) => ({ ...item, eventDate: new Date(`${item.eventDate}T00:00:00.000Z`) })),
     sources: fresh.sources,
   }
-  const vector = await createVoyageEmbedding(buildBrandKnowledgeText({ ...brand, aiContext: newContext }), "document", { userId: opts?.actorUserId, operation: "brand_context_embedding" })
+  const vector = await createVoyageEmbedding(buildBrandKnowledgeText({ ...brand, aiContext: newContext }), "document", { operation: "brand_context_embedding" })
   const set: Record<string, unknown> = {
     "aiContext.summary": newContext.summary,
     "aiContext.fetchedAt": newContext.fetchedAt,
@@ -660,7 +660,7 @@ Put a launch, collaboration, campaign, or company update in recentItems only whe
         tools: [{ type: "web_search" }],
         tool_choice: "required",
         include: ["web_search_call.action.sources"],
-        instructions: `You are Brand Enrichment Specialist, a Tier 3 fixed-scope public-source researcher. Use live web search. Return only the requested JSON. Never change a brand description, contacts, or data. Separate evergreen facts from dated events. Never call an event recent unless the exact event date is supported by a source and passes the date window supplied in the user request.`,
+        instructions: composeSharedAgentSystemPrompt({ agentId: "brand-enrichment-specialist", systemPrompt: `You are Brand Enrichment Specialist, a scoped public-source researcher. Use live web search. Return only the requested JSON. Never change a brand description, contacts, or data. Separate evergreen facts from dated events. Never call an event recent unless the exact event date is supported by a source and passes the date window supplied in the user request.` }),
         input: prompt,
         text: { format: { type: "json_schema", name: "brand_research", strict: true, schema: buildResponseSchema(args.suggestTags === true, tagCandidates) } },
         max_output_tokens: 1800,

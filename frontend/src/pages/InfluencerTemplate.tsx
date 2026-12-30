@@ -11,6 +11,7 @@ import {
   AI_TONE_OPTIONS, AI_LENGTH_OPTIONS, AI_GOAL_OPTIONS,
   AI_LANGUAGE_OPTIONS, AI_FORMAT_OPTIONS, AI_EMOJI_OPTIONS,
 } from "../lib/aiGeneratorOptions"
+import { formatAiCreditsBadge, formatAiCreditsCharge, formatAiCreditsTooltip } from "../lib/aiCreditsPresentation"
 
 type TemplateAttachment = { filename: string; contentType?: string; content: string; size?: number }
 
@@ -318,7 +319,7 @@ export default function InfluencerTemplate() {
         setToast({
           type: "success",
           message: credits?.cost
-            ? `${aiType === "signature" ? "Signature" : "Template"} generated & saved (${credits.cost} credit${credits.cost > 1 ? "s" : ""} used) — refine if needed.`
+            ? `${aiType === "signature" ? "Signature" : "Template"} generated & saved (${formatAiCreditsCharge(credits.cost)} used) — refine if needed.`
             : `${aiType === "signature" ? "Signature" : "Template"} generated & saved — refine if needed.`,
         })
       } catch (saveErr: any) {
@@ -876,11 +877,11 @@ export default function InfluencerTemplate() {
                 <div className="flex items-center gap-2 shrink-0">
                   {aiCredits && (
                     <span
-                      title={aiCredits.unlimited ? `${aiCredits.used} AI usage credits tracked this month. Unlimited on Max; none are deducted.` : `${aiCredits.remaining}/${aiCredits.limit} AI credits left this month (resets on the 1st)`}
-                      className={`hidden sm:inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider rounded-full px-2 py-1 ${aiCredits.unlimited ? "bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff]" : aiCredits.remaining === 0 ? "bg-red-50 text-red-700 border border-red-200" : (aiCredits.remaining ?? 0) < 10 ? "bg-amber-50 text-amber-700 border border-amber-200" : "bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff]"}`}
+                      title={formatAiCreditsTooltip(aiCredits.remaining, aiCredits.limit)}
+                      className={`hidden sm:inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider rounded-full px-2 py-1 ${aiCredits.remaining === 0 ? "bg-red-50 text-red-700 border border-red-200" : aiCredits.remaining < 10 ? "bg-amber-50 text-amber-700 border border-amber-200" : "bg-[#f0eaff] text-[#5e51a8] border border-[#e9e3ff]"}`}
                     >
                       <Sparkles size={10} />
-                      {aiCredits.unlimited ? `${aiCredits.used} · ∞` : `${aiCredits.remaining}/${aiCredits.limit}`}
+                      {formatAiCreditsBadge(aiCredits.remaining, aiCredits.limit)}
                     </span>
                   )}
                   <button
@@ -922,9 +923,7 @@ export default function InfluencerTemplate() {
                     className="w-full rounded-2xl border border-[#e6e8ec] bg-white px-4 py-3 text-sm text-[#2f2b54] placeholder:text-[#98a2b3] focus:outline-none focus:border-[#2f2b54]/40 focus:ring-2 focus:ring-[#2f2b54]/10 transition disabled:opacity-60"
                   />
                   <div className="mt-1 flex items-center justify-between text-[10px] text-[#98a2b3]">
-                    <span>{aiCredits?.unlimited
-                      ? "Unlimited AI usage is included with Max. Usage is tracked for transparency, not deducted. The result opens in the editor for review."
-                      : aiType === "signature"
+                    <span>{aiType === "signature"
                         ? "Uses this account’s AI credits. Creator details and your public profile photo may be used."
                         : "Uses this account’s AI credits. The result is saved and opened in the editor for refinement."}</span>
                     <span>{aiPrompt.length}/800</span>

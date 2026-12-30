@@ -409,7 +409,7 @@ export async function createBrand(req: Request, res: Response) {
       ...(descriptionGeneratedByAi === true ? { aiContext: { descriptionNeedsReview: true, descriptionHiddenFromCreators: true } } : {}),
     })
     try {
-      await ensureBrandAiContextEmbedding(String(createdDoc._id), { force: true, userId: String((req as any).user?._id || "") })
+      await ensureBrandAiContextEmbedding(String(createdDoc._id), { force: true })
     } catch (error: any) {
       console.warn("[brand.controller] initial brand embedding failed", error?.name || "embedding_error")
     }
@@ -545,7 +545,7 @@ export async function updateBrand(req: Request, res: Response) {
 
     if (buildBrandKnowledgeText(existingBrand) !== buildBrandKnowledgeText(updated)) {
       try {
-        await ensureBrandAiContextEmbedding(String(updated._id), { force: true, userId: String((req as any).user?._id || "") })
+        await ensureBrandAiContextEmbedding(String(updated._id), { force: true })
       } catch (error: any) {
         console.warn("[brand.controller] refreshed brand embedding failed", error?.name || "embedding_error")
       }

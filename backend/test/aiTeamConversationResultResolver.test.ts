@@ -10,9 +10,11 @@ import { getAiTeamWorkflowForManagerAction } from "../src/services/aiTeamWorkflo
 import {
   bindResolvedConversationResultToPlan,
   buildLlmFirstHubContext,
+  createPersistedConversationResultTool,
   createLlmFirstResponsesHubTools,
   normalizeManagerEmailBody,
 } from "../src/services/aiTeamManager.js"
+import { compactResponsesHubContinuationPrompt, runResponsesHub } from "../src/services/aiTeamResponsesHub.js"
 
 const conversationId = "conv-1"
 const userId = "creator-1"
@@ -71,6 +73,73 @@ test("resolver rejects foreign owners, missing references, incompatible result k
   assert.deepEqual(resolveAiTeamConversationResult({ conversation, action: "draft_brand_pitch", reference: "result-brands-1", selection: { mode: "indexes", collection: "brands", indexes: [0, 99] } }), { ok: false, error: "result_selection_invalid" })
   assert.deepEqual(resolveAiTeamConversationResult({ conversation, action: "draft_brand_pitch", reference: "result-brands-1", selection: { mode: "ids", collection: "brands", ids: ["not-in-result"] } }), { ok: false, error: "result_selection_invalid" })
   assert.deepEqual(acceptedAiTeamResultKinds("search_inbox"), ["inbox_search"])
+})
+
+test("persisted result retrieval finalizes within the existing turn budget after compacting repeated context", async () => {
+  const brands = Array.from({ length: 30 }, (_, index) => ({
+    id: `507f1f77bcf86cd7994390${String(index).padStart(2, "0")}`,
+    name: `Brand ${index + 1}`,
+    summary: `A synthetic summary for brand ${index + 1}. `.repeat(8),
+    body: `Synthetic saved detail for brand ${index + 1}. `.repeat(8),
+  }))
+  const conversation = {
+    _id: conversationId,
+    userId,
+    messages: [
+      ...Array.from({ length: 6 }, (_, index) => ({
+        _id: index === 5 ? "result-brands-1" : `history-${index}`, role: index % 2 ? "assistant" : "user",
+        content: `${index % 2 ? "Prior result explanation" : "Earlier request"} ${"pottery outreach context ".repeat(220)}`,
+        ...(index === 5 ? { metadata: { kind: "brand_search_results", brands } } : {}),
+      })),
+      { _id: "current-user", role: "user", content: "Use the saved result reference and tell me the first brand name." },
+    ],
+  }
+  const context = JSON.parse(buildLlmFirstHubContext({
+    prompt: "Use the saved result reference and tell me the first brand name.",
+    conversation, creatorMemory: [], platformKnowledge: [], scopeGuardReason: "", creatorPlan: "max",
+    availableCapabilities: [{ name: "hub_retrieve_persisted_result", domain: "tasks" }],
+  }))
+  const contextHistory = context.conversationContext.recentMessages
+  assert.equal(context.conversationContext.currentRequest, "Use the saved result reference and tell me the first brand name.")
+  assert.equal(context.conversationContext.historyCompacted, true)
+  assert.ok(contextHistory.reduce((sum: number, message: any) => sum + Math.ceil(message.content.length / 3.3), 0) <= 2200)
+  const ref = context.conversationContext.previousStructuredResults.find((item: any) => item.reference === "result-brands-1")
+  assert.equal(ref.collections[0].itemCount, 30)
+  assert.equal(ref.collections[0].itemIds.length, 4)
+
+  const fetchCalls: any[] = []
+  const resultTool = createPersistedConversationResultTool({
+    _id: conversationId, userId, messages: [{
+      _id: "result-brands-1", role: "assistant", content: "I found thirty matching brands.",
+      metadata: { kind: "brand_search_results", brands },
+    }],
+  }, userId)
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    const request = JSON.parse(String(init?.body || "{}"))
+    fetchCalls.push(request)
+    if (fetchCalls.length === 1) return new Response(JSON.stringify({
+      output: [{ type: "function_call", name: "hub_retrieve_persisted_result", call_id: "retrieve-1", arguments: JSON.stringify({ reference: "result-brands-1", selection: "result", collection: "brands", indexes: [], ids: [] }) }],
+      usage: { input_tokens: 4038, output_tokens: 51 },
+    }), { status: 200 })
+    return new Response(JSON.stringify({
+      output: [{ type: "message", content: [{ type: "output_text", text: "The first brand is Brand 1." }] }],
+      usage: { input_tokens: 1100, output_tokens: 18 },
+    }), { status: 200 })
+  }
+  const turn = await runResponsesHub({ prompt: JSON.stringify(context), tools: [resultTool], apiKey: "test-key", fetchImpl, maxOutputTokens: 900 })
+  assert.equal(turn.text, "The first brand is Brand 1.")
+  assert.equal(fetchCalls.length, 2)
+  assert.equal(turn.toolCalls, 1)
+  assert.equal((turn.toolResults[0]!.result as any).metadata.brands.length, 30)
+  assert.match(JSON.stringify(turn.toolResults[0]!.result), /Brand 30/)
+  const continuation = fetchCalls[1].input.find((item: any) => item.type === "function_call_output")
+  assert.ok(String(continuation.output).length <= 6000)
+  assert.match(String(continuation.output), /Brand 1/)
+  assert.doesNotMatch(String(continuation.output), /Brand 30/)
+  const compactContinuation = compactResponsesHubContinuationPrompt(JSON.stringify(context))
+  assert.ok(compactContinuation.length < JSON.stringify(context).length / 2)
+  assert.doesNotMatch(compactContinuation, /North Studio/)
+  assert.match(compactContinuation, /first brand name/)
 })
 
 test("Hub answer capability can analyze an explicitly selected inbox collection", () => {

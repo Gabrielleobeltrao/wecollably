@@ -216,7 +216,7 @@ export async function sendPushOnce(
 export async function notifyUsageThresholdAlerts(userId: string) {
   try {
     const user = await User.findById(userId)
-      .select({ plan: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, emailUsage: 1, aiCreditsUsage: 1 })
+      .select({ plan: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, emailUsage: 1, aiCreditsUsage: 1, aiCreditsPolicy: 1 })
       .lean() as any
     if (!user) return
     if (await hasActiveTalentUserEmailAccess(userId)) return
@@ -224,9 +224,19 @@ export async function notifyUsageThresholdAlerts(userId: string) {
     const limits = PLAN_LIMITS[plan] || PLAN_LIMITS.free
     const periodKey = getQuotaPeriodKey(user)
     const emailUsed = await getBillableEmailUsage(user._id, user)
+    const policyActive = !user.aiCreditsPolicy?.expiresAt || new Date(user.aiCreditsPolicy.expiresAt).getTime() > Date.now()
+    const configuredAiLimit = policyActive && user.aiCreditsPolicy?.monthlyLimit != null
+      ? Math.max(0, Number(user.aiCreditsPolicy.monthlyLimit) || 0)
+      : limits.aiCredits
+    const bonusActive = user.aiCreditsUsage?.schemeVersion === 2 && user.aiCreditsUsage?.monthKey === periodKey
+      && (!user.aiCreditsUsage?.bonusExpiresAt || new Date(user.aiCreditsUsage.bonusExpiresAt).getTime() > Date.now())
+    const aiLimit = (typeof configuredAiLimit === "number" ? configuredAiLimit : 0)
+      + (bonusActive ? Math.max(0, Number(user.aiCreditsUsage?.bonusCredits) || 0) : 0)
+    const aiUsed = user.aiCreditsUsage?.schemeVersion === 2 && periodKey === user.aiCreditsUsage?.monthKey
+      ? Math.max(0, Number(user.aiCreditsUsage?.used) || 0) : 0
     const metrics = [
       { key: `email:${periodKey}`, label: "monthly email allowance", used: emailUsed, limit: limits.emailsPerMonth },
-      { key: `ai:${periodKey}`, label: "AI credit allowance", used: periodKey === user.aiCreditsUsage?.monthKey ? Number(user.aiCreditsUsage?.charged ?? user.aiCreditsUsage?.used ?? 0) : 0, limit: limits.aiCredits },
+      { key: `ai:${periodKey}`, label: "AI credit allowance", used: aiUsed, limit: aiLimit },
     ]
     for (const metric of metrics) {
       if (metric.limit == null || metric.limit <= 0) continue

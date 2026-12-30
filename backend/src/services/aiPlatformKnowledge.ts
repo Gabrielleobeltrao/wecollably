@@ -66,9 +66,9 @@ export function shouldRetrievePlatformKnowledge(prompt: string) {
   return asksHowOrWhy || asksStrategy || (asksConcept && !personalLookup)
 }
 
-export async function embedAiKnowledgeContent(content: any, userId?: string) {
+export async function embedAiKnowledgeContent(content: any) {
   if (!isVoyageConfigured()) return { vector: null as number[] | null, model: null as string | null, dimensions: null as number | null }
-  const embedding = await createVoyageEmbedding(contentText(content).slice(0, 12_000), "document", { userId, operation: "platform_knowledge_embedding" })
+  const embedding = await createVoyageEmbedding(contentText(content).slice(0, 12_000), "document", { operation: "platform_knowledge_embedding" })
   return embedding
     ? { vector: embedding.vector, model: embedding.model, dimensions: embedding.dimensions }
     : { vector: null, model: null, dimensions: null }

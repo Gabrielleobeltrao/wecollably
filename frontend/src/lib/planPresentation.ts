@@ -16,9 +16,7 @@ export function getPlanHighlights(planKey: PlanName, plan: PublicPlanDefinition)
 
   if (features.aiWriting) {
     highlights.push({
-      label: plan.limits.aiCredits === null
-        ? "Unlimited AI writing and Manager usage"
-        : `${plan.limits.aiCredits} AI writing credits / month`,
+      label: `${plan.limits.aiCredits ?? 0} AI credits / billing cycle`,
       highlight: true,
     })
   }
@@ -40,7 +38,7 @@ export function getLandingPlanHighlights(planKey: PlanName, plan: PublicPlanDefi
   if (planKey === "max") return [
     { label: "Hub + opt-in AI Collab workflows", highlight: true },
     { label: "Brand discovery, inbox sorting, reply prep, offer review and follow-ups", highlight: true },
-    { label: "Unlimited AI writing and Manager usage", highlight: true },
+    { label: `${plan.limits.aiCredits ?? 0} AI credits / billing cycle`, highlight: true },
     premiumContacts,
     { label: outreach },
     { label: templates },

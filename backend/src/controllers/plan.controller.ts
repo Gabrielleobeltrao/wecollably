@@ -1,7 +1,6 @@
 import { Request, Response } from "express"
 import { Brand } from "../models/brand.js"
 import {
-  AI_CREDITS_TOKENS_PER_UNIT,
   PLAN_CATALOG,
 } from "../config/planCatalog.js"
 import { FOLLOWUP_LIMITS } from "../lib/followupLimits.js"
@@ -71,7 +70,6 @@ export async function getPublicPlanCatalog(_req: Request, res: Response) {
     return res.json({
       plans: PLAN_CATALOG,
       directoryContacts,
-      aiTokensPerCredit: AI_CREDITS_TOKENS_PER_UNIT,
       maxFollowupStepsPerContact: FOLLOWUP_LIMITS.maxCount.max,
     })
   } catch (error) {

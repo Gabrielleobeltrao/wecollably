@@ -16,6 +16,7 @@ import HomeCollabMessage from "../components/HomeCollabMessage"
 import type { Brand as ApiBrand } from "../lib/api"
 import { recommendFeaturedBrand } from "../lib/brand-reco"
 import { gradientFromString, initialOf } from "../lib/brandAvatar"
+import { formatAiCreditsBalance } from "../lib/aiCreditsPresentation"
 
 const CATEGORY_ICON_COMPONENTS: Record<InboxCategory["icon"], typeof Tag> = {
   tag: Tag,
@@ -85,7 +86,7 @@ type UserInfo = {
   totalFollowupEmailsSent: number
   monthFollowupsSent: number
   followupSettings?: { monthlyLimit: number | null }
-  aiCredits?: { limit: number | null; used: number; remaining: number | null; unlimited: boolean; monthKey: string; resetAt?: string }
+  aiCredits?: { limit: number; used: number; reserved?: number; remaining: number; suspended?: boolean; monthKey: string; resetAt?: string }
   quotaResetAt?: string
   emailQuotaAddons?: { remaining: number }
 }
@@ -111,10 +112,11 @@ function mapHomeUser(u: any): UserInfo {
         : null,
     },
     aiCredits: u?.aiCredits ? {
-      limit: u.aiCredits.limit == null ? null : Number(u.aiCredits.limit),
+      limit: Number(u.aiCredits.limit ?? 0),
       used: Number(u.aiCredits.used ?? 0),
-      remaining: u.aiCredits.remaining == null ? null : Number(u.aiCredits.remaining),
-      unlimited: u.aiCredits.unlimited === true || u.aiCredits.limit === null,
+      reserved: Number(u.aiCredits.reserved ?? 0),
+      remaining: Number(u.aiCredits.remaining ?? 0),
+      suspended: u.aiCredits.suspended === true,
       monthKey: String(u.aiCredits.monthKey ?? ""),
       resetAt: u.aiCredits.resetAt ? String(u.aiCredits.resetAt) : undefined,
     } : undefined,
@@ -428,8 +430,6 @@ export default function Home() {
     aiCreditsLimit,
     aiCreditsRemaining,
     aiCreditsPct,
-    aiCreditsUsed,
-    aiCreditsUnlimited,
     resetLabel,
   } = useMemo(() => {
     const emailUsed = user?.monthEmailsSent ?? 0
@@ -442,10 +442,10 @@ export default function Home() {
         ? user.followupSettings!.monthlyLimit!
         : null
     const aiCreditsUsed      = user?.aiCredits?.used      ?? 0
-    const aiCreditsUnlimited = user?.aiCredits?.unlimited === true || user?.aiCredits?.limit === null
     const aiCreditsLimit     = typeof user?.aiCredits?.limit === "number" ? user.aiCredits.limit : 0
     const aiCreditsRemaining = typeof user?.aiCredits?.remaining === "number" ? user.aiCredits.remaining : Math.max(0, aiCreditsLimit - aiCreditsUsed)
-    const aiCreditsPct       = aiCreditsLimit ? (aiCreditsUsed / aiCreditsLimit) * 100 : 0
+    const aiCreditsReserved  = user?.aiCredits?.reserved ?? 0
+    const aiCreditsPct       = aiCreditsLimit ? ((aiCreditsUsed + aiCreditsReserved) / aiCreditsLimit) * 100 : 0
 
     // Reset hint: Pro = "Apr 15" (dia do billing); Free = "the 1st"
     const resetLabel = (() => {
@@ -458,7 +458,7 @@ export default function Home() {
     return {
       emailUsed, emailLimit, emailPct,
       fuUsed, fuLimit,
-      aiCreditsUsed, aiCreditsLimit, aiCreditsRemaining, aiCreditsPct, aiCreditsUnlimited,
+      aiCreditsLimit, aiCreditsRemaining, aiCreditsPct,
       resetLabel,
     }
   }, [user])
@@ -573,13 +573,11 @@ export default function Home() {
           {hasAiWriting(user.planFeatures) ? (
             <StatTile
               icon={<Sparkles size={14} />}
-              label="AI"
-              labelSubtitle={aiCreditsUnlimited ? "Max · unlimited" : "Monthly credits"}
-              value={aiCreditsUnlimited ? `${aiCreditsUsed} / ∞` : `${aiCreditsRemaining} / ${aiCreditsLimit}`}
+              label="Credits"
+              value={formatAiCreditsBalance(aiCreditsRemaining, aiCreditsLimit)}
               /* Fuel-gauge style: barra começa cheia (100%) e esvazia conforme gasta */
-              pct={aiCreditsUnlimited ? null : aiCreditsLimit ? Math.max(0, 100 - aiCreditsPct) : null}
+              pct={aiCreditsLimit ? Math.max(0, 100 - aiCreditsPct) : null}
               warn={aiCreditsLimit ? (aiCreditsPct >= 95 ? "danger" : aiCreditsPct >= 80 ? "warn" : null) : null}
-              unlimited={aiCreditsUnlimited}
               extraContent={(
                 <div className="mt-1 grid grid-cols-2 gap-3 border-t border-[#eef0f4] pt-2.5">
                   <div className="min-w-0">
@@ -588,7 +586,7 @@ export default function Home() {
                   </div>
                   <div className="min-w-0">
                     <div className="truncate text-[9px] font-bold text-[#98a2b3]">Manager chat</div>
-                    <div className="mt-0.5 truncate text-[10px] font-extrabold text-[#514477]">{aiCreditsUnlimited ? "Available" : "Max plan"}</div>
+                    <div className="mt-0.5 truncate text-[10px] font-extrabold text-[#514477]">Max plan</div>
                   </div>
                 </div>
               )}

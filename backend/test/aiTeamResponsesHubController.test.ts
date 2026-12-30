@@ -11,6 +11,7 @@ import { AiTeamSettings } from "../src/models/aiTeamSettings.js"
 import { Message } from "../src/models/message.js"
 import { TalentRelationship } from "../src/models/talentRelationship.js"
 import { User } from "../src/models/user.js"
+import { AiCreditEvent } from "../src/models/aiCreditEvent.js"
 
 const userId = "507f1f77bcf86cd799439211"
 const chatId = "507f1f77bcf86cd799439212"
@@ -46,6 +47,11 @@ test("controller → Responses Hub → account handler persists one real handler
     settings: AiTeamSettings.findOneAndUpdate,
     userFind: User.findById,
     userUpdate: User.findOneAndUpdate,
+    userFindOne: User.findOne,
+    userUpdateOne: User.updateOne,
+    creditCreate: AiCreditEvent.create,
+    creditFindById: AiCreditEvent.findById,
+    creditUpdateOne: AiCreditEvent.updateOne,
     memoryFind: AiCreatorMemory.find,
     chatFind: AiTeamConversation.findOne,
     executionFind: AiTeamExecution.findOne,
@@ -71,6 +77,7 @@ test("controller → Responses Hub → account handler persists one real handler
   let apiCalls = 0
   let hubCalls = 0
   let failProvider = false
+  const creditEvents = new Map<string, any>()
 
   try {
     ;(AiTeamPlatformControl as any).findOneAndUpdate = () => ({ lean: async () => ({ managerChatEnabled: true }) })
@@ -80,6 +87,19 @@ test("controller → Responses Hub → account handler persists one real handler
     }) })
     ;(User as any).findById = () => ({ select() { return this }, lean: async () => user })
     ;(User as any).findOneAndUpdate = () => ({ select() { return this }, lean: async () => ({ ...user, aiCreditsUsage: { monthKey: "test", used: 1, charged: 0 } }) })
+    ;(User as any).findOne = () => ({ select() { return this }, lean: async () => user })
+    ;(User as any).updateOne = async () => ({ modifiedCount: 1 })
+    ;(AiCreditEvent as any).create = async (doc: any) => {
+      const event = { ...doc, _id: new mongoose.Types.ObjectId(), status: doc.status || "pending" }
+      creditEvents.set(String(event._id), event)
+      return event
+    }
+    ;(AiCreditEvent as any).findById = (id: any) => ({ lean: async () => creditEvents.get(String(id)) || null })
+    ;(AiCreditEvent as any).updateOne = async (filter: any, update: any) => {
+      const event = creditEvents.get(String(filter._id))
+      if (event && update?.$set) Object.assign(event, update.$set)
+      return { modifiedCount: event ? 1 : 0 }
+    }
     ;(TalentRelationship as any).aggregate = async () => []
     ;(Message as any).aggregate = async () => []
     ;(Message as any).countDocuments = async () => 0
@@ -227,6 +247,11 @@ test("controller → Responses Hub → account handler persists one real handler
     ;(AiTeamSettings as any).findOneAndUpdate = originals.settings
     ;(User as any).findById = originals.userFind
     ;(User as any).findOneAndUpdate = originals.userUpdate
+    ;(User as any).findOne = originals.userFindOne
+    ;(User as any).updateOne = originals.userUpdateOne
+    ;(AiCreditEvent as any).create = originals.creditCreate
+    ;(AiCreditEvent as any).findById = originals.creditFindById
+    ;(AiCreditEvent as any).updateOne = originals.creditUpdateOne
     ;(AiCreatorMemory as any).find = originals.memoryFind
     ;(AiTeamConversation as any).findOne = originals.chatFind
     ;(AiTeamExecution as any).findOne = originals.executionFind

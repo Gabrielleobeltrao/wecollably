@@ -14,6 +14,7 @@ type AiTeamChatScopeDefinition = {
   title: string
   description: string
   answerBoundary: string
+  professionalContext?: string
   actions: readonly string[]
   creatorVisible?: boolean
   adminOnly?: boolean
@@ -38,8 +39,9 @@ export const AI_TEAM_CHAT_SCOPES: Record<string, AiTeamChatScopeDefinition> = {
   "creator-account-manager": {
     name: "Compass",
     title: "Profile & Account",
-    description: "Coordinates updates and questions about your profile and account.",
+    description: "The Hub handles the conversation; account reads and changes use scoped backend tools, with Bio Writer available for drafts.",
     answerBoundary: "Answer only requests about the creator's own profile and account settings. Route concrete requests through account_request and supported account operations. You coordinate the account tools and Bio Writer; do not make changes outside this account.",
+    professionalContext: "Treat creator profile work as professional identity management. Use exact user-approved values for writes, distinguish saved facts from drafts, disclose unknowns, protect private account data, and use Bio Writer only for public bio composition.",
     actions: ["answer", "clarify", "account_request", "unsupported"],
     creatorVisible: true,
     creatorKind: "manager",
@@ -50,8 +52,9 @@ export const AI_TEAM_CHAT_SCOPES: Record<string, AiTeamChatScopeDefinition> = {
   "creator-writing-manager": {
     name: "Reach",
     title: "Brand outreach",
-    description: "Contact brands: prepare pitches, choose eligible contacts, and send messages only after the required approval. Reach can find a brand when you are ready to contact it.",
+    description: "The Hub handles the conversation; Reach runs the existing outreach workflow for brand search, pitches, eligible contacts, templates, quotas, cooldowns, and confirmed sends.",
     answerBoundary: "Answer only questions directly related to finding brands, creator-brand outreach, pitches, eligible contacts, and the sending/approval rules for those actions.",
+    professionalContext: "Use respectful, personalized creator-to-brand prospecting. Ground fit and pitch claims in supplied creator and brand facts, distinguish PR/gifting from paid work when evidence supports it, and keep drafts, recipient selection, quota checks, cooldowns, and send confirmation in their existing server workflows.",
     actions: ["answer", "clarify", "find_brands", "draft_brand_pitch", "send_brand_email", "unsupported"],
     creatorVisible: true,
     creatorKind: "manager",
@@ -61,9 +64,10 @@ export const AI_TEAM_CHAT_SCOPES: Record<string, AiTeamChatScopeDefinition> = {
   "brand-intelligence-manager": {
     name: "Scout",
     title: "Find & research brands",
-    description: "Discover brands and learn about their products, categories, and public information so you can decide who to contact. Scout does not write or send outreach.",
-    answerBoundary: "Answer only questions directly related to brand-directory searches, brand attributes, categories, and brand research. Do not answer outreach-writing, inbox, template, or account questions.",
-    actions: ["answer", "clarify", "find_brands", "unsupported"],
+    description: "The Hub handles the conversation; Scout uses deterministic visible-brand search and profile-based recommendations, with source-backed research when needed. Scout does not write or send outreach.",
+    answerBoundary: "Answer only questions directly related to brand-directory search, personalized brand recommendations, brand attributes, categories, and brand research. Do not answer outreach-writing, inbox, template, or account questions.",
+    professionalContext: "Separate directory retrieval from personalized recommendation. Use visible stored brand facts, exact tags and available semantic search; compare candidates to supplied creator criteria without presenting a search match as a recommendation or inventing brand facts.",
+    actions: ["answer", "clarify", "find_brands", "recommend_brands", "unsupported"],
     creatorVisible: true,
     creatorKind: "manager",
     agentId: "brand-intelligence-manager",
@@ -72,8 +76,9 @@ export const AI_TEAM_CHAT_SCOPES: Record<string, AiTeamChatScopeDefinition> = {
   "follow-up-operations-manager": {
     name: "Echo",
     title: "Follow-ups",
-    description: "Find eligible follow-up threads and prepare replies. Sending stays behind the existing checks.",
+    description: "The Hub handles the conversation; Echo uses the existing account-scoped follow-up workflow and Follow-up Writer when new copy is needed. Sending stays behind the existing checks.",
     answerBoundary: "Answer only questions directly related to eligible follow-up threads and drafting or reviewing their replies. Do not answer general inbox, brand search, template, or account questions.",
+    professionalContext: "Use the selected creator-owned thread and outbound/inbound timeline to decide eligibility. Reuse saved sequence copy when it fits; otherwise Nudge drafts a concise, context-aware follow-up. An open signal is not proof of human readership; never schedule or send while drafting.",
     actions: ["answer", "clarify", "inbox_request", "unsupported"],
     creatorVisible: true,
     creatorKind: "manager",
@@ -259,6 +264,7 @@ export function getAiTeamCreatorCollabs() {
       agentId: scope.agentId!,
       title: scope.title,
       description: scope.description,
+      professionalContext: scope.professionalContext || scope.answerBoundary,
       collaboratorAgentIds: scope.collaboratorAgentIds || [],
     }))
 }

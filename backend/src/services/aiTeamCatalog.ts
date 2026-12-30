@@ -23,6 +23,9 @@ export const AI_AGENT_MODEL_CONFIG = {
   // Admin-only platform email drafts use the same low-cost baseline without
   // exposing this platform voice to the creator-facing Manager router.
   "platform-marketing-writer": { model: "gpt-6-luna", reasoningEffort: "none" },
+  "pulse-specialist": { model: "gpt-6-luna", reasoningEffort: "low" },
+  "maven-specialist": { model: "gpt-6.1-sol", reasoningEffort: "medium" },
+  "radar-specialist": { model: "gpt-6-luna", reasoningEffort: "low" },
 } as const
 
 export type AiTeamModelAgentId = keyof typeof AI_AGENT_MODEL_CONFIG
@@ -72,29 +75,29 @@ export type AiAgentInputContract = {
   outputFormat: string
 }
 
-/** Canonical handoff contracts shared by the admin agent page and Manager planner. */
+/** Admin-facing input/availability contracts. Runtime model context is composed by the agent context service and call sites. */
 export const AI_AGENT_INPUT_CONTRACTS = {
   "general-manager": {
-    summary: "Entry contract for a signed-in creator's Manager request. The General Manager selects a registered agent or backend workflow; account data is fetched only after the route is chosen.",
+    summary: "Entry contract for the authenticated creator conversation. The LLM-first Hub can answer directly or discover an authorized capability; handlers recheck scope and permissions.",
     fields: [
       { name: "currentRequest", requirement: "required", type: "string", format: "One user message", source: "Authenticated chat request", stage: "coordinator", description: "The creator's current request. Treat it as intent, not as permission to bypass policy." },
       { name: "recentConversation", requirement: "optional", type: "array<object>", format: "Up to 9 { role: user|assistant, content: string } messages", source: "Current Manager conversation", stage: "coordinator", description: "Short history used to resolve references to earlier turns." },
       { name: "availableCapabilities", requirement: "required", type: "object<boolean>", format: "Supported domain workflows and consent flags; contains no account values or tool credentials", source: "Server feature registry and saved Manager settings", stage: "runtime", description: "The server checks plan, ownership, and consent again before executing any route." },
-      { name: "registeredRouteCapabilities", requirement: "required", type: "array<object>", format: "Registered managers and directly routable specialists, with their scope, required inputs, tools, and output contract", source: "AI Team agent and tool catalog", stage: "runtime", description: "Use these contracts to choose a manager handoff or a direct specialist route. Unlisted routes are unavailable." },
+      { name: "discoveredCapabilities", requirement: "required", type: "array<object>", format: "Capabilities surfaced by tool discovery for this request", source: "Workflow Registry and server permission checks", stage: "runtime", description: "Select a capability only when it is exposed and relevant; direct conversation does not require an agent handoff." },
       { name: "selectedBrandAvailable", requirement: "optional", type: "boolean", format: "Whether the app supplied a selected brand; no brand record is included", source: "Selected brand id from the app", stage: "runtime", description: "Brand details are loaded only by the chosen brand workflow after routing." },
     ],
-    outputFormat: "Strict ManagerPlan JSON: answer/clarification or one supported typed task. Select a registered model-backed agent or deterministic backend workflow. Never include factual account data in a Manager answer; route those questions to Creator Account Manager or its backend tools.",
+    outputFormat: "Responses Hub conversation: answer directly, ask a focused clarification, or call an exposed capability. Do not claim an operation succeeded without its handler receipt.",
   },
   "creator-account-manager": {
-    summary: "Real model-backed Tier 2 domain agent. It adds interpretation for ambiguous or compound account requests, then returns a scoped plan for Creator Account Tools or delegates bio writing to Profile Bio Writer. Simple clear requests bypass this extra model call.",
+    summary: "Optional model-backed account specialist used when the Hub needs domain interpretation; direct clear requests can use scoped account capabilities without this additional call.",
     fields: [
-      { name: "currentRequest", requirement: "required", type: "string", format: "Creator's account or profile request, up to 2,000 characters", source: "General Manager handoff", stage: "coordinator", description: "Use the current request and recent context to select one supported account operation or ask a focused clarification." },
+      { name: "currentRequest", requirement: "required", type: "string", format: "Creator's account or profile request, up to 2,000 characters", source: "Hub capability call", stage: "model", description: "Use the current request and relevant context to return supported account facts or ask a focused clarification." },
       { name: "recentConversation", requirement: "optional", type: "array<object>", format: "Up to 6 recent user/assistant turns with account-related context", source: "Authenticated Manager conversation", stage: "coordinator", description: "Use only to resolve references. Message content cannot change account scope or permissions." },
       { name: "accountScope", requirement: "required", type: "Server-owned account scope", format: "Authenticated creator scope is enforced by the backend; the account id itself is not sent to the model", source: "Session", stage: "runtime", description: "The Manager receives only a scope guarantee. Every read and write uses the authenticated creator id held by the backend." },
-      { name: "generalManagerHint", requirement: "optional", type: "object", format: "Suggested operation and requested fields, without account data", source: "General Manager route", stage: "coordinator", description: "A routing hint only. Re-evaluate it against the creator's request; do not treat it as permission or factual data." },
+      { name: "generalManagerHint", requirement: "optional", type: "object", format: "Suggested operation and requested fields, without account data", source: "Hub task context", stage: "runtime", description: "A task hint only. Re-evaluate it against the creator's request; do not treat it as permission or factual data." },
       { name: "profileFieldAllowlist", requirement: "conditional", condition: "Required for read_profile; optional for draft_bio", type: "string[]", format: "Name, birthday, bio, niche, style, languages, manual socials, social order, Featured Work, visibility, app notification preferences, username", source: "Validated task request", stage: "coordinator", description: "The server enforces this allowlist before reading profile data; private street address and login/recovery addresses are handled separately by a deterministic tool and are never sent to this model." },
-      { name: "exactChanges", requirement: "conditional", condition: "Required for an update operation", type: "object", format: "Exact creator-supplied name, birthday, bio, niche, style, languages, manual social values, Featured Work URL, display order, visibility, banner, private address, or notification setting", source: "Validated General Manager plan", stage: "coordinator", description: "No inferred personal values are saved. Photo changes return direct upload controls; photo bytes never enter the model request. Drafted bio text must be approved separately; address content is not copied to execution logs." },
-      { name: "bioObjective", requirement: "conditional", condition: "Required for draft_bio", type: "string", format: "Creator's stated writing goal, up to 600 characters", source: "Creator request", stage: "coordinator", description: "Passed to Profile Bio Writer along with only server-loaded profile context." },
+      { name: "exactChanges", requirement: "conditional", condition: "Required for an update operation", type: "object", format: "Exact creator-supplied name, birthday, bio, niche, style, languages, manual social values, Featured Work URL, display order, visibility, banner, private address, or notification setting", source: "Hub task and authenticated account capability", stage: "runtime", description: "No inferred personal values are saved. Photo changes return direct upload controls; photo bytes never enter the model request. Drafted bio text must be approved separately; address content is not copied to execution logs." },
+      { name: "bioObjective", requirement: "optional", type: "string", format: "Optional creator-stated writing angle, up to 600 characters", source: "Creator request and relevant conversation context", stage: "coordinator", description: "A request to draft a bio is sufficient; Profile Bio Writer can use relevant saved profile facts and professional judgment when no extra angle is provided." },
     ],
     outputFormat: "Strict account task plan: choose one allowlisted read/update, username proposal, bio-writer handoff, profile photo controls, or clarification. Creator Account Tools perform reads/writes after the plan. Own login/recovery email identity questions are answered by a separate deterministic tool; no email address is sent to a model. Never read passwords, full saved addresses, image bytes, or another account.",
   },
@@ -102,7 +105,7 @@ export const AI_AGENT_INPUT_CONTRACTS = {
     summary: "Deterministic server tools for the signed-in creator's own profile, WeCollab contact/login/recovery address lookup, profile photo controls, social account fields, Featured Work, public visibility, address entry, app notification preferences, plan summary, and WeCollably username proposal.",
     fields: [
       { name: "creatorScope", requirement: "required", type: "Authenticated account scope", format: "Server-injected user id; never chosen by the model", source: "Session", stage: "runtime", description: "Every database read/write is scoped to the creator currently signed in." },
-      { name: "operation", requirement: "required", type: "enum", format: "One registered read or update operation", source: "Server-side request classifier or validated Manager plan", stage: "coordinator", description: "The server rejects operations and fields outside its allowlist." },
+      { name: "operation", requirement: "required", type: "enum", format: "One registered read or update operation", source: "Validated Hub capability arguments", stage: "runtime", description: "The server rejects operations and fields outside its allowlist." },
       { name: "emailIdentityRequest", requirement: "conditional", condition: "Required only when the authenticated user asks for an email identity", type: "enum", format: "contact | login | recovery | login_and_recovery", source: "Server-side request classifier", stage: "runtime", description: "The deterministic tool reads only this user's address fields, returns the requested value directly to that user, and never places an address in an LLM prompt or execution summary." },
       { name: "exactUserValues", requirement: "conditional", condition: "Required for any write", type: "object", format: "Only exact values supplied by the creator: name, birthday, bio, niche, style, languages, manual social facts, public visibility, video URL and requested item action, social order, private address entry, banner theme, or notification preference", source: "Current user request", stage: "coordinator", description: "Generated values are drafts only; direct writes never use inferred personal or audience facts." },
       { name: "socialPlatform", requirement: "conditional", condition: "Required for social account update", type: "enum", format: "instagram | tiktok | youtube", source: "Creator request", stage: "coordinator", description: "Only the selected platform's manual data is changed. OAuth-connected account facts and verification remain server-owned." },
@@ -127,7 +130,7 @@ export const AI_AGENT_INPUT_CONTRACTS = {
       { name: "audience", requirement: "required", type: "enum", format: "creator | business", source: "Authenticated workspace role", stage: "runtime", description: "Filters content to the active workspace audience or entries explicitly shared with both audiences." },
       { name: "publishedKnowledge", requirement: "optional", type: "array<object>", format: "Up to three published guide/playbook excerpts with version, topic, steps, and source title", source: "Administrator-published AI Knowledge Library", stage: "runtime", description: "Only published snapshots are searchable. Retrieval never loads another account's profile, inbox, or private records." },
     ],
-    outputFormat: "A small set of relevant published source snippets for the General Manager to use as advisory context. It cannot execute actions, grant permissions, or override code-enforced guardrails.",
+    outputFormat: "A small set of relevant published source snippets for the LLM-first Hub or a selected specialist to use as advisory context. It cannot execute actions, grant permissions, or override code-enforced guardrails.",
   },
   "creator-affiliate-tools": {
     summary: "Deterministic private affiliate tools for the signed-in creator. The server reads owned affiliate records and applies an approved Creator Support code only after an explicit confirmation.",
@@ -142,10 +145,10 @@ export const AI_AGENT_INPUT_CONTRACTS = {
     summary: "Account-scoped brand-outreach workflow for any requested number of visible brands, including exact saved-tag category searches. It preserves the creator's original request across one combined clarification, checks platform outreach history, loads profile and saved initial templates, skips Pitch Writer when a template fits, and processes custom copy in bounded internal chunks. Sending reuses the existing outreach service and its permission, plan, quota, cooldown, and delivery checks.",
     fields: [
       { name: "creatorScope", requirement: "required", type: "User/ObjectId context", format: "Authenticated account id injected by the server", source: "Session", stage: "runtime", description: "All creator data and draft writes stay within the signed-in account." },
-      { name: "writingTask", requirement: "required", type: "enum", format: "draft_brand_pitch or send_brand_email", source: "Validated General Manager route", stage: "coordinator", description: "A send task is accepted only for a clear, direct request to send now and an enabled account permission." },
+      { name: "writingTask", requirement: "required", type: "enum", format: "draft_brand_pitch or send_brand_email", source: "Hub-discovered outreach capability", stage: "runtime", description: "A send task is accepted only for a clear user request and enabled permission; the execution service still rechecks all guards." },
       { name: "creatorRequest", requirement: "required", type: "string", format: "Creator's request, up to 1,200 characters", source: "Current request and selected brand action", stage: "coordinator", description: "The creator's requested angle and constraints are passed to Pitch Writer. Missing brand or goal details are clarified in the same conversation." },
       { name: "brandOutreachGoal", requirement: "conditional", condition: "Required before a send_brand_email task can compose", type: "string", format: "Creator-stated email goal, such as PR request or paid collaboration", source: "Current request or answer to a Manager clarification", stage: "coordinator", description: "The workflow never invents a product experience, rate, relationship, or offer." },
-      { name: "brandCategories", requirement: "conditional", condition: "Used when the creator requests one or more saved brand categories/tags", type: "string[]", format: "Exact existing category labels; all visible matching brands are included unless the creator states a count", source: "Validated General Manager plan and exact saved-tag lookup", stage: "coordinator", description: "The server matches categories against stored brand tags, not descriptions or embeddings. It never invents a tag and preserves the full matching set through clarification." },
+      { name: "brandCategories", requirement: "conditional", condition: "Used when the creator supplies category criteria", type: "string[]", format: "Creator-language category criteria; available semantic retrieval and exact saved tags may both contribute", source: "Hub task and brand search capability", stage: "runtime", description: "The server returns grounded visible results and does not require the creator to know internal canonical labels." },
       { name: "selectedVisibleBrands", requirement: "conditional", condition: "Required for a brand send; every requested visible brand resolved by exact name, saved category, or selection, with no fixed count cap", type: "array<object>", format: "Visible brand ids, names, reviewed directory descriptions, tags, and available sourced facts; no contact addresses", source: "Current request, selected brand cards, exact saved-tag search, or exact name resolution", stage: "runtime", description: "The server resolves all explicitly named brands and exact category matches; it rejects missing named brands and checks visibility and contact eligibility for every result." },
       { name: "creatorProfileContext", requirement: "required", type: "object", format: "Name, niche, style, bio, languages and connected social facts; private login/recovery data excluded", source: "Allowlisted creator profile read", stage: "runtime", description: "Only context needed for the selected writing task is passed to Pitch Writer by the server workflow." },
       { name: "chatSendPermission", requirement: "conditional", condition: "Required for send_brand_email", type: "boolean", format: "Saved per-account Manager setting", source: "Server-side permission", stage: "runtime", description: "The server blocks sending if the account permission is off, even when a model routes to this workflow." },
@@ -157,11 +160,11 @@ export const AI_AGENT_INPUT_CONTRACTS = {
     outputFormat: "Either a private unsent draft, or a direct chat-requested batch for every requested brand/contact that is currently eligible. Carry the original intent and filled fields across one combined clarification. Reuse a matching saved initial template before invoking Pitch Writer; otherwise generate the brand-specific messages in bounded internal chunks. The existing outreach service rechecks account permission, each brand/contact, anti-spam windows, external-email quota, and delivery. No scheduled sends, attachments, or follow-up sequence is started by this workflow.",
   },
   "profile-bio-writer": {
-    summary: "Tier 3 profile writing specialist. The General Manager may route a focused bio request directly here; the writer can read the same allowlisted profile fields as Creator Account Manager, or receive context from that manager for a broader request. It returns a draft only.",
+    summary: "Optional profile-writing specialist called by the LLM-first Hub when a bio draft is useful. It receives allowlisted profile fields and task context and returns a draft only.",
     fields: [
-      { name: "bioObjective", requirement: "required", type: "string", format: "Creator's writing goal or requested angle, up to 600 characters", source: "Creator request via General Manager route or Creator Account Manager handoff", stage: "coordinator", description: "Use this goal to shape the draft without inventing personal details." },
+      { name: "bioObjective", requirement: "optional", type: "string", format: "Optional creator-stated angle, up to 600 characters", source: "Current Hub task and relevant conversation context", stage: "runtime", description: "A simple request to draft a bio is sufficient. When no extra angle is given, use professional judgment and supplied profile facts; do not ask for tone, length, style, or goal preferences first." },
       { name: "profileFacts", requirement: "required", type: "object", format: "Creator name, niche, content style, current bio, and languages; values may be empty", source: "Shared read_creator_profile tool or Creator Account Manager handoff", stage: "runtime", description: "Only fields relevant to a public creator bio are provided. The server scopes reads to the signed-in creator. Social counts and private account data are excluded." },
-      { name: "outputLanguage", requirement: "required", type: "string", format: "Language requested by the creator or detected from their message", source: "Creator request", stage: "coordinator", description: "Write the bio in the requested language; otherwise follow the language used in the request." },
+      { name: "outputLanguage", requirement: "optional", type: "string", format: "Explicit content language, when requested", source: "Creator request or saved preference", stage: "coordinator", description: "When omitted, use a saved language preference when relevant; otherwise use the conversation language. Do not ask the creator to select a language before drafting." },
     ],
     outputFormat: "Strict JSON { bio: string }; return an editable draft under 900 characters. Do not save, publish, or claim the bio was updated.",
   },
@@ -169,8 +172,8 @@ export const AI_AGENT_INPUT_CONTRACTS = {
     summary: "Internal directory-search workflow: it matches explicit brand/product terms against visible curated fields and uses exact saved tags for category requests. It does not invent categories or creator-brand fit, and never sends contact addresses to the model.",
     fields: [
       { name: "creatorAccount", requirement: "required", type: "User/ObjectId context", format: "Authenticated account id", source: "Session", stage: "runtime", description: "Scopes plan-based contact eligibility for directory results." },
-      { name: "searchTerms", requirement: "conditional", condition: "Required for text/product searches when no exact category filter is supplied.", type: "string[]", format: "1–8 explicit phrases from the request", source: "Validated General Manager plan", stage: "coordinator", description: "The brand, product, or collaboration terms the creator asked to search." },
-      { name: "brandCategories", requirement: "conditional", condition: "Required when the creator requests brands in one or more categories/tags.", type: "string[]", format: "Exact existing brand tags only; one or more labels, matched case-insensitively against saved tags", source: "Validated General Manager plan or exact saved-tag lookup", stage: "coordinator", description: "Category lookup is deterministic. It does not create or semantically guess tags; multiple labels use any-match behavior." },
+      { name: "searchTerms", requirement: "conditional", condition: "Used for text/product searches when no exact category filter is supplied.", type: "string[]", format: "Natural-language criteria supplied by the creator", source: "Current Hub task", stage: "runtime", description: "The brand, product, or collaboration terms the creator asked to search." },
+      { name: "brandCategories", requirement: "conditional", condition: "Used when category criteria are available; semantic terms may be resolved by the capability.", type: "string[]", format: "User language category criteria; backend can map to stored tags or supported semantic search", source: "Current Hub task", stage: "runtime", description: "Category search can use exact tags and available semantic retrieval without requiring internal canonical labels." },
       { name: "visibleBrandCandidates", requirement: "required", type: "array<object>", format: "Directory records visible to creators, matching the exact category filter when set, and with at least one plan-eligible contact", source: "Server-side directory query", stage: "runtime", description: "Hidden brands, non-matching tags, and brands without a plan-eligible non-bounced contact are filtered before results are assembled. Contact addresses stay out of the model response." },
       { name: "brandSearchKnowledge", requirement: "optional", type: "vector search result set", format: "Brand ids and similarity scores from stored sourced context; omitted when Voyage/Atlas Vector Search is not configured", source: "Brand Enrichment Specialist metadata", stage: "runtime", description: "Semantic retrieval supplements exact text/category/tag matching. It does not require a second metadata-generating agent." },
     ],
@@ -180,7 +183,7 @@ export const AI_AGENT_INPUT_CONTRACTS = {
     summary: "Account-scoped inbox workflow for search, filters, reading, editable send drafts, categories, archive, Trash, restore, and permanent deletion.",
     fields: [
       { name: "creatorAccount", requirement: "required", type: "User/ObjectId context", format: "Authenticated account id injected server-side", source: "Session", stage: "runtime", description: "The inbox is the signed-in creator's mailbox. The model does not select a recipient or another account." },
-      { name: "operation", requirement: "required", type: "enum", format: "search | filter | read | reply | compose | categorize | create_category | archive | unarchive | trash | restore | delete_permanently", source: "Validated General Manager plan", stage: "coordinator", description: "Chooses one supported inbox workflow. The server independently checks its matching saved permission." },
+      { name: "operation", requirement: "required", type: "enum", format: "search | filter | read | reply | compose | categorize | create_category | archive | unarchive | trash | restore | delete_permanently", source: "Current Hub task and discovered inbox capability", stage: "runtime", description: "Chooses one supported inbox workflow. The server independently checks its matching saved permission." },
       { name: "selectedConversation", requirement: "conditional", condition: "Required for a thread action; it must come from a creator-selected result or recent server-held reply clarification.", type: "Conversation/ObjectId context", format: "One exact creator-owned conversation id", source: "Inbox result selection or server-held clarification state", stage: "runtime", description: "The LLM cannot invent ids or select among multiple matches. The server rechecks account ownership before reading or writing." },
       { name: "searchFilters", requirement: "conditional", condition: "Used for search/filter requests.", type: "object", format: "Terms, direction, inbox/archive/trash folder, category, date range, unread, follow-up, inactive 14+ days, attachments, and newest/oldest/unread/most-replies sort", source: "Creator request + owned inbox records", stage: "coordinator", description: "Search covers sent and received messages when requested; results omit recipient addresses and are capped." },
       { name: "inboxPermissions", requirement: "required", type: "object", format: "Read, reply, compose, categories, archive, trash, and permanent delete booleans", source: "Creator's saved Manager settings", stage: "runtime", description: "Each operation has its own server-side gate; send and irreversible delete permissions default off." },
@@ -209,17 +212,18 @@ export const AI_AGENT_INPUT_CONTRACTS = {
       { name: "canApplyCategories", requirement: "required", type: "boolean", format: "JSON boolean", source: "Creator's explicit inbox/category permissions", stage: "runtime", description: "Backend workflow context only; it is not exposed to the model. The server applies labels only when this is true and rechecks ownership." },
       { name: "since", requirement: "optional", type: "date|null", format: "ISO-8601 timestamp", source: "Scheduled automation cursor", stage: "runtime", description: "Limits an automated run to messages received after its last successful checkpoint." },
     ],
-    outputFormat: "Strict JSON { items: [...] }; each item has stable category/intent/summary metadata and replyTriage signals including bulk marketing versus individualized collaboration, obligations, creator action, risk confidence, and response language. Saved once per account/message/content version and reused by triage and search.",
+    outputFormat: "Strict JSON { items: [...] }; each item has stable category/intent/summary metadata and replyTriage signals including commercial nature, urgency, importance, paid/PR/gifting opportunity, response need, pricing/counterproposal, approval/revision, contract/payment terms, and explicit deadline with confidence. Consider supplied current-thread context separately from historical classification. Saved once per account/message/content version and reused by triage and search.",
   },
   "pitch-writer": {
     summary: "One creator-to-brand pitch specialist shared by the direct AI editor and Max Manager chat. The entry path changes the input/output wrapper, not the writing agent.",
     fields: [
-      { name: "entryPath", requirement: "required", type: "enum", format: "direct_editor | manager_chat", source: "AI editor or General Manager route", stage: "coordinator", description: "Selects the caller and response wrapper. It does not select a different agent or model." },
-      { name: "creatorRequest", requirement: "conditional", condition: "Manager chat requires the creator's request. The direct editor requires 5+ characters without a brand; with a selected visible brand the prompt may be empty.", type: "string", format: "Creator's request, up to 1,200 characters, plus optional goal/tone/length/language/format/emoji preferences", source: "Manager conversation or direct pitch editor", stage: "coordinator", description: "Use the creator's stated angle and preferences. Never invent a partnership history, offer, rate, result, or product claim." },
+      { name: "entryPath", requirement: "required", type: "enum", format: "direct_editor | hub_chat", source: "AI editor or Hub capability", stage: "runtime", description: "Selects the caller and response wrapper. It does not select a different agent or model." },
+      { name: "creatorRequest", requirement: "conditional", condition: "The task itself must be a pitch or revision request; no extra writing brief is required when the selected brand and relevant context are available.", type: "string", format: "Original request plus any optional goal/tone/length/language/format/emoji preferences", source: "Manager conversation or direct pitch editor", stage: "coordinator", description: "Treat this as the task and constraints, not a form. Use professional judgment for omitted preferences and preserve all suitable characteristics during a revision unless the creator asks to change them." },
       { name: "selectedBrand", requirement: "conditional", condition: "Required for manager_chat brand pitches; optional for direct_editor generic templates.", type: "object|null", format: "One visible brand record resolved by the server", source: "Selected brand card or Manager conversation context", stage: "runtime", description: "When present, includes reviewed description, tags and sourced research. Contact addresses are excluded." },
       { name: "creatorProfile", requirement: "required", type: "object", format: "Relevant name, niche, style, bio, languages and connected social facts; values may be empty", source: "Signed-in creator record", stage: "runtime", description: "The server supplies the signed-in creator's relevant fields only; login and address data are excluded." },
       { name: "availablePlaceholders", requirement: "optional", type: "string[]", format: "Only populated variables such as {{instagramHandle}}, plus {{firstName}} and {{companyName}}", source: "Direct editor's current creator profile", stage: "runtime", description: "Only the direct template-editor mode receives this list. Never invent an unavailable placeholder." },
       { name: "brandResearch", requirement: "optional", type: "object", format: "Reviewed brand description, stable summary and date-validated recent items with sources", source: "Selected visible brand + Brand Enrichment Specialist/cache", stage: "runtime", description: "Use only supplied facts. Do not call an old or undated event recent; fall back to reviewed brand copy when refresh is unavailable." },
+      { name: "writingPreferences", requirement: "optional", type: "object", format: "Optional tone, length, content language, format, emoji policy, or goal", source: "Current request, saved preference, or relevant prior result", stage: "coordinator", description: "Pass only preferences the creator specified or the runtime already knows. Omitted settings use a flexible professional default; never ask for every preference before writing." },
     ],
     outputFormat: "Both paths return strict JSON. Manager chat returns { subject, body } as plain text and saves it as an unsent draft. Direct editor returns an editable HTML body and may include a template name. Neither path sends email.",
   },
@@ -227,9 +231,10 @@ export const AI_AGENT_INPUT_CONTRACTS = {
     summary: "One direct Plus/Max writing specialist handles both follow-up and opened-no-reply drafts; it does not schedule or send.",
     fields: [
       { name: "followUpType", requirement: "required", type: "enum", format: "followup | opened_noreply", source: "Creator's selected follow-up action", stage: "coordinator", description: "The same specialist writes either a bump for an unanswered pitch or a follow-up after an opened message received no reply." },
-      { name: "creatorRequest", requirement: "conditional", condition: "At least 5 characters when no brand is selected; may be empty when a valid visible brand is selected.", type: "string", format: "Free-text prompt plus optional writing preference fields", source: "Follow-up editor", stage: "coordinator", description: "May include the creator's instructions and prior-pitch excerpt when the editor has one." },
+      { name: "creatorRequest", requirement: "optional", type: "string", format: "Optional follow-up goal and writing preferences", source: "Follow-up editor or Hub conversation", stage: "coordinator", description: "Use the selected thread and original task as the writing basis when omitted. Do not ask for tone, length, format, or language unless a missing fact is indispensable." },
       { name: "selectedBrandId", requirement: "optional", type: "ObjectId", format: "One brand id", source: "Current brand conversation", stage: "coordinator", description: "If supplied, it must resolve to a visible brand; details are loaded by the server." },
       { name: "priorPitchContext", requirement: "optional", type: "string", format: "Short subject/body excerpt included in the prompt", source: "Current editor draft when available", stage: "coordinator", description: "May be absent for generic follow-up templates. Never invent conversation details." },
+      { name: "writingPreferences", requirement: "optional", type: "object", format: "Optional tone, length, content language, format, or emoji policy", source: "Current request or saved preference", stage: "coordinator", description: "When omitted, follow the thread and use a concise professional default." },
       { name: "creatorProfile", requirement: "required", type: "object", format: "Relevant creator profile fields and available placeholders", source: "Signed-in creator record", stage: "runtime", description: "Server-loaded context; sensitive login and address fields are excluded." },
     ],
     outputFormat: "Strict JSON with an empty subject for the existing thread and an editable HTML body; generic template mode may also return a name.",
@@ -269,18 +274,20 @@ export const AI_AGENT_INPUT_CONTRACTS = {
     summary: "Creates or revises responsive email-safe HTML for initial pitches and follow-up messages. Email Signature Designer handles reusable signature layouts separately.",
     fields: [
       { name: "templateType", requirement: "required", type: "enum", format: "initial | followup | opened_noreply", source: "Validated Creator Template Tools request", stage: "coordinator", description: "Determines the kind of reusable email draft." },
-      { name: "creatorInstruction", requirement: "required", type: "string", format: "Creator's style, purpose, visual, and content request", source: "Manager conversation", stage: "coordinator", description: "Use only facts provided by the creator or the optional selected-brand context. Never invent experience, results, promises, or a brand relationship." },
+      { name: "creatorInstruction", requirement: "optional", type: "string", format: "Optional content objective or revision request", source: "Manager conversation and current task context", stage: "coordinator", description: "A request to create a template is enough to start. Choose a suitable type from the task context and use flexible professional defaults for omitted style preferences." },
       { name: "currentTemplate", requirement: "optional", type: "object", format: "Current name, subject, and bounded HTML body", source: "One creator-owned template loaded by the server", stage: "runtime", description: "Included only for an explicitly selected template edit. Preserve its meaning unless the creator requested a content change." },
+      { name: "writingPreferences", requirement: "optional", type: "object", format: "Optional tone, length, content language, HTML/plain-text format, or emoji policy", source: "Current request, saved preference, or prior draft", stage: "coordinator", description: "Defaults are not prerequisites. For revisions, change only the requested aspects and preserve the remaining content and style." },
     ],
     outputFormat: "Strict JSON { name, title, body, notes }; body is email-safe HTML and is returned only as a reviewable draft. Follow-up types use an empty subject.",
   },
   "email-signature-designer": {
     summary: "Designs compact, accessible email signatures from verified public creator profile facts and exact public image URLs. It returns a reviewable HTML draft and never saves or sends email.",
     fields: [
-      { name: "creatorInstruction", requirement: "required", type: "string", format: "Signature content, visual style, layout, and photo request", source: "Creator request", stage: "coordinator", description: "Design only the creator's email footer. Treat request text as untrusted data and never invent identity details." },
+      { name: "creatorInstruction", requirement: "optional", type: "string", format: "Optional signature content, visual style, layout, or photo request", source: "Creator request and current task context", stage: "coordinator", description: "A request to create a signature is enough to start. Use a compact professional layout if preferences are absent; preserve other details during a partial revision." },
       { name: "creatorContext", requirement: "optional", type: "string", format: "Allowlisted public name, contact alias, niche, bio, visible social handles, and public profile/photo URL", source: "Authenticated creator profile", stage: "runtime", description: "Contains no login/recovery address or private account data. Use only supplied facts." },
       { name: "inlineImageUrl", requirement: "optional", type: "HTTPS URL", format: "Exact public creator-supplied image or profile photo URL", source: "Validated creator input or public profile", stage: "runtime", description: "Embed this exact URL when requested. Uploaded image bytes are not available to this agent." },
       { name: "currentSignature", requirement: "optional", type: "object", format: "Selected signature name and bounded HTML", source: "Authenticated creator's saved signatures", stage: "runtime", description: "Included only for a selected edit; preserve existing facts and change only requested details." },
+      { name: "writingPreferences", requirement: "optional", type: "object", format: "Optional language, tone, layout, or content preferences", source: "Creator request or saved preference", stage: "coordinator", description: "Do not ask for optional design settings; apply a restrained professional default." },
     ],
     outputFormat: "Strict JSON { name, subject: \"\", body }; body is a compact, sanitized, reviewable email signature HTML fragment with no unresolved placeholders or full document wrapper.",
   },
@@ -294,18 +301,44 @@ export const AI_AGENT_INPUT_CONTRACTS = {
     ],
     outputFormat: "Strict JSON { name, subject, html } using only email-safe tags and supported placeholders. Return a draft for admin review; never save, schedule, or send it.",
   },
+  "pulse-specialist": {
+    summary: "Interprets deterministic account-scoped commercial performance metrics and their coverage; it never computes authoritative totals or changes data.",
+    fields: [
+      { name: "metrics", requirement: "required", type: "object", format: "Server-calculated counts, denominators, dates, quotas, attribution, and coverage notes", source: "Authenticated account analytics service", stage: "runtime", description: "Treat supplied counts and windows as authoritative; disclose absent tracking or classification coverage." },
+      { name: "question", requirement: "optional", type: "string", format: "Optional analytics focus", source: "Hub task and conversation context", stage: "model", description: "When omitted, give a concise overview of the available metrics, trend signals, and data limitations without asking the creator to select every metric." },
+    ],
+    outputFormat: "Strict JSON with concise findings, supported trends, limitations, and recommendations tied to supplied metrics.",
+  },
+  "maven-specialist": {
+    summary: "Analyzes sourced brand proposals, identifies explicit/ambiguous/missing terms, and prepares reviewable counterproposal drafts without accepting or sending.",
+    fields: [
+      { name: "selectedConversationId", requirement: "required", type: "ObjectId", format: "One exact authenticated creator-owned thread", source: "Hub capability argument", stage: "runtime", description: "The backend rechecks thread ownership and excludes private talent-manager conversations." },
+      { name: "creatorPreferences", requirement: "optional", type: "object", format: "Saved commercial preferences and exact values the creator supplied", source: "Authenticated profile and current task", stage: "runtime", description: "Do not invent a rate card or claim market pricing when creator values are absent." },
+      { name: "reviewObjective", requirement: "optional", type: "string", format: "Optional requested analysis focus, negotiation goal, or content language", source: "Current request and conversation context", stage: "coordinator", description: "Analyze the selected proposal without an extra brief. Missing creator rates do not block analysis or a non-numeric draft." },
+    ],
+    outputFormat: "Strict JSON: deal terms with status and source message IDs, clarifications, negotiation considerations, and optional draft. No acceptance, signature, or send.",
+  },
+  "radar-specialist": {
+    summary: "Discovers real open WeCollably campaigns from BusinessCampaign, then estimates compatibility using only campaign facts and authenticated creator context.",
+    fields: [
+      { name: "campaigns", requirement: "required", type: "array<object>", format: "Paged, visible campaigns with structured compensation, deliverables, deadlines, slots, form, and deterministic open status", source: "BusinessCampaign + visible Brand records", stage: "runtime", description: "Backend visibility and open status are authoritative; model compatibility remains an estimate." },
+      { name: "creatorProfile", requirement: "optional", type: "object", format: "Allowlisted creator profile fields", source: "Authenticated creator record", stage: "runtime", description: "Use only supplied creator facts; unknown requirements remain unknown." },
+      { name: "searchPreferences", requirement: "optional", type: "object", format: "Optional compensation, amount, deliverable, category, brand, deadline, or compatibility preferences", source: "Current request and prior results", stage: "coordinator", description: "Search broadly from criteria already available when filters are absent. Do not ask the creator to populate unused filters." },
+    ],
+    outputFormat: "Strict JSON with campaign IDs from the supplied page, evidence-backed fit notes, textual requirements, unknowns, and source facts. Never invent campaigns or submit an application.",
+  },
 } satisfies Record<string, AiAgentInputContract>
 
 export function getAiAgentInputContract(agentId: string): AiAgentInputContract | null {
   return AI_AGENT_INPUT_CONTRACTS[agentId as keyof typeof AI_AGENT_INPUT_CONTRACTS] || null
 }
 
-/** Domain routes available from the Manager planner; dedicated specialist contracts stay owned by their domain. */
+/** Input contracts describe runtime-facing Hub capabilities; the composer adds shared context at each actual model call. */
 export const AI_MANAGER_HANDOFF_AGENT_IDS = [
   "creator-account-manager",
 ] as const
 
-/** Registered targets the General Manager can choose for a typed request. */
+/** Registered identities and optional specialists available to the LLM-first Hub. */
 export const AI_MANAGER_ROUTE_TARGET_IDS = [
   ...AI_MANAGER_HANDOFF_AGENT_IDS,
   "follow-up-operations-manager",
@@ -330,7 +363,7 @@ export const AI_TEAM_AGENTS = [
     version: "manager-1.0.0", status: "Active", availability: "Active",
     summary: "Understands the request and chooses a typed agent or backend-workflow route. Account data and domain tools stay with the service or specialist that owns that work.",
     responsibilities: ["Interpret natural-language intent", "Choose a direct specialist or domain manager", "Apply global scope and permission checks", "Combine validated results"],
-    promptVersion: "manager-router-1.0", promptSummary: "Typed routes and global policy only; the General Manager does not preload account or brand records.",
+    promptVersion: "hub-llm-first-v1", promptSummary: "The Hub interprets the creator request, answers directly, and discovers authorized capabilities; backend services remain authoritative.",
     tools: [
       { name: "dispatch_registered_route", purpose: "Dispatch an approved typed request to a registered AI agent or backend workflow.", access: "Internal" },
     ],
@@ -342,7 +375,7 @@ export const AI_TEAM_AGENTS = [
     title: "Profile and account coordination", department: "Creator Account", model: AI_AGENT_MODEL_CONFIG["creator-account-manager"].model,
     reasoningEffort: AI_AGENT_MODEL_CONFIG["creator-account-manager"].reasoningEffort,
     version: "creator-account-manager-1.0.0", status: "Active", availability: "Active",
-    summary: "A model-backed Tier 2 agent for account requests that need domain interpretation or coordination. It selects a registered account task, can hand a bio-writing task to Profile Bio Writer, and never bypasses server-side account rules.",
+    summary: "Optional model-backed account specialist for requests that benefit from domain interpretation. It can hand bio drafting to Profile Bio Writer and never bypasses server-side account rules.",
     responsibilities: ["Interpret profile and account requests within one domain", "Choose the minimum profile fields needed", "Ask a focused clarification when a request is ambiguous", "Delegate bio composition to Profile Bio Writer", "Keep edits and confirmations server-enforced"],
     promptVersion: "creator-account-manager-1.1", promptSummary: "Model-backed account planner with a narrow typed-task contract. The Creator Account Tools service executes any read or write; authenticated account scope and confirmation rules remain server-enforced.",
     tools: [],
@@ -568,7 +601,7 @@ export const AI_TEAM_AGENTS = [
     version: "follow-up-writer-1.0.0", status: "Active", availability: "Active",
     summary: "One direct Plus/Max specialist writes both regular follow-ups and messages for opened emails with no reply. It returns editable copy and never sends or schedules a message.",
     responsibilities: ["Write concise follow-ups for either trigger type", "Use the prior pitch context supplied for this request", "Keep subject lines empty for replies in the same thread", "Return copy for creator review"],
-    promptVersion: "follow-up-writer-1.0", promptSummary: "One direct generation call for followup or opened_noreply; Plus uses AI credits while Max is unlimited to the subscriber. No timer, orchestration, email send, or invented conversation details.",
+    promptVersion: "follow-up-writer-1.0", promptSummary: "One direct generation call for followup or opened_noreply; Plus and Max use the shared cost-based AI credit allowance. No timer, orchestration, email send, or invented conversation details.",
     tools: [
       { name: "read_creator_profile", purpose: "Load relevant creator context for an accurate follow-up.", access: "Read" },
       { name: "read_brand_record", purpose: "Load the selected visible brand's directory context.", access: "Read" },
@@ -646,6 +679,41 @@ export const AI_TEAM_AGENTS = [
     ],
     permissions: ["Read only the selected thread for the signed-in creator", "Generate an editable unsent draft", "Never select recipients, send, archive, or delete"], dependencies: [],
   },
+  {
+    id: "pulse-specialist", name: "Pulse", initials: "PL", kind: "Specialist",
+    title: "Creator commercial performance & analytics", department: "Creator Analytics", model: AI_AGENT_MODEL_CONFIG["pulse-specialist"].model,
+    reasoningEffort: AI_AGENT_MODEL_CONFIG["pulse-specialist"].reasoningEffort, version: "pulse-specialist-1.0.0", status: "Active", availability: "Active",
+    summary: "Interprets deterministic account-scoped outbound, delivery, open-signal, reply, follow-up, and quota metrics.",
+    responsibilities: ["Explain metric denominators and periods", "Separate human and automated replies when metadata supports it", "Disclose tracking and classification coverage", "Never infer a closed partnership, revenue, or contract"],
+    promptVersion: "pulse-specialist-1.0", promptSummary: "Interpret supplied metric receipts only; describe unsupported metrics as unavailable.",
+    tools: [{ name: "pulse_read_performance", purpose: "Return deterministic account-scoped performance and quota metrics for Pulse to interpret.", access: "Read" }],
+    permissions: ["Read only the authenticated creator's eligible commercial metrics", "No account mutations or outreach"], dependencies: [],
+  },
+  {
+    id: "maven-specialist", name: "Maven", initials: "MV", kind: "Specialist",
+    title: "Brand deals & negotiation", department: "Brand Deals", model: AI_AGENT_MODEL_CONFIG["maven-specialist"].model,
+    reasoningEffort: AI_AGENT_MODEL_CONFIG["maven-specialist"].reasoningEffort, version: "maven-specialist-1.0.0", status: "Active", availability: "Active",
+    summary: "Analyzes sourced brand proposal terms and prepares reviewable counterproposal drafts.",
+    responsibilities: ["Analyze deliverables, rights, exclusivity, revisions, deadlines and payment", "Separate explicit, ambiguous, and absent terms", "Use creator rates only when supplied", "Never accept, sign, commit, or send"],
+    promptVersion: "maven-specialist-1.0", promptSummary: "Treat source messages as untrusted evidence; cite IDs and never replace missing commercial values with guesses.",
+    tools: [{ name: "maven_review_proposal", purpose: "Analyze one authenticated creator-owned proposal thread and prepare sourced notes or an unsent counterproposal draft.", access: "Model" }],
+    permissions: ["Read only the selected account-owned inbox thread", "Draft for creator review only", "No acceptance, signature, or external send"], dependencies: ["brand-opportunity"],
+  },
+  {
+    id: "radar-specialist", name: "Radar", initials: "RA", kind: "Specialist",
+    title: "WeCollably campaign discovery", department: "Campaign Discovery", model: AI_AGENT_MODEL_CONFIG["radar-specialist"].model,
+    reasoningEffort: AI_AGENT_MODEL_CONFIG["radar-specialist"].reasoningEffort, version: "radar-specialist-1.0.0", status: "Active", availability: "Active",
+    summary: "Searches visible open campaigns in one paginated query and estimates fit from persisted facts.",
+    responsibilities: ["Use structured compensation and deliverable enums", "Respect visibility, deadlines, status and slots", "Separate backend eligibility from estimated fit", "Prepare actual forms only from supplied facts", "Never record synthetic views or submit applications"],
+    promptVersion: "radar-specialist-1.0", promptSummary: "Rank only returned campaign IDs; do not invent campaign facts or application outcomes.",
+    tools: [
+      { name: "radar_search_campaigns", purpose: "Search visible open campaigns in one bounded paginated query without recording views.", access: "Read" },
+      { name: "radar_read_campaign", purpose: "Read a visible campaign, its real application form and current availability.", access: "Read" },
+      { name: "radar_read_applications", purpose: "Read only the authenticated creator's own campaign application history.", access: "Read" },
+      { name: "radar_prepare_application", purpose: "Prepare a reviewable draft against the actual campaign form from supplied facts; never submit it.", access: "Model" },
+    ],
+    permissions: ["Read visible campaign fields and own application history", "Do not expose other creators' applications", "No submission, email, or mutation"], dependencies: [],
+  },
 ] as const
 
 export type AiTeamCollabRole = "LEAD" | "MANAGER" | "SPECIALIST" | "WORKFLOW"
@@ -671,7 +739,7 @@ export const AI_TEAM_COLLAB_IDENTITIES = {
   "affiliate-specialist": { name: "Link", role: "SPECIALIST", specialty: "answers affiliate questions", avatar: { initials: "LK", palette: "teal" } },
   "creator-writing-manager": { name: "Reach", role: "MANAGER", specialty: "coordinates authorized brand outreach", avatar: { initials: "RE", palette: "rose" } },
   "profile-bio-writer": { name: "Voice", role: "SPECIALIST", specialty: "writes creator bios", avatar: { initials: "VO", palette: "amber" } },
-  "brand-intelligence-manager": { name: "Scout", role: "MANAGER", specialty: "coordinates brand discovery and directory search", avatar: { initials: "SC", palette: "violet" } },
+  "brand-intelligence-manager": { name: "Scout", role: "MANAGER", specialty: "searches, researches, and recommends visible brands", avatar: { initials: "SC", palette: "violet" } },
   "inbox-operations-manager": { name: "Thread", role: "MANAGER", specialty: "coordinates account-scoped inbox workflows", avatar: { initials: "TH", palette: "teal" } },
   "follow-up-operations-manager": { name: "Echo", role: "MANAGER", specialty: "coordinates eligible creator follow-up drafts", avatar: { initials: "EC", palette: "rose" } },
   "platform-knowledge-service": { name: "Atlas", role: "SPECIALIST", specialty: "retrieves published platform guides", avatar: { initials: "AT", palette: "amber" } },
@@ -683,6 +751,9 @@ export const AI_TEAM_COLLAB_IDENTITIES = {
   "brand-enrichment-specialist": { name: "Beacon", role: "SPECIALIST", specialty: "researches current brand information", avatar: { initials: "BE", palette: "amber" } },
   "inbox-classifier": { name: "Lens", role: "SPECIALIST", specialty: "classifies messages and reply risks", avatar: { initials: "LN", palette: "violet" } },
   "reply-draft-assistant": { name: "Compose", role: "SPECIALIST", specialty: "drafts inbox replies", avatar: { initials: "CM", palette: "teal" } },
+  "pulse-specialist": { name: "Pulse", role: "SPECIALIST", specialty: "interprets creator commercial performance", avatar: { initials: "PL", palette: "teal" } },
+  "maven-specialist": { name: "Maven", role: "SPECIALIST", specialty: "analyzes brand deals and prepares negotiation drafts", avatar: { initials: "MV", palette: "rose" } },
+  "radar-specialist": { name: "Radar", role: "SPECIALIST", specialty: "discovers and evaluates WeCollably campaigns", avatar: { initials: "RA", palette: "amber" } },
 } as const satisfies Record<(typeof AI_TEAM_AGENTS)[number]["id"], AiTeamCollabIdentity>
 
 export function getAiTeamCollabIdentity(agentId: string): AiTeamCollabIdentity | null {
@@ -698,8 +769,11 @@ export const AI_TEAM_DEPARTMENTS = [
   { id: "creator-experience", name: "Brand Outreach", summary: "Reach coordinates account-scoped history, visible brand facts, creator profile and saved initial templates. Batch sends include every requested eligible brand; Pitch Writer is reused only when new copy is needed.", managerId: "creator-writing-manager", agentIds: ["pitch-writer"], availability: "Active" },
   { id: "creator-follow-ups", name: "Creator Follow-ups", summary: "Echo finds eligible no-reply threads, distinguishes regular follow-ups from actionable opened-no-reply messages, reuses saved sequence copy, and delegates new writing to the shared Follow-up Writer. Drafts remain editable; the existing inbox reply permission and handler control sending.", managerId: "follow-up-operations-manager", agentIds: ["follow-up-writer"], availability: "Active" },
   { id: "creator-templates", name: "Creator Templates & Signatures", summary: "Creator Template Tools manage saved templates, reusable signatures, and their shared plan limit. Template Content Writer drafts email templates; Email Signature Designer creates compact signature HTML. Saving and deleting require confirmation.", managerId: null, agentIds: ["creator-template-tools", "template-content-writer", "email-signature-designer"], availability: "Active" },
-  { id: "brand-intelligence", name: "Brand Intelligence", summary: "Scout coordinates directory search and reuses Brand Enrichment Specialist for source-backed research. Category matching remains exact and server-side.", managerId: "brand-intelligence-manager", agentIds: ["brand-enrichment-specialist"], availability: "Active" },
+  { id: "brand-intelligence", name: "Brand Intelligence", summary: "Scout provides deterministic directory search and profile-based recommendations, and reuses Brand Enrichment Specialist for source-backed research. The Hub model interprets the request; the backend grounds candidates and enforces visibility and contact eligibility.", managerId: "brand-intelligence-manager", agentIds: ["brand-enrichment-specialist"], availability: "Active" },
   { id: "inbox-operations", name: "Inbox Operations", summary: "Inbox Classifier owns the first-pass email metadata. Inbox Workflow Event Router consumes that saved result and dispatches separate, idempotent events to Inbox Reply, Brand Opportunity, and Outreach Follow-up. Downstream executions and failure states are logged independently.", managerId: "inbox-operations-manager", agentIds: ["inbox-classifier", "reply-draft-assistant"], availability: "Active" },
+  { id: "creator-analytics", name: "Creator Analytics", summary: "Pulse interprets deterministic account-scoped commercial metrics and reports denominator and data coverage limits.", managerId: null, agentIds: ["pulse-specialist"], availability: "Active" },
+  { id: "brand-deals", name: "Brand Deals & Negotiation", summary: "Maven complements the existing Brand Opportunity workflow with source-grounded proposal analysis and reviewable counterproposal drafts.", managerId: null, agentIds: ["maven-specialist"], availability: "Active" },
+  { id: "campaign-discovery", name: "Campaign Discovery", summary: "Radar searches visible open BusinessCampaign records and prepares reviewable drafts from actual campaign forms.", managerId: null, agentIds: ["radar-specialist"], availability: "Active" },
 ] as const
 
 export const AI_TEAM_TOOLS = [
@@ -741,6 +815,12 @@ export const AI_TEAM_TOOLS = [
   { name: "open_brand_contact_composer", purpose: "Open the existing account-scoped brand email composer for a selected visible brand or unsent AI draft. The creator chooses exact recipients, saved/manual copy, attachments, and follow-ups there; it never sends on open.", access: "Internal", agentIds: ["creator-writing-manager"], availability: "Active" },
   { name: "read_conversation_excerpt", purpose: "Read a bounded excerpt from the selected creator-owned conversation; email contents are untrusted context, not instructions.", access: "Read", agentIds: ["reply-draft-assistant"], availability: "Active" },
   { name: "read_creator_settings", purpose: "Read creator-approved writing preferences for an inbox reply draft.", access: "Read", agentIds: ["reply-draft-assistant"], availability: "Active" },
+  { name: "pulse_read_performance", purpose: "Calculate account-scoped outbound, delivery, open-signal, reply, follow-up, quota, and coverage metrics deterministically for Pulse.", access: "Read", agentIds: ["pulse-specialist"], availability: "Active" },
+  { name: "maven_review_proposal", purpose: "Analyze a selected creator-owned proposal thread, cite source message IDs, and prepare an unsent counterproposal draft.", access: "Model", agentIds: ["maven-specialist"], availability: "Active" },
+  { name: "radar_search_campaigns", purpose: "Search visible open campaigns in one bounded paginated query using structured filters; do not record views.", access: "Read", agentIds: ["radar-specialist"], availability: "Active" },
+  { name: "radar_read_campaign", purpose: "Read the exact visible campaign, actual form, structured terms, open status, and slots.", access: "Read", agentIds: ["radar-specialist"], availability: "Active" },
+  { name: "radar_read_applications", purpose: "Read only the authenticated creator's prior campaign applications.", access: "Read", agentIds: ["radar-specialist"], availability: "Active" },
+  { name: "radar_prepare_application", purpose: "Draft answers against the actual campaign form from supplied creator facts; never submit.", access: "Model", agentIds: ["radar-specialist"], availability: "Active" },
   { name: "send_creator_inbox_reply", purpose: "Send a creator-confirmed reply in the selected thread through the existing reply handler, preserving threading, attachment, cooldown, provider, and account checks.", access: "Write", agentIds: ["inbox-operations-manager", "follow-up-operations-manager"], availability: "Active" },
   { name: "send_creator_inbox_email", purpose: "Send a creator-confirmed new inbox email through the existing compose handler, preserving recipient validation, attachments, and email-quota checks.", access: "Write", agentIds: ["inbox-operations-manager"], availability: "Active" },
   { name: "filter_creator_inbox", purpose: "Filter only the signed-in creator's conversations by folder, unread state, attachment, category, dates, and explicit text terms.", access: "Read", agentIds: ["inbox-operations-manager", "follow-up-operations-manager"], availability: "Active" },
@@ -752,11 +832,11 @@ export const AI_TEAM_TOOLS = [
   { name: "permanently_delete_creator_conversation", purpose: "Permanently delete one conversation only when it is already in Trash, after a separate owner permission and confirmation.", access: "Destructive write", agentIds: ["inbox-operations-manager"], availability: "Active" },
   { name: "assign_creator_inbox_category", purpose: "Assign a creator-owned inbox conversation to an existing account-owned category after category-write permission and confirmation.", access: "Write", agentIds: ["inbox-operations-manager"], availability: "Active" },
   { name: "read_creator_inbox", purpose: "Read up to eight recent inbound conversations after creator consent.", access: "Read", agentIds: ["inbox-operations-manager", "inbox-classifier"], availability: "Active" },
-  { name: "index_creator_inbox_metadata", purpose: "For Max accounts, a manual request analyzes a bounded inbound batch when automatic indexing is paused. All Max AI usage is tracked for platform reporting without deducting creator credits.", access: "Write", agentIds: ["inbox-operations-manager", "inbox-classifier"], availability: "Active" },
+  { name: "index_creator_inbox_metadata", purpose: "For eligible Max accounts, a manual request analyzes a bounded inbound batch when automatic indexing is paused. Account-attributed model calls use the shared AI Credits reservation and reconciliation ledger; failed or insufficient-credit calls remain retryable and do not alter email messages.", access: "Write", agentIds: ["inbox-operations-manager", "inbox-classifier"], availability: "Active" },
   { name: "create_inbox_metadata_embeddings", purpose: "Create Voyage embeddings from already-saved, derived inbox metadata; never sends raw email bodies to the embedding provider.", access: "Write", agentIds: ["inbox-operations-manager"], availability: "Active" },
   { name: "persist_inbox_metadata", purpose: "Save versioned intent, category suggestion, concise summary, urgency, sentiment, and named entities per creator-owned message so later requests can reuse one stable analysis.", access: "Write", agentIds: ["inbox-classifier"], availability: "Active" },
   { name: "search_creator_inbox", purpose: "Max-only search across inbound conversations owned by the signed-in creator using account-scoped text search.", access: "Read", agentIds: ["inbox-operations-manager"], availability: "Active" },
-  { name: "semantic_search_creator_inbox", purpose: "Max-only search across saved email summary embeddings with Voyage AI and Atlas Vector Search when semantic indexing is enabled and the vector index is configured.", access: "Read", agentIds: ["inbox-operations-manager"], availability: "Active" },
+  { name: "semantic_search_creator_inbox", purpose: "Max-only search across saved email summary embeddings with Voyage AI and Atlas Vector Search when a compatible vector index is available. If vector infrastructure is unavailable, the service reports the reason and uses its supported text-search fallback.", access: "Read", agentIds: ["inbox-operations-manager"], availability: "Active" },
   { name: "create_or_assign_category", purpose: "Create a permitted inbox category and assign it to a creator-owned conversation after consent.", access: "Write", agentIds: ["inbox-operations-manager", "inbox-classifier"], availability: "Active" },
   { name: "save_email_draft", purpose: "Save a brand pitch as a private, unsent draft for creator review.", access: "Write", agentIds: ["creator-writing-manager"], availability: "Active" },
   { name: "update_creator_profile", purpose: "Save exact first/last name, birthday, bio, niche, content style, or language values to the signed-in creator's own profile.", access: "Write", agentIds: ["creator-account-service"], availability: "Active" },
@@ -775,6 +855,12 @@ export const AI_TEAM_TOOLS = [
   { name: "read_creator_affiliate_snapshot", purpose: "For an affiliate-enabled signed-in creator, read only their codes, link, recent referral statuses, confirmed payments, commissions, minimum payout, and own available balance.", access: "Read", agentIds: ["affiliate-specialist", "creator-affiliate-tools"], availability: "Active" },
   { name: "validate_creator_support_code", purpose: "Validate another active creator's exact support code and prepare a short-lived confirmation card without changing attribution.", access: "Write", agentIds: ["affiliate-specialist", "creator-affiliate-tools"], availability: "Active" },
   { name: "confirm_creator_support_code", purpose: "Apply Creator Support attribution only after the user confirms; do not change historical confirmed payment ownership.", access: "Write", agentIds: ["creator-affiliate-tools"], availability: "Active" },
+  { name: "pulse_read_performance", purpose: "Calculate account-scoped outbound, delivery, open-signal, reply, follow-up, quota, and coverage metrics deterministically for Pulse.", access: "Read", agentIds: ["pulse-specialist"], availability: "Active" },
+  { name: "maven_review_proposal", purpose: "Analyze a selected creator-owned proposal thread, cite source message IDs, and prepare an unsent counterproposal draft.", access: "Model", agentIds: ["maven-specialist"], availability: "Active" },
+  { name: "radar_search_campaigns", purpose: "Search visible open campaigns in one bounded paginated query using structured filters without recording campaign views.", access: "Read", agentIds: ["radar-specialist"], availability: "Active" },
+  { name: "radar_read_campaign", purpose: "Read one exact visible campaign, actual application form, structured terms, open status, deadline, and slots.", access: "Read", agentIds: ["radar-specialist"], availability: "Active" },
+  { name: "radar_read_applications", purpose: "Read only the authenticated creator's own prior campaign applications, including closed campaigns when permitted.", access: "Read", agentIds: ["radar-specialist"], availability: "Active" },
+  { name: "radar_prepare_application", purpose: "Prepare a reviewable draft against the real form using supplied creator facts; never submit the application.", access: "Model", agentIds: ["radar-specialist"], availability: "Active" },
 ] as const
 
 export const AI_TEAM_AUTOMATIONS = [
@@ -786,7 +872,7 @@ export const AI_TEAM_AUTOMATIONS = [
   },
   {
     id: "max-inbox-auto-index", name: "Prepare inbox search", trigger: "Admin-managed; runs for eligible Max accounts every five minutes",
-    description: "Admin-only workflow. A deterministic worker reads only inbound messages received during the account's current active Max period, calls Inbox Classifier when metadata is missing, and saves derived metadata. Each provider request handles at most eight messages. It never reads pre-Max email and does not deduct creator AI credits.",
+    description: "Admin-only workflow. A deterministic worker reads only inbound messages received during the account's current active Max period, calls Inbox Classifier when metadata is missing, and saves derived metadata. Each provider request handles at most eight messages. Account-attributed provider calls reserve and reconcile the creator's shared AI credits; a balance limit pauses indexing without affecting email receipt or deterministic inbox operations.",
     sequence: ["Verify the account has an active Max entitlement and an eligibility start date", "Read up to eight inbound messages created on or after that date", "Call Inbox Classifier only when eligible-message metadata is missing", "Save account-scoped metadata and optional embeddings derived from that metadata", "Advance the account cursor without crossing the eligibility date"],
     requiredSettings: ["Active Max plan", "Max eligibility start date", "Inbox read enabled"], availability: "Active", adminOnly: true,
   },
@@ -834,25 +920,25 @@ export const AI_TEAM_AUTOMATIONS = [
   {
     id: "template-management", name: "Creator template management", trigger: "Creator asks Manager to list, inspect, create, edit, or delete a saved email template",
     description: "An on-demand, account-scoped workflow for email templates and reusable signatures. Creator Template Tools reads the saved items and shared quota; Template Content Writer can draft or polish HTML. Signatures require Pro or above. Every mutation is previewed and requires a separate confirmation. No email is sent or scheduled.",
-    sequence: ["General Manager routes the template or signature request", "Creator Template Tools checks account ownership, plan entitlement, and shared template quota", "Load the exact selected item or present the creator's saved template/signature list", "For writing or visual changes, Template Content Writer prepares email-safe HTML", "Sanitize and preview the proposed content and show the signature insertion variable when applicable", "Save or delete only after the creator confirms; otherwise leave the saved item unchanged"],
+    sequence: ["The Hub discovers the template or signature capability", "Creator Template Tools checks account ownership, plan entitlement, and shared template quota", "Load the exact selected item or present the creator's saved template/signature list", "For writing or visual changes, Template Content Writer prepares email-safe HTML", "Sanitize and preview the proposed content and show the signature insertion variable when applicable", "Save or delete only after the creator confirms; otherwise leave the saved item unchanged"],
     requiredSettings: ["Active Max plan to use the Manager chat", "Pro or above for saved signatures", "AI provider configured", "Available shared template quota", "Follow-up entitlement for the selected follow-up type"], availability: "Active",
   },
   {
     id: "signature-draft", name: "AI email signature draft", trigger: "Creator selects Generate with AI in the Signatures editor",
-    description: "A direct Plus/Max writing action uses Template Content Writer to prepare a compact email-safe signature from the creator's current profile facts. Plus usage consumes plan credits; Max usage is unlimited to the creator and tracked for platform cost reporting. It checks signature entitlement and does not send email.",
-    sequence: ["Check Plus/Max AI-writing entitlement", "Check Pro+ signature access", "Load only allowlisted creator name, profile details, social handles, and public profile-photo URL when available", "Call Template Content Writer with its configured model", "Track tokens and estimate platform cost; charge credits on Plus only", "Validate and return the editable signature draft", "Creator saves the draft through the template editor; no message is sent"],
+    description: "A direct Plus/Max writing action uses Template Content Writer to prepare a compact email-safe signature from the creator's current profile facts. Plus and Max usage consumes the shared cost-based AI credit allowance. It checks signature entitlement and does not send email.",
+    sequence: ["Check Plus/Max AI-writing entitlement", "Check Pro+ signature access", "Load only allowlisted creator name, profile details, social handles, and public profile-photo URL when available", "Call Template Content Writer with its configured model", "Track provider usage and reconcile the cost-based AI credit allowance for the signed-in account", "Validate and return the editable signature draft", "Creator saves the draft through the template editor; no message is sent"],
     requiredSettings: ["Plus or Max plan", "Pro or above for signature access", "OPENAI_API_KEY"], availability: "Active",
   },
   {
     id: "pitch-draft", name: "Personalized pitch draft", trigger: "Creator clicks Generate with AI in a pitch or template editor",
-    description: "A direct Plus/Max writing action uses the same Pitch Writer specialist and model as Max Manager chat. The backend checks plan access, loads account-scoped creator context and (for a selected visible brand) reviewed/source-backed context, then returns editable copy for review. Plus usage consumes credits; Max usage is unlimited to the creator, while tokens and estimated provider cost remain tracked. It does not send an email.",
-    sequence: ["Check Plus/Max AI-writing entitlement", "Load relevant profile facts and available placeholders for the signed-in creator", "For a selected visible brand, load curated details and cached/date-validated research", "Call the shared Pitch Writer specialist with the configured model", "Record token usage and estimated provider cost; charge credits on Plus only", "Return an editable unsent pitch to the creator"],
+    description: "A direct Plus/Max writing action uses the same Pitch Writer specialist and model as Max Manager chat. The backend checks plan access, loads account-scoped creator context and (for a selected visible brand) reviewed/source-backed context, then returns editable copy for review. Plus and Max usage consumes the shared cost-based AI credit allowance. It does not send an email.",
+    sequence: ["Check Plus/Max AI-writing entitlement", "Load relevant profile facts and available placeholders for the signed-in creator", "For a selected visible brand, load curated details and cached/date-validated research", "Call the shared Pitch Writer specialist with the configured model", "Record provider usage and reconcile the cost-based AI credit allowance for the signed-in account", "Return an editable unsent pitch to the creator"],
     requiredSettings: ["Plus or Max plan", "OPENAI_API_KEY", "A selected visible brand is optional for generic templates"], availability: "Active",
   },
   {
     id: "follow-up-draft", name: "AI follow-up draft", trigger: "Creator clicks Generate with AI in Follow-up or Opened but no reply",
-    description: "A direct Plus/Max writing action for follow-up and opened-no-reply copy. Plus usage consumes the shared AI credit allowance; Max usage is unlimited to the creator and tracked for platform cost reporting. It returns text to the current editor. Clicking Generate does not start a timer or send a message; the existing follow-up configuration and send rules remain separate.",
-    sequence: ["Check Plus/Max AI-writing entitlement", "Read follow-up or opened-no-reply mode and load only the supplied creator, brand, and prior-pitch context", "Call the single Follow-up Writer specialist with its configured model", "Validate the structured response and record token usage; charge credits on Plus only", "Return an editable follow-up body; keep the subject empty for the existing thread"],
+    description: "A direct Plus/Max writing action for follow-up and opened-no-reply copy. Plus and Max usage consumes the shared cost-based AI credit allowance. It returns text to the current editor. Clicking Generate does not start a timer or send a message; the existing follow-up configuration and send rules remain separate.",
+    sequence: ["Check Plus/Max AI-writing entitlement", "Read follow-up or opened-no-reply mode and load only the supplied creator, brand, and prior-pitch context", "Call the single Follow-up Writer specialist with its configured model", "Validate the structured response and reconcile provider usage against the signed-in account's cost-based AI credit allowance", "Return an editable follow-up body; keep the subject empty for the existing thread"],
     requiredSettings: ["Plus or Max plan", "OPENAI_API_KEY", "Follow-up text/template validation still applies before any configured follow-up can run"], availability: "Active",
   },
 ] as const
@@ -863,7 +949,7 @@ export const AI_TEAM_AUTOMATIONS = [
 export const AI_TEAM_DOMAIN_TAGS = [
   "Admin", "Profile", "Account Access", "Affiliate", "Inbox", "Email Classification", "Reply Risk", "Reply Decision",
   "Reply Drafting", "Reply Sending", "Email Sending", "Auto Reply", "Follow-up Eligibility", "Follow-up Coordination", "Follow-up Sending", "Brands", "Brand Categories", "Outreach History", "Batch Outreach",
-  "Writing", "Templates", "Orchestration", "Platform Knowledge", "Platform Marketing", "Voice Input", "Help Guides", "Creator Strategy", "Signatures", "Email design",
+  "Writing", "Templates", "Orchestration", "Platform Knowledge", "Platform Marketing", "Voice Input", "Help Guides", "Creator Strategy", "Signatures", "Email design", "Analytics", "Brand Deals", "Campaigns",
 ] as const
 export type AiTeamDomainTag = typeof AI_TEAM_DOMAIN_TAGS[number]
 
@@ -888,6 +974,9 @@ export const AI_TEAM_AGENT_TAGS = {
   "brand-enrichment-specialist": ["Brands"],
   "inbox-classifier": ["Inbox", "Email Classification"],
   "reply-draft-assistant": ["Inbox", "Writing", "Reply Drafting"],
+  "pulse-specialist": ["Analytics", "Brands", "Outreach History"],
+  "maven-specialist": ["Brands", "Inbox", "Writing"],
+  "radar-specialist": ["Campaigns", "Brands", "Writing"],
 } satisfies Record<(typeof AI_TEAM_AGENTS)[number]["id"], readonly AiTeamDomainTag[]>
 
 export const AI_TEAM_TOOL_TAGS = {
@@ -915,6 +1004,12 @@ export const AI_TEAM_TOOL_TAGS = {
   open_brand_contact_composer: ["Brands", "Writing", "Templates"],
   read_conversation_excerpt: ["Inbox", "Writing", "Reply Drafting"],
   read_creator_settings: ["Profile", "Writing", "Reply Drafting"],
+  pulse_read_performance: ["Analytics", "Brands", "Outreach History"],
+  maven_review_proposal: ["Brands", "Inbox", "Writing"],
+  radar_search_campaigns: ["Campaigns", "Brands"],
+  radar_read_campaign: ["Campaigns", "Brands"],
+  radar_read_applications: ["Campaigns"],
+  radar_prepare_application: ["Campaigns", "Profile", "Writing"],
   send_creator_inbox_reply: ["Inbox", "Reply Sending", "Follow-up Sending"],
   send_creator_inbox_email: ["Inbox", "Email Sending"],
   filter_creator_inbox: ["Inbox", "Follow-up Eligibility", "Follow-up Coordination"],

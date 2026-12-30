@@ -114,12 +114,31 @@ test("Bio Writer is exposed as its own Registry capability and dispatches the re
   const bio = tools.find((item) => item.name === "hub_capability_profile_bio_writer")
   assert.ok(bio)
   assert.equal(bio.workflowId, "creator.bio.draft")
-  await bio.execute({ objective: "A concise ceramics bio", requestedContentLanguage: "English", workflowResumeTaskId: "" })
+  assert.deepEqual(bio.parameters.required, ["responseLanguage"])
+  await bio.execute({ objective: "A concise ceramics bio", requestedContentLanguage: "English", responseLanguage: "en", workflowResumeTaskId: "" })
   assert.equal(dispatched.action, "account_request")
   assert.equal(dispatched.workflowId, "creator.bio.draft")
   assert.equal(dispatched.args.bioDraftRoute, "direct_specialist")
   assert.equal(dispatched.args.accountManagerRoute, "direct_tool")
   assert.equal(dispatched.args.requestedContentLanguage, "English")
+})
+
+test("Hub writing capabilities can start without optional preferences and omit null options at dispatch", async () => {
+  let dispatched: any = null
+  const tools = createLlmFirstResponsesHubTools({
+    settings: { brandSearchEnabled: true, brandPitchDraftEnabled: true },
+    conversation: { messages: [], pendingActions: [], workflowTasks: [] },
+    executeRoute: async (action, args, workflowId) => { dispatched = { action, args, workflowId }; return { ok: true } },
+  })
+  const pitch = tools.find((item) => item.name === "hub_capability_draft_brand_pitch")
+  assert.ok(pitch)
+  assert.deepEqual(pitch.parameters.required, ["responseLanguage"])
+  await pitch.execute({ requestedContentLanguage: null, brandWritingMode: null, searchTerms: null, responseLanguage: "en", workflowResumeTaskId: null })
+  assert.equal(dispatched.action, "draft_brand_pitch")
+  assert.equal(dispatched.args.turnIntent, "execute")
+  assert.equal(Object.hasOwn(dispatched.args, "requestedContentLanguage"), false)
+  assert.equal(Object.hasOwn(dispatched.args, "brandWritingMode"), false)
+  assert.equal(Object.hasOwn(dispatched.args, "searchTerms"), false)
 })
 
 test("profile update and approved bio have direct Registry capability contracts over the existing account handler", async () => {
@@ -170,9 +189,9 @@ test("persisted structured result retrieval is conversation scoped and returns s
   const tool = createPersistedConversationResultTool({ messages })
   const found: any = await tool.execute({ reference: "saved-result-1" })
   const missing: any = await tool.execute({ reference: "other-conversation-result" })
-  assert.equal(found.ok, true)
-  assert.equal(found.metadata.kind, "brand_recommendations")
-  assert.deepEqual(found.metadata.brands, ["Cedar"])
+  assert.equal(found.__hubCreatorResult.ok, true)
+  assert.equal(found.__hubCreatorResult.metadata.kind, "brand_recommendations")
+  assert.deepEqual(found.__hubCreatorResult.metadata.brands, ["Cedar"])
   assert.equal(JSON.stringify(found).includes("private@example.test"), false)
   assert.deepEqual(missing, { ok: false, error: "conversation_result_not_found" })
 })
@@ -186,7 +205,8 @@ test("LLM-first context preserves recent turns and compact structured references
     availableCapabilities: [{ name: "hub_capability_template_request", domain: "templates" }],
   }))
   assert.equal(context.contextVersion, "hub-context-v1")
-  assert.equal(context.conversationContext.recentMessages[1].content, longContent)
+  assert.match(context.conversationContext.recentMessages[1].content, /prior message excerpted/)
+  assert.ok(context.conversationContext.recentMessages[1].content.length < longContent.length)
   assert.equal(context.creatorContext.persistentMemory[0].value, "ceramics")
   assert.equal(context.executionContext.availableCapabilities[0].name, "hub_capability_template_request")
   assert.equal(context.conversationContext.previousStructuredResults[0].reference, "result-1")
@@ -194,8 +214,8 @@ test("LLM-first context preserves recent turns and compact structured references
   assert.equal(Object.hasOwn(context.conversationContext.previousStructuredResults[0], "deliverables"), false)
   const resultTool = createPersistedConversationResultTool({ _id: "chat-1", userId: "creator-1", messages: [message] }, "creator-1")
   return (resultTool.execute as any)({ reference: "result-1" }).then((result: any) => {
-    assert.equal(result.metadata.body, "The complete generated email body.")
-    assert.equal(result.metadata.pendingAction.template.title, "Nested saved title")
+    assert.equal(result.__hubCreatorResult.metadata.body, "The complete generated email body.")
+    assert.equal(result.__hubCreatorResult.metadata.pendingAction.template.title, "Nested saved title")
   })
 })
 
@@ -208,7 +228,7 @@ test("plain Hub-generated content is addressable as a persisted conversation res
   const tool = createPersistedConversationResultTool({ _id: "chat-1", userId: "creator-1", messages }, "creator-1")
   assert.equal((tool.execute as any) instanceof Function, true)
   return tool.execute({ reference: "assistant-content-1" }).then((result: any) => {
-    assert.equal(result.text, messages[0].content)
+    assert.equal(result.__hubCreatorResult.text, messages[0].content)
     const foreignScopeTool = createPersistedConversationResultTool({ _id: "chat-2", userId: "creator-2", messages }, "creator-1")
     return foreignScopeTool.execute({ reference: "assistant-content-1" }).then((foreign: any) => assert.deepEqual(foreign, { ok: false, error: "result_scope_mismatch" }))
   })
@@ -220,7 +240,7 @@ test("Hub has one versioned Creator Manager identity and separates permanent gro
     creatorMemory: [], platformKnowledge: [{ id: "kb-1", title: "Profile guide", topic: "profile", summary: "Profile settings", body: "Published profile help", kind: "guide", steps: [], version: 1, updatedAt: new Date() } as any],
     scopeGuardReason: "", creatorPlan: "plus", availableCapabilities: [{ name: "hub_capability_creator_profile_update", domain: "creator_profile" }],
   }))
-  assert.match(HUB_SYSTEM_PROMPT_VERSION, /^hub-creator-manager-v1-/)
+  assert.match(HUB_SYSTEM_PROMPT_VERSION, /^hub-llm-first-v1-/)
   assert.ok(HUB_SYSTEM_PROMPT.length < 3000, "permanent Hub identity and platform grounding should stay compact")
   assert.match(HUB_SYSTEM_PROMPT, /personal AI Creator Manager/)
   assert.match(HUB_SYSTEM_PROMPT, /explicit reference to another platform takes precedence/)

@@ -1,4 +1,7 @@
+import { randomUUID } from "node:crypto"
 import { recordAiProviderUsage } from "./aiProviderUsage.js"
+import { estimateAiProviderTokenCostUsd } from "./aiModelCosts.js"
+import { reserveAiCredits, reconcileAiCreditReservation, releaseAiCreditReservation } from "./aiCredits.js"
 
 const VOYAGE_EMBEDDINGS_URL = "https://api.voyageai.com/v1/embeddings"
 const DEFAULT_MODEL = "voyage-4-lite"
@@ -114,6 +117,31 @@ export async function createVoyageEmbeddings(inputs: string[], inputType: Voyage
     trace({ operation, status: "blocked", model, errorCode: "voyage_not_configured" })
     return texts.map(() => null)
   }
+  let reservationId: string | null = null
+  if (context.userId) {
+    const estimatedTokens = texts.reduce((sum, text) => sum + Math.ceil(text.length / 3.5), 0)
+    const estimatedCostUsd = estimateAiProviderTokenCostUsd("voyage", model, estimatedTokens)
+    if (estimatedCostUsd == null) {
+      context.onFailure?.("ai_tariff_unavailable")
+      trace({ operation, status: "blocked", model, errorCode: "ai_tariff_unavailable" })
+      return texts.map(() => null)
+    }
+    try {
+      const reservation = await reserveAiCredits({
+        userId: context.userId, estimatedCostUsd,
+        eventKey: `voyage:${context.traceId || randomUUID()}:${operation}`,
+        category: operation.includes("inbox") ? "inbox_embedding" : "embedding",
+        provider: "voyage", model,
+      })
+      reservationId = reservation.reservationId
+    } catch (error: any) {
+      const code = String(error?.message || "ai_credits_exhausted")
+      context.onFailure?.(code)
+      trace({ operation, status: "blocked", model, errorCode: code })
+      await recordAiProviderUsage({ userId: context.userId, traceId: context.traceId, provider: "voyage", operation, model, unit: "token", quantity: 0, status: "failed", errorCode: code })
+      return texts.map(() => null)
+    }
+  }
   trace({ operation, status: "started", model })
 
   let response: Response
@@ -127,6 +155,7 @@ export async function createVoyageEmbeddings(inputs: string[], inputType: Voyage
   } catch (error: any) {
     console.error("[voyage] embedding request unavailable", error?.name || "network_error")
     const errorCode = error?.name === "TimeoutError" ? "voyage_timeout" : "voyage_network_error"
+    if (reservationId) await releaseAiCreditReservation(reservationId, errorCode).catch(() => undefined)
     context.onFailure?.(errorCode)
     await recordAiProviderUsage({ userId: context.userId, traceId: context.traceId, provider: "voyage", operation, model, unit: "token", quantity: 0, durationMs: Date.now() - startedAt, status: "failed", errorCode })
     trace({ operation, status: "failed", model, durationMs: Date.now() - startedAt, errorCode })
@@ -135,6 +164,7 @@ export async function createVoyageEmbeddings(inputs: string[], inputType: Voyage
   if (!response.ok) {
     console.error("[voyage] embedding request failed", response.status)
     const errorCode = `voyage_http_${response.status}`
+    if (reservationId) await releaseAiCreditReservation(reservationId, errorCode).catch(() => undefined)
     const providerRequestId = response.headers.get("x-request-id")
     context.onFailure?.(errorCode)
     await recordAiProviderUsage({ userId: context.userId, traceId: context.traceId, provider: "voyage", operation, model, unit: "token", quantity: 0, durationMs: Date.now() - startedAt, status: "failed", providerRequestId, errorCode })
@@ -145,6 +175,12 @@ export async function createVoyageEmbeddings(inputs: string[], inputType: Voyage
   const totalTokens = Number(data?.usage?.total_tokens)
   if (!Number.isFinite(totalTokens) || totalTokens < 0) context.onFailure?.("voyage_usage_missing")
   if (Number.isFinite(totalTokens) && totalTokens >= 0) {
+    if (reservationId) {
+      const actualCostUsd = estimateAiProviderTokenCostUsd("voyage", String(data?.model || model), totalTokens)
+      if (actualCostUsd == null) await releaseAiCreditReservation(reservationId, "ai_tariff_unavailable").catch(() => undefined)
+      else await reconcileAiCreditReservation({ reservationId, actualCostUsd, inputTokens: totalTokens })
+      reservationId = null
+    }
     await recordAiProviderUsage({
       userId: context.userId,
       traceId: context.traceId,
@@ -159,6 +195,7 @@ export async function createVoyageEmbeddings(inputs: string[], inputType: Voyage
     context.onUsage?.(totalTokens, String(data?.model || model))
     trace({ operation, status: "succeeded", model: String(data?.model || model), tokens: totalTokens, durationMs: Date.now() - startedAt, providerRequestId: response.headers.get("x-request-id") })
   } else {
+    if (reservationId) await releaseAiCreditReservation(reservationId, "voyage_usage_missing").catch(() => undefined)
     await recordAiProviderUsage({ userId: context.userId, traceId: context.traceId, provider: "voyage", operation, model: String(data?.model || model), unit: "token", quantity: 0, durationMs: Date.now() - startedAt, status: "failed", providerRequestId: response.headers.get("x-request-id"), errorCode: "voyage_usage_missing" })
     trace({ operation, status: "failed", model: String(data?.model || model), durationMs: Date.now() - startedAt, providerRequestId: response.headers.get("x-request-id"), errorCode: "voyage_usage_missing" })
   }

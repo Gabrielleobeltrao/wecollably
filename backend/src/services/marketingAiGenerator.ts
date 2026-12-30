@@ -9,6 +9,7 @@
  */
 
 import { getAiAgentModelConfig } from "./aiTeamCatalog.js"
+import { composeSharedAgentSystemPrompt } from "./aiAgentContext.js"
 
 const AGENT_ID = "platform-marketing-writer" as const
 const OPENAI_URL = "https://api.openai.com/v1/chat/completions"
@@ -106,7 +107,7 @@ export async function generateMarketingTemplate(opts: {
 }> {
   const modelConfig = getAiAgentModelConfig(AGENT_ID)
   const messages = [
-    { role: "system" as const, content: SYSTEM_PROMPT },
+    { role: "system" as const, content: composeSharedAgentSystemPrompt({ agentId: AGENT_ID, systemPrompt: SYSTEM_PROMPT }) },
     { role: "user"   as const, content: userPrompt(opts) },
   ]
   const reqBody = {

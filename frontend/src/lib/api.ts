@@ -36,7 +36,6 @@ export type PublicPlanDefinition = {
 export type PublicPlanCatalog = {
   plans: Record<PlanName, PublicPlanDefinition>
   directoryContacts: { standard: number; premium: number; total: number }
-  aiTokensPerCredit: number
   maxFollowupStepsPerContact: number
 }
 
@@ -1527,11 +1526,13 @@ export type AiGeneratedTemplate = {
 }
 
 export type AiCreditsStatus = {
-  limit:     number | null
+  limit:     number
   used:      number
-  remaining: number | null
-  unlimited: boolean
+  reserved?: number
+  remaining: number
+  suspended?: boolean
   monthKey:  string
+  resetAt: string
   // Cost da última chamada (só presente na resposta do generate, não no user payload)
   cost?:     number
 }
@@ -1579,7 +1580,7 @@ export async function aiGenerateTemplate(
   if (!res.ok) {
     const code = data?.error || "ai_generation_failed"
     const msg =
-      code === "ai_credits_exhausted" ? (data?.message || "You've run out of AI credits this month.")
+      code === "ai_credits_exhausted" ? (data?.message || "You've run out of AI credits for this billing cycle.")
       : code === "ai_plan_required" ? "AI writing is available on Plus and Max plans."
       : code === "rate_limited"     ? "Too many requests. Wait a moment and try again."
       : code === "prompt_too_short" ? "Tell me a bit more about what you want."
@@ -1989,6 +1990,7 @@ export type AiTeamUsage = {
     byProvider: Array<{ provider: string; operation: string; model: string; unit: string; calls: number; quantity: number; estimatedCostUsd: number | null; unpricedCalls: number }>
     byUser: Array<{ userId: string; name: string; email: string; plan: string; provider: string; calls: number; voyageTokens: number; audioMinutes: number; estimatedCostUsd: number | null }>
   }
+  creditAccounting?: { tariffVersion: string; userAttributed: Array<{ category: string; provider: string | null; model: string | null; agentId: string | null; tariffVersion: string; status: string; events: number; costUsd: number; inputTokens: number; cachedInputTokens: number; outputTokens: number }> }
 }
 export type AdminAiTeamPlatformControl = { managerChatEnabled: boolean; automationsEnabled: boolean; updatedAt: string | null }
 export type AdminBrandIntelligenceRow = {
@@ -3175,7 +3177,7 @@ export type AdminUserDetail = {
     followupSettings: { enabled?: boolean; delayDays?: number; maxCount?: number; monthlyLimit?: number | null }
     followupTemplates: AdminFollowupTemplate[]
     templates: AdminTemplate[]
-    aiCredits?: { limit: number | null; used: number; remaining: number | null; unlimited: boolean; monthKey: string; resetAt: string }
+    aiCredits?: { limit: number; used: number; reserved?: number; remaining: number; suspended?: boolean; monthKey: string; resetAt: string }
     stripe?: {
       status: string | null
       currentPeriodStart: string | null
@@ -3332,6 +3334,26 @@ export async function getAdminUser(id: string): Promise<AdminUserDetail> {
   const res = await apiFetch(`${BASE_URL}/admin/users/${id}`, { method: "GET" })
   if (!res.ok) throw new Error("Failed to load user")
   return await res.json() as AdminUserDetail
+}
+
+export type AdminAiCreditResponse = {
+  credits: AiCreditsStatus
+  policy: Record<string, unknown> | null
+  events: Array<Record<string, any>>
+  byCategory: Array<{ _id: { category: string; provider: string | null; model: string | null; agentId: string | null }; costMicroUsd: number; events: number }>
+}
+
+export async function getAdminUserAiCredits(userId: string): Promise<AdminAiCreditResponse> {
+  const res = await apiFetch(`${BASE_URL}/admin/users/${encodeURIComponent(userId)}/ai-credits`, { method: "GET", globalLoading: false })
+  if (!res.ok) throw new Error("Could not load AI usage")
+  return await res.json() as AdminAiCreditResponse
+}
+
+export async function updateAdminUserAiCredits(userId: string, input: { action: string; reason: string; amount?: number; monthlyLimit?: number; expiresAt?: string }): Promise<AdminAiCreditResponse> {
+  const res = await apiFetch(`${BASE_URL}/admin/users/${encodeURIComponent(userId)}/ai-credits`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not update AI credits")
+  return data as AdminAiCreditResponse
 }
 
 export async function updateAdminTalentOffer(offerId: string, body: Partial<Pick<AdminTalentOffer, "kind" | "brandName" | "title" | "briefing" | "deliverables" | "grossAmount" | "currency" | "status" | "payoutStatus" | "responseDueAt" | "expectedDeliveryAt" | "shippingCarrier" | "trackingNumber" | "trackingUrl" | "shippedAt" | "deliveryNotes" | "creatorDecisionNote">>): Promise<void> {
