@@ -15,6 +15,7 @@ import { deliverInternalEmail, isPlatformEmailAddress, stripInternalOpenPixel } 
 import { uploadAttachment } from "./attachmentStorage.js"
 import { isCreatorWorkspaceAccount } from "./creatorPlanEntitlement.js"
 import { conversationWorkspaceFields, outboundMessageActorFields } from "./emailContext.js"
+import { normalizeEmailPlaceholderSyntax } from "../lib/emailTemplateVariables.js"
 import {
   assertEmailQuotaAvailable,
   assertQueuedEmailWithinQuota,
@@ -34,7 +35,7 @@ export function fillPlaceholders(
   tpl: string,
   vars: Record<string, string | undefined>,
 ): string {
-  return (tpl || "").replace(
+  return normalizeEmailPlaceholderSyntax(tpl || "", Object.keys(vars)).replace(
     /([ \t])?\{\{\s*([a-zA-Z][a-zA-Z0-9_]*)\s*\}\}/g,
     (_m, leadingWs, rawKey) => {
       const key = String(rawKey)
