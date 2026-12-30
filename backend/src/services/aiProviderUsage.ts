@@ -10,6 +10,7 @@ type Unit = "token" | "minute"
  */
 export async function recordAiProviderUsage(input: {
   userId?: string | null
+  traceId?: string | null
   provider: Provider
   operation: string
   model: string
@@ -17,6 +18,8 @@ export async function recordAiProviderUsage(input: {
   quantity: number
   durationMs?: number
   status?: "succeeded" | "failed"
+  providerRequestId?: string | null
+  errorCode?: string | null
 }) {
   try {
     const quantity = Number(input.quantity)
@@ -34,6 +37,7 @@ export async function recordAiProviderUsage(input: {
 
     await AiProviderUsage.create({
       userId: mongoose.isValidObjectId(rawUserId) ? new mongoose.Types.ObjectId(rawUserId) : null,
+      traceId: String(input.traceId || "").replace(/[^A-Za-z0-9_.:-]/g, "").slice(0, 80) || null,
       provider: input.provider,
       operation: String(input.operation || "provider_usage").slice(0, 100),
       model: String(input.model || "unknown").slice(0, 100),
@@ -43,6 +47,8 @@ export async function recordAiProviderUsage(input: {
       estimatedCostUsd,
       durationMs: Math.max(0, Number(input.durationMs) || 0),
       status: input.status || "succeeded",
+      providerRequestId: String(input.providerRequestId || "").replace(/[^A-Za-z0-9_.:-]/g, "").slice(0, 120) || null,
+      errorCode: String(input.errorCode || "").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 100) || null,
       createdAt: new Date(),
     })
   } catch (error: any) {

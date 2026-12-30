@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { evaluateResponsesHubAnswer, groundResponsesHubAnswer, runResponsesHub, sanitizeAiHubException, sanitizeResponsesApiError, summarizeResponsesHubConversation, summarizeCapabilityArguments } from "../src/services/aiTeamResponsesHub.js"
+import { compactResponsesHubContinuationPrompt, evaluateResponsesHubAnswer, groundResponsesHubAnswer, runResponsesHub, sanitizeAiHubException, sanitizeResponsesApiError, summarizeResponsesHubConversation, summarizeCapabilityArguments } from "../src/services/aiTeamResponsesHub.js"
 
 test("native tool search loads a deferred tool before its function call", async () => {
   const requests: any[] = []
@@ -117,6 +117,7 @@ test("provider HTTP failures retain the provider status and error category witho
   assert.deepEqual(modelCalls[0].providerError, {
     type: "invalid_request_error", code: "invalid_value", param: "tools[0].parameters",
     message: "Schema rejected for [email redacted] with [credential redacted] and resource [id redacted].",
+    httpStatus: 400, providerRequestId: null,
   })
   assert.equal(toolRuns, 0)
 })
@@ -129,8 +130,25 @@ test("provider error sanitizer extracts only the provider error fields and bound
   } }), {
     type: "invalid_request_error", code: "unsupported_parameter", param: "reasoning.effort",
     message: "Invalid value for [email redacted]: Bearer [redacted] and [url redacted]",
+    httpStatus: null, providerRequestId: "private-request-id",
   })
   assert.equal(sanitizeResponsesApiError({ error: { message: "" } }), undefined)
+})
+
+test("capability argument telemetry distinguishes absent and invalid references without recording raw values", () => {
+  const summary = summarizeCapabilityArguments({
+    sourceResultReference: "creator@example.test invalid", sourceResultSelection: "all creator@example.test",
+    sourceResultCollection: "creator@example.test", sourceResultIndexes: [0, -1], inboxSearchTerms: "not-an-array",
+  })
+  assert.equal(summary.sourceResultReferencePresent, true)
+  assert.equal(summary.sourceResultSelection, "[invalid]")
+  assert.equal(summary.sourceResultCollection, "[invalid]")
+  assert.ok((summary.invalidFields as string[]).includes("sourceResultReference"))
+  assert.ok((summary.invalidFields as string[]).includes("sourceResultSelection"))
+  assert.ok((summary.invalidFields as string[]).includes("sourceResultIndexes"))
+  assert.ok((summary.invalidFields as string[]).includes("inboxSearchTerms"))
+  assert.ok((summary.missingRelevantFields as string[]).includes("brandCategories"))
+  assert.doesNotMatch(JSON.stringify(summary), /creator@example\.test/)
 })
 
 test("repeated identical calls do not execute twice", async () => {
@@ -240,6 +258,118 @@ test("a repeated capability call without new registered inputs reuses the succes
   assert.equal(result.text, "Two drafts are saved.")
 })
 
+test("capability exceptions preserve sanitized cause, stage, args, and call correlation", async () => {
+  const events: any[] = []
+  const requests: any[] = []
+  let requestCount = 0
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body || "{}")))
+    requestCount += 1
+    if (requestCount === 1) return new Response(JSON.stringify({ output: [
+      { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: "recommend_brands" }] },
+      { type: "function_call", name: "recommend_brands", call_id: "provider-call-42", arguments: JSON.stringify({ searchTerms: ["consumer electronics"], sourceResultReference: "result-brands-7", sourceResultSelection: "all" }) },
+    ], usage: { input_tokens: 80, output_tokens: 20 } }), { status: 200 })
+    return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "I recommended three brands." }] }], usage: { input_tokens: 40, output_tokens: 12 } }), { status: 200 })
+  }
+  const result = await runResponsesHub({
+    prompt: "Recommend from the previous results", apiKey: "test-key", fetchImpl,
+    onCapabilityEvent: (event) => events.push(event),
+    tools: [{ name: "recommend_brands", domain: "brands", description: "Recommend visible brands.", permission: "brand.read", deferred: true,
+      parameters: { type: "object", properties: { searchTerms: { type: "array", items: { type: "string" } }, sourceResultReference: { type: "string" }, sourceResultSelection: { type: "string" } }, required: [], additionalProperties: false },
+      execute: async () => { throw Object.assign(new Error("Rejected for jessica@example.test, task_abcdef123456"), { code: "recommendation_handler_rejected", param: "sourceResultReference" }) },
+    }],
+  })
+  const failure = events.find((event) => event.status === "failed")
+  assert.equal(result.toolResults.length, 1)
+  assert.equal((result.toolResults[0].result as any).ok, false)
+  assert.equal(failure.capability, "recommend_brands")
+  assert.equal(failure.callId, "provider-call-42")
+  assert.equal(failure.errorCode, "recommendation_handler_rejected")
+  assert.equal(failure.failureStage, "capability_handler")
+  assert.equal(failure.argumentSummary.sourceResultReferencePresent, true)
+  assert.equal(failure.argumentSummary.sourceResultSelection, "all")
+  assert.match(failure.errorDetails.message, /\[email redacted\]/)
+  assert.doesNotMatch(JSON.stringify(failure), /jessica@example\.test|task_abcdef123456/)
+  assert.doesNotMatch(JSON.stringify(requests[1].input), /tool_search_output/)
+  assert.match(JSON.stringify(requests[1].input), /function_call_output/)
+})
+
+test("tool execution compacts prior context and keeps a finalization reserve", async () => {
+  const requests: any[] = []
+  let requestCount = 0
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body || "{}"))
+    requests.push(body)
+    requestCount += 1
+    if (requestCount === 1) return new Response(JSON.stringify({ output: [
+      { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: "find" }] },
+      { type: "function_call", name: "find", call_id: "find-1", arguments: "{}" },
+    ], usage: { input_tokens: 5000, output_tokens: 200 } }), { status: 200 })
+    return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "Found the requested results." }] }], usage: { input_tokens: 3000, output_tokens: 120 } }), { status: 200 })
+  }
+  const largeContext = JSON.stringify({ contextVersion: "test", creatorContext: { accountRole: "creator", largeIrrelevant: "unused ".repeat(5000) }, conversationContext: { currentRequest: "Find brands", recentMessages: [{ role: "assistant", content: "Earlier context" }], previousStructuredResults: [] }, executionContext: { availableCapabilities: [{ name: "find", domain: "brands" }] } })
+  const result = await runResponsesHub({ prompt: largeContext, apiKey: "test-key", fetchImpl, maxOutputTokens: 900, tools: [{
+    name: "find", domain: "brands", description: "Find brands", permission: "brand.read", deferred: true,
+    parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
+    execute: async () => ({ ok: true, disposition: "completed", text: "Found Aster and Northstar." }),
+  }] })
+  assert.equal(result.text, "Found the requested results.")
+  assert.equal(requests.length, 2)
+  assert.ok(requests[0].max_output_tokens <= 900)
+  assert.ok(JSON.stringify(requests[1].input).length < JSON.stringify(requests[0].input).length)
+  assert.doesNotMatch(JSON.stringify(requests[1].input), /tool_search_output/)
+  assert.match(JSON.stringify(requests[1].input), /Found Aster and Northstar/)
+})
+
+test("a budget failure after a completed tool preserves the real receipt", async () => {
+  let requestCount = 0
+  let effects = 0
+  const fetchImpl: typeof fetch = async () => {
+    requestCount += 1
+    if (requestCount === 1) return new Response(JSON.stringify({ output: [
+      { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: "save_draft" }] },
+      { type: "function_call", name: "save_draft", call_id: "save-1", arguments: "{}" },
+    ], usage: { input_tokens: 5000, output_tokens: 100 } }), { status: 200 })
+    return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "Done." }] }], usage: { input_tokens: 7000, output_tokens: 1 } }), { status: 200 })
+  }
+  await assert.rejects(runResponsesHub({ prompt: "Save a draft", apiKey: "test-key", fetchImpl, tools: [{
+    name: "save_draft", domain: "outreach", description: "Save one draft", permission: "draft.write", deferred: true,
+    parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
+    execute: async () => { effects += 1; return { ok: true, disposition: "completed", evidenceSteps: [{ kind: "tool", toolName: "save_email_draft", status: "succeeded" }], text: "Saved one unsent draft." } },
+  }] }), (error: any) => {
+    assert.equal(error.message, "ai_turn_token_budget_exceeded")
+    assert.equal(error.hubState.toolResults[0].result.text, "Saved one unsent draft.")
+    assert.equal(error.hubState.inputTokens, 12000)
+    return true
+  })
+  assert.equal(effects, 1)
+})
+
+test("continuation prompt keeps result order and task references while dropping unrelated payload", () => {
+  const compact = compactResponsesHubContinuationPrompt(JSON.stringify({
+    contextVersion: "v1", creatorContext: { accountRole: "creator", planTier: "max", irrelevant: "x".repeat(6000) },
+    conversationContext: { currentRequest: "Pitch the second result", previousStructuredResults: [{ reference: "brands-1", kind: "brands", collections: { brands: [{ id: "one", name: "First" }, { id: "two", name: "Second" }] } }] },
+    executionContext: { activeWorkflow: { taskId: "task_test123456", status: "awaiting_input", objective: "Pitch selected brands" } },
+  }))
+  assert.match(compact, /Pitch the second result/)
+  assert.ok(compact.indexOf("First") < compact.indexOf("Second"))
+  assert.match(compact, /task_test123456/)
+  assert.ok(compact.length < 1500)
+})
+
+test("continuation compaction keeps generated email content while redacting addresses", () => {
+  const compact = compactResponsesHubContinuationPrompt(JSON.stringify({
+    conversationContext: {
+      currentRequest: "Turn the email above into a template",
+      previousStructuredResults: [{ kind: "email_draft_created", emailDrafts: [{ subject: "Intro", body: "Hello brand team. Contact me at creator@example.test." }] }],
+    },
+  }))
+  assert.match(compact, /emailDrafts/)
+  assert.match(compact, /Hello brand team/)
+  assert.doesNotMatch(compact, /creator@example\.test/)
+  assert.match(compact, /\[email redacted\]/)
+})
+
 test("a capability can run again when the model supplies a new registered target", async () => {
   const executed: string[][] = []
   let requestCount = 0
@@ -288,9 +418,17 @@ test("partial failures keep the successful structured result as the user-facing 
 })
 
 test("sanitized exception details remove identifiers, addresses, and URLs", () => {
-  assert.deepEqual(sanitizeAiHubException(Object.assign(new Error("Rejected user@sample.test https://private.test/task_1234567890"), { code: "bad_payload", param: "input" })), {
-    type: "Error", code: "bad_payload", param: "input", message: "Rejected [email redacted] [url redacted]",
-  })
+  const sanitized = sanitizeAiHubException(Object.assign(new Error("Rejected user@sample.test https://private.test/task_1234567890"), { code: "bad_payload", param: "input" }))
+  assert.equal(sanitized.type, "Error")
+  assert.equal(sanitized.code, "bad_payload")
+  assert.equal(sanitized.param, "input")
+  assert.equal(sanitized.message, "Rejected [email redacted] [url redacted]")
+  assert.equal(sanitized.cause, null)
+  assert.equal(sanitized.recoverable, null)
+  assert.equal(sanitized.httpStatus, null)
+  assert.equal(sanitized.retryAttempt, null)
+  assert.ok(typeof sanitized.stack === "string")
+  assert.doesNotMatch(sanitized.stack || "", /user@sample\.test|private\.test|task_1234567890/)
 })
 
 test("Hub model output is sanitized while the controller receipt keeps original creator metadata", async () => {
@@ -347,7 +485,7 @@ test("progressive conversation summary retains recent language and task context"
     return new Response(JSON.stringify({
       output: [{ type: "message", content: [{ type: "output_text", text: "The creator is preparing a skincare pitch in English; the draft awaits review." }] }],
       usage: { input_tokens: 30, output_tokens: 12 },
-    }), { status: 200 })
+    }), { status: 200, headers: { "x-request-id": "req-summary-123" } })
   }
   const result = await summarizeResponsesHubConversation({
     previousSummary: "Earlier goal: contact selected brands.",
@@ -358,7 +496,25 @@ test("progressive conversation summary retains recent language and task context"
   assert.match(result.summary, /skincare pitch in English/)
   assert.match(body.input, /Earlier goal: contact selected brands/)
   assert.match(body.instructions, /without email addresses/)
-  assert.deepEqual({ model: modelCall.model, inputTokens: modelCall.inputTokens, outputTokens: modelCall.outputTokens, stageStatus: modelCall.status }, { model: "gpt-6-luna", inputTokens: 30, outputTokens: 12, stageStatus: "succeeded" })
+  assert.deepEqual({ model: modelCall.model, inputTokens: modelCall.inputTokens, outputTokens: modelCall.outputTokens, providerRequestId: modelCall.providerRequestId, stageStatus: modelCall.status }, { model: "gpt-6-luna", inputTokens: 30, outputTokens: 12, providerRequestId: "req-summary-123", stageStatus: "succeeded" })
+})
+
+test("evaluator and summary retain sanitized provider failure details and request IDs", async () => {
+  const fetchImpl: typeof fetch = async () => new Response(JSON.stringify({ error: {
+    type: "invalid_request_error", code: "bad_input", param: "input", message: "Rejected user@example.test at https://private.test/path",
+  } }), { status: 400, headers: { "x-request-id": "req-diagnostic-123" } })
+  const observed: any[] = []
+  const common = { fetchImpl, apiKey: "test-key", model: "gpt-6-luna", onModelCall: (event: any) => observed.push(event) }
+  await assert.rejects(evaluateResponsesHubAnswer({
+    ...common, prompt: "Draft", candidate: "Draft ready", disposition: "completed", language: "en", evidence: [],
+  }))
+  await assert.rejects(summarizeResponsesHubConversation({
+    ...common, previousSummary: "", messages: [{ role: "user", content: "Hello" }],
+  }))
+  assert.equal(observed.length, 2)
+  assert.ok(observed.every((event) => event.providerRequestId === "req-diagnostic-123" && event.providerError.httpStatus === 400))
+  assert.ok(observed.every((event) => !JSON.stringify(event.providerError).includes("user@example.test")))
+  assert.ok(observed.every((event) => !JSON.stringify(event.providerError).includes("private.test")))
 })
 
 test("inbox telemetry distinguishes absent and invalid sanitized search criteria", () => {

@@ -22,17 +22,23 @@ export default function AIExecutionLogs() {
   const agentId = params.get("agentId") || ""
   const period = params.get("period") || "30d"
   const automationId = params.get("automationId") || ""
+  const model = params.get("model") || ""
+  const capability = params.get("capability") || ""
+  const accountId = params.get("accountId") || ""
+  const executionId = params.get("executionId") || ""
+  const conversationId = params.get("conversationId") || ""
+  const traceId = params.get("traceId") || ""
 
   useEffect(() => {
     let active = true
     const from = ["24h", "today", "all"].includes(period) ? undefined : new Date(Date.now() - (period === "7d" ? 7 : period === "90d" ? 90 : 30) * 86_400_000).toISOString()
     setLoading(true); setError("")
-    listAdminAiTeamExecutions({ page, limit: PAGE_SIZE, status: status || undefined, agentId: agentId || undefined, automationId: automationId || undefined, from, window: period === "24h" || period === "today" ? period : undefined, search: search.trim() || undefined })
+    listAdminAiTeamExecutions({ page, limit: PAGE_SIZE, status: status || undefined, agentId: agentId || undefined, automationId: automationId || undefined, model: model || undefined, capability: capability || undefined, accountId: accountId || undefined, executionId: executionId || undefined, conversationId: conversationId || undefined, traceId: traceId || undefined, from, window: period === "24h" || period === "today" ? period : undefined, search: search.trim() || undefined })
       .then((result) => { if (!active) return; setData(result.data); setTotal(result.total); setPages(result.pages) })
       .catch((cause: any) => { if (active) setError(cause?.message || "Could not load execution logs.") })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [page, status, agentId, automationId, period, search])
+  }, [page, status, agentId, automationId, period, search, model, capability, accountId, executionId, conversationId, traceId])
 
   function setFilter(key: string, value: string, defaultValue = "") {
     const next = new URLSearchParams(params)
@@ -50,7 +56,7 @@ export default function AIExecutionLogs() {
         <Filter value={period} onChange={(value) => setFilter("period", value, "30d")} label="Period"><option value="24h">Last 24 hours</option><option value="today">Today · New York</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="90d">Last 90 days</option><option value="all">All time</option></Filter>
         <button type="button" aria-expanded={showMore} onClick={() => setShowMore((value) => !value)} className="col-span-2 inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-[#e9e5ef] bg-white px-3 text-[10px] font-bold text-[#5e51a8] transition hover:bg-[#faf9fc] sm:col-span-1"><SlidersHorizontal size={13} />{showMore ? "Fewer filters" : "More filters"}<ChevronRight size={12} className={`transition-transform ${showMore ? "rotate-90" : ""}`} /></button>
       </div>
-      {showMore && <div className="mt-3 grid grid-cols-2 gap-2 border-t border-[#f0edf5] pt-3 sm:grid-cols-3"><Filter value={agentId} onChange={(value) => setFilter("agentId", value)} label="Agent"><option value="">All agents</option>{(catalog?.agents || []).map((agent) => <option key={agent.id} value={agent.id}>{agent.collabIdentity.name} — {agent.collabIdentity.role.toLowerCase()}</option>)}</Filter><Filter value={automationId} onChange={(value) => setFilter("automationId", value)} label="Automation"><option value="">All automations</option>{(catalog?.automations || []).map((automation) => <option key={automation.id} value={automation.id}>{automation.name}</option>)}</Filter><button type="button" onClick={() => { setSearch(""); setParams({}) }} className="h-10 rounded-xl border border-[#e9e5ef] bg-white px-3 text-[10px] font-bold text-[#5e51a8] hover:bg-[#faf9fc]">Clear filters</button></div>}
+      {showMore && <div className="mt-3 grid grid-cols-2 gap-2 border-t border-[#f0edf5] pt-3 sm:grid-cols-3 xl:grid-cols-4"><Filter value={agentId} onChange={(value) => setFilter("agentId", value)} label="Agent"><option value="">All agents</option>{(catalog?.agents || []).map((agent) => <option key={agent.id} value={agent.id}>{agent.collabIdentity.name} — {agent.collabIdentity.role.toLowerCase()}</option>)}</Filter><Filter value={automationId} onChange={(value) => setFilter("automationId", value)} label="Workflow"><option value="">All workflows</option>{(catalog?.automations || []).map((automation) => <option key={automation.id} value={automation.id}>{automation.name}</option>)}</Filter><FilterInput value={model} onChange={(value) => setFilter("model", value)} label="Effective model" placeholder="Model ID" /><FilterInput value={capability} onChange={(value) => setFilter("capability", value)} label="Capability" placeholder="Registered capability" /><FilterInput value={accountId} onChange={(value) => setFilter("accountId", value)} label="Account ID" placeholder="Mongo account ID" /><FilterInput value={executionId} onChange={(value) => setFilter("executionId", value)} label="Execution ID" placeholder="Execution ID" /><FilterInput value={conversationId} onChange={(value) => setFilter("conversationId", value)} label="Conversation ID" placeholder="Conversation ID" /><FilterInput value={traceId} onChange={(value) => setFilter("traceId", value)} label="Trace ID" placeholder="Trace ID" /><button type="button" onClick={() => { setSearch(""); setParams({}) }} className="h-10 rounded-xl border border-[#e9e5ef] bg-white px-3 text-[10px] font-bold text-[#5e51a8] hover:bg-[#faf9fc]">Clear filters</button></div>}
     </AIPanel>
 
     {loading ? <div className="mt-4"><AILoadingState label="Loading executions…" /></div> : error ? <div className="mt-4"><AIRequestError message={error} onRetry={() => setParams(new URLSearchParams(params))} /></div> : <>
@@ -76,7 +82,7 @@ function ExecutionRow({ execution }: { execution: AiTeamExecution }) {
     <td className="p-0"><div className={`${cell} min-w-[150px]`}><span className="font-mono text-[9px] font-bold text-[#5e51a8]">{execution.id}</span><span className="mt-1 text-[9px] text-[#9690a4]">{formatDateTime(execution.createdAt)}</span></div></td>
     <td className="p-0"><div className={`${cell} min-w-[130px]`}><span className="text-[10px] font-bold text-[#4b4564]">{execution.userName}</span><span className="mt-0.5 text-[9px] text-[#9690a4]">{execution.plan} · {execution.trigger}</span></div></td>
     <td className="p-0"><div className={`${cell} max-w-[260px]`}><span className="line-clamp-2 text-[9px] leading-relaxed text-[#77718f]">{execution.requestSummary || execution.intent}</span></div></td>
-    <td className="p-0"><div className={cell}><span className="text-[9px] font-bold text-[#514786]">{execution.steps.length} steps</span><span className="mt-0.5 text-[8px] text-[#9690a4]">{execution.automationId || execution.intent || "Manager"}</span></div></td>
+    <td className="p-0"><div className={cell}><span className="text-[9px] font-bold text-[#514786]">{execution.modelCallCount ?? execution.steps.filter((step) => Boolean(step.model)).length} model calls · {execution.steps.length} steps</span><span className="mt-0.5 text-[8px] text-[#9690a4]">{execution.architectureVersion || "historical version unavailable"} · {execution.runtimeCommitSha?.slice(0, 7) || "SHA unavailable"}</span></div></td>
     <td className="p-0"><div className={`${cell} text-[10px] tabular-nums text-[#514786]`}>{formatLatency(execution.durationMs)}</div></td>
     <td className="p-0"><div className={cell}><span className="text-[10px] tabular-nums text-[#514786]">{formatCompact(execution.totalTokens)} tokens</span><span className="mt-0.5 text-[8px] text-[#9690a4]">{execution.creditsCharged} credits</span></div></td>
     <td className="p-0"><div className={`${cell} text-[10px] font-semibold tabular-nums text-[#514786]`}>{execution.estimatedCostUsd == null ? "—" : formatUsd(execution.estimatedCostUsd)}</div></td>
@@ -85,3 +91,4 @@ function ExecutionRow({ execution }: { execution: AiTeamExecution }) {
 }
 
 function Filter({ value, onChange, label, children }: { value: string; onChange: (value: string) => void; label: string; children: React.ReactNode }) { return <label className="block min-w-0"><span className="sr-only">{label}</span><select value={value} onChange={(event) => onChange(event.target.value)} className="h-10 w-full min-w-0 rounded-xl border border-[#e9e5ef] bg-white px-2.5 text-[10px] font-semibold text-[#5d5670] outline-none focus:border-[#a99aca]">{children}</select></label> }
+function FilterInput({ value, onChange, label, placeholder }: { value: string; onChange: (value: string) => void; label: string; placeholder: string }) { return <label className="block min-w-0"><span className="sr-only">{label}</span><input value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} className="h-10 w-full min-w-0 rounded-xl border border-[#e9e5ef] bg-white px-2.5 text-[10px] outline-none placeholder:text-[#aaa4b5] focus:border-[#a99aca]" /></label> }

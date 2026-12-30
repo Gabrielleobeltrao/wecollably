@@ -2,6 +2,7 @@ import { Schema, model, Types, InferSchemaType } from "mongoose"
 
 const AiProviderUsageSchema = new Schema({
   userId: { type: Schema.Types.ObjectId, ref: "User", default: null, index: true },
+  traceId: { type: String, default: null, maxlength: 80, index: true },
   provider: { type: String, enum: ["voyage", "openai"], required: true, index: true },
   operation: { type: String, required: true, maxlength: 100, index: true },
   model: { type: String, required: true, maxlength: 100 },
@@ -11,6 +12,8 @@ const AiProviderUsageSchema = new Schema({
   estimatedCostUsd: { type: Number, min: 0, default: null },
   durationMs: { type: Number, min: 0, default: 0 },
   status: { type: String, enum: ["succeeded", "failed"], default: "succeeded" },
+  providerRequestId: { type: String, default: null, maxlength: 120 },
+  errorCode: { type: String, default: null, maxlength: 100 },
   createdAt: { type: Date, default: Date.now, index: true },
 }, { timestamps: false })
 

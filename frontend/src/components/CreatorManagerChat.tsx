@@ -2091,7 +2091,9 @@ function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandO
       <button type="button" disabled={feedbackSaving} title="This response was useful" aria-label="This response was useful" aria-pressed={feedback === "helpful"} onClick={() => void saveFeedback("helpful")} className={`grid h-7 w-7 place-items-center rounded-full transition disabled:opacity-50 ${feedback === "helpful" ? "bg-[#f2eff8] text-[#5e51a8]" : "text-[#aaa4b5] hover:bg-[#f8f5fc] hover:text-[#5e51a8]"}`}><ThumbsUp size={13} /></button>
       <button type="button" disabled={feedbackSaving} title="This response needs improvement" aria-label="This response needs improvement" aria-pressed={feedback === "needs_improvement"} onClick={() => void saveFeedback("needs_improvement")} className={`grid h-7 w-7 place-items-center rounded-full transition disabled:opacity-50 ${feedback === "needs_improvement" ? "bg-[#fff4f6] text-[#a54661]" : "text-[#aaa4b5] hover:bg-[#fff4f6] hover:text-[#a54661]"}`}><ThumbsDown size={13} /></button>
     </div>}
-    {execution?.steps?.length ? <ExecutionTeamTrace steps={execution.steps} /> : null}
+    {execution && (execution.steps?.length || execution.status === "failed" || execution.status === "blocked" || execution.status === "partial")
+      ? <ExecutionTeamTrace steps={execution.steps || []} status={execution.status} />
+      : null}
   </div></div>
 }
 
@@ -2793,23 +2795,35 @@ function DemoAgentThinkingIndicator() {
   </div>
 }
 
-function ExecutionTeamTrace({ steps }: { steps: NonNullable<AiTeamChatMessage["execution"]>["steps"] }) {
+function ExecutionTeamTrace({ steps, status }: {
+  steps: NonNullable<AiTeamChatMessage["execution"]>["steps"]
+  status?: NonNullable<AiTeamChatMessage["execution"]>["status"]
+}) {
   const participants = steps.filter((step) => step.kind !== "policy")
     .filter((step, index, visible) => index === 0 || step.agentId !== visible[index - 1].agentId)
   const lastParticipant = participants[participants.length - 1]
-  if (!lastParticipant) return null
+  const tools = steps.filter((step) => Boolean(step.toolName))
+  const executionState = status === "partial" ? "Partially completed"
+    : status === "failed" ? "Execution failed"
+      : status === "blocked" ? "Execution blocked" : ""
+  if (!lastParticipant && !executionState) return null
 
   return <details className="manager-team-trace mt-2 border-t border-[#f0edf4] pt-1.5">
     <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-md py-0.5 text-[12px] text-[#817494] transition hover:text-[#5f4b83]">
-      <CollabMascot collabKey={lastParticipant.agentId} name={lastParticipant.agentName} size={18} />
-      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#8b68aa]" aria-hidden="true" />
-      <span className="min-w-0 flex-1 truncate"><span className="font-semibold text-[#66558f]">{agentNameForStep(lastParticipant.agentName, lastParticipant.agentId, lastParticipant.collabIdentity)}</span><span className="text-[#a39bae]"> - {agentTypeForStep(lastParticipant.kind, lastParticipant.agentId, lastParticipant.collabIdentity)} · {agentRoleForStep(lastParticipant.kind, lastParticipant.agentId, lastParticipant.collabIdentity)}</span></span>
+      {lastParticipant ? <CollabMascot collabKey={lastParticipant.agentId} name={lastParticipant.agentName} size={18} /> : <span className="grid h-[18px] w-[18px] place-items-center rounded-full bg-rose-50 text-[10px] font-bold text-rose-600">!</span>}
+      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${status === "failed" || status === "blocked" ? "bg-rose-500" : status === "partial" ? "bg-amber-500" : "bg-[#8b68aa]"}`} aria-hidden="true" />
+      <span className="min-w-0 flex-1 truncate">{executionState
+        ? <span className={`font-semibold ${status === "partial" ? "text-amber-700" : "text-rose-700"}`}>{executionState}</span>
+        : lastParticipant && <><span className="font-semibold text-[#66558f]">{agentNameForStep(lastParticipant.agentName, lastParticipant.agentId, lastParticipant.collabIdentity)}</span><span className="text-[#a39bae]"> - {agentTypeForStep(lastParticipant.kind, lastParticipant.agentId, lastParticipant.collabIdentity)} · {agentRoleForStep(lastParticipant.kind, lastParticipant.agentId, lastParticipant.collabIdentity)}</span></>}</span>
       <ChevronDown size={11} className="shrink-0 text-[#968da4] transition-transform" />
     </summary>
     <div className="ml-0.5 mt-1 space-y-1 border-l border-[#e4dced] py-0.5 pl-2.5">
       {participants.map((step, index) => <p key={`${step.agentId}-${index}`} className="flex min-w-0 items-center gap-1.5 truncate text-[12px] leading-3.5">
         <CollabMascot collabKey={step.agentId} name={step.agentName} size={16} />
         <span className="min-w-0 flex-1 truncate"><span className="font-medium text-[#66558f]">{agentNameForStep(step.agentName, step.agentId, step.collabIdentity)}</span><span className="text-[#a39bae]"> - {agentTypeForStep(step.kind, step.agentId, step.collabIdentity)} · {agentRoleForStep(step.kind, step.agentId, step.collabIdentity)}</span></span>
+      </p>)}
+      {tools.map((step, index) => <p key={`${step.toolName}-${index}`} className={`truncate text-[11px] leading-4 ${step.status === "failed" || step.status === "blocked" ? "text-rose-700" : "text-[#817494]"}`}>
+        Tool: {step.toolName} · {step.status}
       </p>)}
     </div>
   </details>

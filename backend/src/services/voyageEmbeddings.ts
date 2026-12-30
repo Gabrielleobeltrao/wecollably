@@ -7,9 +7,11 @@ export type VoyageInputType = "document" | "query"
 export type VoyageEmbedding = { vector: number[]; model: string; dimensions: number }
 export type VoyageUsageContext = {
   userId?: string | null
+  traceId?: string | null
   operation?: string
   onUsage?: (tokens: number, model: string) => void
   onFailure?: (reason: string) => void
+  onTrace?: (event: { operation: string; status: "started" | "succeeded" | "failed" | "blocked"; model: string; tokens?: number; durationMs?: number; providerRequestId?: string | null; errorCode?: string }) => void
 }
 
 export function getVoyageEmbeddingModel() {
@@ -103,8 +105,16 @@ export async function hasCompatibleVoyageEmbeddings(input: {
 export async function createVoyageEmbeddings(inputs: string[], inputType: VoyageInputType, context: VoyageUsageContext = {}): Promise<Array<VoyageEmbedding | null>> {
   const apiKey = process.env.VOYAGE_API_KEY?.trim()
   const texts = inputs.map((input) => String(input || "").trim().slice(0, 12_000))
-  if (!apiKey || !texts.length) return texts.map(() => null)
+  if (!texts.length) return []
   const model = getVoyageEmbeddingModel()
+  const operation = context.operation || `embedding_${inputType}`
+  const startedAt = Date.now()
+  const trace = (event: Parameters<NonNullable<VoyageUsageContext["onTrace"]>>[0]) => { try { context.onTrace?.(event) } catch { /* Tracing cannot change provider behavior. */ } }
+  if (!apiKey) {
+    trace({ operation, status: "blocked", model, errorCode: "voyage_not_configured" })
+    return texts.map(() => null)
+  }
+  trace({ operation, status: "started", model })
 
   let response: Response
   try {
@@ -116,12 +126,19 @@ export async function createVoyageEmbeddings(inputs: string[], inputType: Voyage
     })
   } catch (error: any) {
     console.error("[voyage] embedding request unavailable", error?.name || "network_error")
-    context.onFailure?.(error?.name === "TimeoutError" ? "voyage_timeout" : "voyage_network_error")
+    const errorCode = error?.name === "TimeoutError" ? "voyage_timeout" : "voyage_network_error"
+    context.onFailure?.(errorCode)
+    await recordAiProviderUsage({ userId: context.userId, traceId: context.traceId, provider: "voyage", operation, model, unit: "token", quantity: 0, durationMs: Date.now() - startedAt, status: "failed", errorCode })
+    trace({ operation, status: "failed", model, durationMs: Date.now() - startedAt, errorCode })
     return texts.map(() => null)
   }
   if (!response.ok) {
     console.error("[voyage] embedding request failed", response.status)
-    context.onFailure?.(`voyage_http_${response.status}`)
+    const errorCode = `voyage_http_${response.status}`
+    const providerRequestId = response.headers.get("x-request-id")
+    context.onFailure?.(errorCode)
+    await recordAiProviderUsage({ userId: context.userId, traceId: context.traceId, provider: "voyage", operation, model, unit: "token", quantity: 0, durationMs: Date.now() - startedAt, status: "failed", providerRequestId, errorCode })
+    trace({ operation, status: "failed", model, durationMs: Date.now() - startedAt, providerRequestId, errorCode })
     return texts.map(() => null)
   }
   const data: any = await response.json().catch(() => null)
@@ -130,13 +147,20 @@ export async function createVoyageEmbeddings(inputs: string[], inputType: Voyage
   if (Number.isFinite(totalTokens) && totalTokens >= 0) {
     await recordAiProviderUsage({
       userId: context.userId,
+      traceId: context.traceId,
       provider: "voyage",
-      operation: context.operation || `embedding_${inputType}`,
+      operation,
       model: String(data?.model || model),
       unit: "token",
       quantity: totalTokens,
+      durationMs: Date.now() - startedAt,
+      providerRequestId: response.headers.get("x-request-id"),
     })
     context.onUsage?.(totalTokens, String(data?.model || model))
+    trace({ operation, status: "succeeded", model: String(data?.model || model), tokens: totalTokens, durationMs: Date.now() - startedAt, providerRequestId: response.headers.get("x-request-id") })
+  } else {
+    await recordAiProviderUsage({ userId: context.userId, traceId: context.traceId, provider: "voyage", operation, model: String(data?.model || model), unit: "token", quantity: 0, durationMs: Date.now() - startedAt, status: "failed", providerRequestId: response.headers.get("x-request-id"), errorCode: "voyage_usage_missing" })
+    trace({ operation, status: "failed", model: String(data?.model || model), durationMs: Date.now() - startedAt, providerRequestId: response.headers.get("x-request-id"), errorCode: "voyage_usage_missing" })
   }
   return texts.map((_text, index) => {
     const vector = data?.data?.[index]?.embedding
