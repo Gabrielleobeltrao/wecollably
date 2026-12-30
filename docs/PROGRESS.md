@@ -1,5 +1,11 @@
 # Progresso e checkpoints
 
+## Exibição de Pulse, Maven e Radar em Collabs (2026-12-30)
+
+- Corrigida a lacuna entre `AI_TEAM_CATALOG` e `AI_TEAM_CHAT_SCOPES`: Pulse, Maven e Radar agora possuem scopes próprios visíveis ao creator, usados pelo endpoint do diretório de Collabs.
+- Os chats diretos descobrem somente as capabilities de seu especialista. Maven continua condicionado à permissão de leitura da inbox; as operações de Radar permanecem limitadas às campanhas visíveis e drafts não submetidos.
+- Regressão cobre presença no diretório e isolamento de tools por scope. Suíte completa backend: **251/251**; build backend e `git diff --check` passaram.
+
 ## Publicação AI LLM-first e Credits (2026-12-30)
 
 - Alterações consolidadas em `05b1ed4`, publicadas em `developer` e integradas a `main` em `7489dc3`. Rollback anterior à release preservado no tag `rollback-prod-e1db1aa-2026-12-30` (`e1db1aa2b143123cad6042214a302c5a406d0f71`).

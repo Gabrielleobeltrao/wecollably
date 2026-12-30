@@ -4,6 +4,7 @@ import { AI_AGENT_CONTEXT_VERSION, composeSharedAgentSystemPrompt } from "../src
 import { AI_AGENT_MODEL_CONFIG, AI_TEAM_AGENTS, AI_TEAM_COLLAB_IDENTITIES, getAiAgentInputContract } from "../src/services/aiTeamCatalog.js"
 import { buildLlmFirstHubContext, campaignPublicRecord, createLlmFirstResponsesHubTools, emailAnalysisPayload, sanitizeCampaignDraftAnswers, scopeHandoffFallback, shouldUseCreatorAccountManager } from "../src/services/aiTeamManager.js"
 import { listAiTeamCapabilityDefinitions, listAiTeamWorkflowDefinitions } from "../src/services/aiTeamWorkflowRegistry.js"
+import { getAiTeamCreatorCollabs } from "../src/services/aiTeamChatScopes.js"
 
 test("shared agent context is versioned, segmented, and does not copy private creator fields", () => {
   const prompt = composeSharedAgentSystemPrompt({
@@ -108,6 +109,34 @@ test("Hub discovery exposes optional Pulse, Maven, and Radar tools without invok
   assert.deepEqual(toolByName.get("maven_review_proposal")?.parameters.required, ["conversationId"])
   assert.deepEqual(toolByName.get("radar_search_campaigns")?.parameters.required, [])
   assert.deepEqual(toolByName.get("radar_prepare_application")?.parameters.required, ["campaignId"])
+})
+
+test("Pulse, Maven, and Radar appear in the creator Collabs directory with only their scoped tools", () => {
+  const creatorSpecialists = getAiTeamCreatorCollabs().filter((collab) => collab.kind === "specialist")
+  const visibleIds = new Set(creatorSpecialists.map((collab) => collab.id))
+  for (const id of ["specialist:pulse-specialist", "specialist:maven-specialist", "specialist:radar-specialist"]) {
+    assert.ok(visibleIds.has(id), `${id} must be returned by the creator Collabs directory`)
+  }
+
+  const user = { _id: "507f1f77bcf86cd799439011", role: "Creator", plan: "max" }
+  const discover = (collabId: string, settings: Record<string, unknown> = {}) => new Set(createLlmFirstResponsesHubTools({
+    userId: user._id, user, settings, conversation: { collabId },
+  }).map((tool) => tool.name))
+  const pulse = discover("specialist:pulse-specialist")
+  assert.ok(pulse.has("pulse_read_performance"))
+  assert.equal(pulse.has("maven_review_proposal"), false)
+  assert.equal(pulse.has("radar_search_campaigns"), false)
+
+  const maven = discover("specialist:maven-specialist", { inboxReadEnabled: true })
+  assert.ok(maven.has("maven_review_proposal"))
+  assert.equal(maven.has("pulse_read_performance"), false)
+  assert.equal(maven.has("radar_search_campaigns"), false)
+  assert.equal(discover("specialist:maven-specialist").has("maven_review_proposal"), false, "Maven must still respect inbox read permission")
+
+  const radar = discover("specialist:radar-specialist")
+  for (const name of ["radar_search_campaigns", "radar_read_campaign", "radar_read_applications", "radar_prepare_application"]) assert.ok(radar.has(name), name)
+  assert.equal(radar.has("pulse_read_performance"), false)
+  assert.equal(radar.has("maven_review_proposal"), false)
 })
 
 test("Compass avoids a second model interpretation when the Hub supplied an account operation", () => {
