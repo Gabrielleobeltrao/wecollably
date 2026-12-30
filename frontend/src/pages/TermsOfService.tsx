@@ -43,7 +43,7 @@ export default function TermsOfService() {
 
           <h2 className="pt-5 text-xl font-bold text-[#2f2b54]">3. Plans, usage and billing</h2>
           <p>
-            We offer Free, Pro, Plus and Max access with plan-specific limits and features. The current plan cards describe the available monthly email, AI-credit and template allowances. Plus includes 100 AI credits per billing period; Max includes unlimited AI usage with no user AI-credit deductions. Plus and Max include automated follow-up features. Limits, prices and features may change, subject to applicable notice requirements.
+            We offer Free, Pro, Plus and Max access with plan-specific limits and features. The current plan cards describe monthly email, AI-credit and template allowances. Plus currently includes 450 AI credits and Max 900 AI credits per billing cycle. AI credits are deducted using an estimate of provider cost by provider, model and reported usage. Plus and Max include automated follow-up features. Limits, prices and features may change, subject to applicable notice requirements.
           </p>
           <p>
             Paid subscriptions are billed through Stripe and may renew automatically as shown at checkout. You can manage or cancel an eligible Stripe subscription through Billing &amp; Payments. Administrator-granted or gifted access may not have a Stripe subscription or customer portal and may have a set expiration date instead. Cancellation generally takes effect at the end of the paid billing period, subject to the checkout terms and applicable law.
@@ -51,7 +51,7 @@ export default function TermsOfService() {
 
           <h2 className="pt-5 text-xl font-bold text-[#2f2b54]">4. AI-generated content</h2>
           <p>
-            AI tools can create starting drafts from instructions and relevant profile or brand context. AI output may be incomplete, inaccurate or unsuitable. You are responsible for reviewing and editing any output before saving or sending it. Plus AI usage consumes plan credits; Max AI usage is unlimited to the subscriber, though WeCollab continues to monitor provider usage and platform costs.
+            AI tools can create starting drafts from instructions and relevant profile or brand context. AI output may be incomplete, inaccurate or unsuitable. You are responsible for reviewing and editing any output before saving or sending it. AI operations consume plan credits according to estimated provider cost. Unused credits do not roll over unless the applicable plan terms state otherwise.
           </p>
 
           <h2 className="pt-5 text-xl font-bold text-[#2f2b54]">5. Social account connections and YouTube</h2>

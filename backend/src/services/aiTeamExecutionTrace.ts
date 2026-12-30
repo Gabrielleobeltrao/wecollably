@@ -84,6 +84,7 @@ export function recordAiTeamExecutionTrace(execution: any, input: {
   model?: string | null
   requestedModel?: string | null
   reasoningEffort?: string | null
+  contextVersion?: string | null
   inputTokens?: number
   outputTokens?: number
   cachedInputTokens?: number
@@ -115,7 +116,7 @@ export function recordAiTeamExecutionTrace(execution: any, input: {
     callId: label(input.callId, 120), callIndex: Number.isInteger(input.callIndex) ? input.callIndex : null,
     capability: label(input.capability), handler: label(input.handler), workflowId: label(input.workflowId),
     disposition: label(input.disposition),
-    model: label(input.model), requestedModel: label(input.requestedModel), reasoningEffort: label(input.reasoningEffort),
+    model: label(input.model), requestedModel: label(input.requestedModel), reasoningEffort: label(input.reasoningEffort), contextVersion: label(input.contextVersion),
     inputTokens: Math.max(0, Number(input.inputTokens) || 0), outputTokens: Math.max(0, Number(input.outputTokens) || 0),
     cachedInputTokens: Math.max(0, Number(input.cachedInputTokens) || 0), cacheWriteTokens: Math.max(0, Number(input.cacheWriteTokens) || 0),
     estimatedCostUsd: input.estimatedCostUsd == null ? null : Math.max(0, Number(input.estimatedCostUsd) || 0),

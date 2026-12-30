@@ -11,7 +11,6 @@ import {
 } from "../config/planCatalog.js"
 
 export {
-  AI_CREDITS_TOKENS_PER_UNIT,
   PLAN_CATALOG,
   PLAN_FEATURES,
   PLAN_LIMITS,
@@ -375,6 +374,20 @@ const userSchema = new Schema({
     monthKey: { type: String, default: null }, // "YYYY-MM"
     used:     { type: Number, default: 0 },
     charged:  { type: Number, default: null },
+    reservedMicroUsd: { type: Number, default: 0 },
+    schemeVersion: { type: Number, default: 1 },
+    bonusCredits: { type: Number, default: 0 },
+    bonusExpiresAt: { type: Date, default: null },
+    reservationIds: { type: [Schema.Types.ObjectId], default: [] },
+    settledReservationIds: { type: [Schema.Types.ObjectId], default: [] },
+  },
+  aiCreditsPolicy: {
+    monthlyLimit: { type: Number, default: null },
+    expiresAt: { type: Date, default: null },
+    suspended: { type: Boolean, default: false },
+    updatedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    updatedAt: { type: Date, default: null },
+    reason: { type: String, default: null, maxlength: 500 },
   },
 
   // Última config usada no AI Template Generator (popup de Templates).
@@ -511,22 +524,30 @@ userSchema.set("toJSON", {
 
     // AI credits — reseta quando o periodKey muda
     const configuredAiLimit = PLAN_LIMITS[plan]?.aiCredits
-    const aiLimit = configuredAiLimit === undefined ? PLAN_LIMITS.free.aiCredits : configuredAiLimit
-    const aiUnlimited = aiLimit === null
-    const rawAiUsage = ret.aiCreditsUsage?.monthKey === periodKey ? (ret.aiCreditsUsage?.used ?? 0) : 0
-    const aiUsed = aiUnlimited
-      ? rawAiUsage
-      : ret.aiCreditsUsage?.monthKey === periodKey
-        ? (ret.aiCreditsUsage?.charged ?? rawAiUsage)
-        : 0
+    const policyActive = !ret.aiCreditsPolicy?.expiresAt || new Date(ret.aiCreditsPolicy.expiresAt).getTime() > Date.now()
+    const aiLimit = policyActive && Number.isFinite(Number(ret.aiCreditsPolicy?.monthlyLimit)) && ret.aiCreditsPolicy?.monthlyLimit != null
+      ? Math.max(0, Number(ret.aiCreditsPolicy.monthlyLimit))
+      : configuredAiLimit === undefined ? PLAN_LIMITS.free.aiCredits : configuredAiLimit
+    // Token-era usage has no reliable dollar cost and starts at zero under v2;
+    // history remains in AiUsageLog and is never retroactively charged.
+    const usageMatches = ret.aiCreditsUsage?.monthKey === periodKey && ret.aiCreditsUsage?.schemeVersion === 2
+    const aiUsed = usageMatches ? Math.max(0, Number(ret.aiCreditsUsage?.used) || 0) : 0
+    const aiReserved = usageMatches ? Math.max(0, Number(ret.aiCreditsUsage?.reservedMicroUsd) || 0) / 10_000 : 0
+    const bonusActive = usageMatches && (!ret.aiCreditsUsage?.bonusExpiresAt || new Date(ret.aiCreditsUsage.bonusExpiresAt).getTime() > Date.now())
+    const effectiveAiLimit = aiLimit + (bonusActive ? Math.max(0, Number(ret.aiCreditsUsage?.bonusCredits) || 0) : 0)
     ret.aiCredits = {
-      limit:     aiLimit,
+      limit:     effectiveAiLimit,
       used:      aiUsed,
-      remaining: aiLimit === null ? null : Math.max(0, aiLimit - aiUsed),
-      unlimited: aiUnlimited,
+      reserved:  aiReserved,
+      remaining: Math.max(0, effectiveAiLimit - aiUsed - aiReserved),
+      suspended: policyActive && ret.aiCreditsPolicy?.suspended === true,
       monthKey:  periodKey,
       resetAt:   resetAt.toISOString(),
     }
+    // Internal reservation keys and administrator policy must not enter the
+    // creator-facing user payload; the derived balance above is sufficient.
+    delete ret.aiCreditsUsage
+    delete ret.aiCreditsPolicy
 
     ret.totalEmailsSent         = ret.totalEmailsSent ?? 0
     ret.totalFollowupEmailsSent = ret.totalFollowupEmailsSent ?? 0

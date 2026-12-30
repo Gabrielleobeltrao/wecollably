@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import { getResponsesHubModelConfig } from "./aiTeamCatalog.js"
+import { summarizeAiTeamResultCollections } from "./aiTeamConversationResultResolver.js"
 
 export type HubDiscoveredTool = {
   name: string
@@ -30,8 +31,8 @@ export type ResponsesHubInput = {
   maxOutputTokens?: number
   reasoningEffort?: string
   instructions?: string
-  onModelCallStart?(event: { callIndex: number; model: string; reasoningEffort: string | null; estimatedInputTokens: number; budgetRemainingTokens: number; finalizationReserveTokens: number; providerRequestAttempted: boolean }): void
-  onModelCall?(event: { callIndex: number; model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; estimatedInputTokens?: number; budgetUsedTokens?: number; budgetRemainingTokens?: number; finalizationReserveTokens?: number; requestOutputTokens?: number; providerRequestAttempted?: boolean; providerRequestId?: string | null; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: SanitizedAiHubException }): void
+  onModelCallStart?(event: { callIndex: number; model: string; reasoningEffort: string | null; estimatedInputTokens: number; budgetRemainingTokens: number; finalizationReserveTokens: number; providerRequestAttempted: boolean }): void | Promise<void>
+  onModelCall?(event: { callIndex: number; model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; estimatedInputTokens?: number; budgetUsedTokens?: number; budgetRemainingTokens?: number; finalizationReserveTokens?: number; requestOutputTokens?: number; providerRequestAttempted?: boolean; providerRequestId?: string | null; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: SanitizedAiHubException }): void | Promise<void>
   onCapabilityEvent?(event: { capability: string; action?: string; workflowId?: string | null; callId?: string | null; callIndex?: number; status: "started" | "succeeded" | "partial" | "awaiting_input" | "awaiting_confirmation" | "failed" | "blocked"; disposition?: string; errorCode?: string; failureStage?: string; durationMs?: number; evidenceToolNames?: string[]; argumentSummary?: Record<string, unknown>; errorDetails?: SanitizedResponsesApiError }): void
   onToolDiscovery?(event: { callIndex: number; toolNames: string[] }): void
 }
@@ -151,6 +152,28 @@ function compactContinuationValue(value: any, depth = 0): any {
   }))
 }
 
+function compactStructuredResultReference(value: any) {
+  const collections = Array.isArray(value?.collections) ? value.collections.slice(0, 8).map((collection: any) => ({
+    key: String(collection?.key || "").slice(0, 80),
+    itemCount: Math.max(0, Number(collection?.itemCount) || 0),
+    selectableIndexes: Array.isArray(collection?.selectableIndexes) ? collection.selectableIndexes.slice(0, 30) : [],
+    itemIds: Array.isArray(collection?.itemIds) ? collection.itemIds.slice(0, 4).map((id: unknown) => String(id).slice(0, 80)) : [],
+    itemIdsTruncated: collection?.itemIdsTruncated === true || Number(collection?.itemCount || 0) > 4,
+  })) : compactContinuationValue(value?.collections)
+  const extras = Object.fromEntries(Object.entries(value || {})
+    .filter(([key]) => !["reference", "kind", "workflowTaskId", "summary", "collections"].includes(key))
+    .slice(0, 8)
+    .map(([key, extra]) => [key, compactContinuationValue(Array.isArray(extra) ? extra.slice(0, 8) : extra)]))
+  return {
+    reference: String(value?.reference || "").slice(0, 80),
+    kind: String(value?.kind || "conversation_output").slice(0, 80),
+    workflowTaskId: String(value?.workflowTaskId || "").slice(0, 48),
+    summary: String(value?.summary || "").slice(0, 180),
+    collections,
+    ...extras,
+  }
+}
+
 /** Keep the task and result references needed for a follow-up while dropping
  * repeated profile, history, and namespace payloads from later loop calls. */
 export function compactResponsesHubContinuationPrompt(prompt: string): string {
@@ -165,24 +188,21 @@ export function compactResponsesHubContinuationPrompt(prompt: string): string {
       creatorContext: {
         accountRole: creator.accountRole,
         planTier: creator.planTier,
-        persistentMemory: compactContinuationValue((creator.persistentMemory || []).slice(-6)),
+        persistentMemory: compactContinuationValue((creator.persistentMemory || []).slice(-2)),
       },
-      platformContext: {
-        retrievedKnowledge: compactContinuationValue((platform.retrievedKnowledge || []).slice(0, 2)),
-      },
+      platformContext: { retrievedKnowledge: compactContinuationValue((platform.retrievedKnowledge || []).slice(0, 1)) },
       conversationContext: {
         currentRequest: String(conversation.currentRequest || "").slice(0, 1600),
-        summary: String(conversation.summary || "").slice(0, 1200),
-        recentMessages: compactContinuationValue((conversation.recentMessages || []).slice(-4)),
-        previousStructuredResults: compactContinuationValue((conversation.previousStructuredResults || []).slice(-8)),
+        summary: String(conversation.summary || "").slice(0, 600),
+        recentMessages: compactContinuationValue((conversation.recentMessages || []).slice(-2)),
+        previousStructuredResults: (conversation.previousStructuredResults || []).slice(-2).map(compactStructuredResultReference),
       },
       executionContext: {
         activeWorkflow: compactContinuationValue(execution.activeWorkflow),
-        pausedTasks: compactContinuationValue((execution.pausedTasks || []).slice(-2)),
+        pausedTasks: compactContinuationValue((execution.pausedTasks || []).slice(-1)),
         pendingInteraction: compactContinuationValue(execution.pendingInteraction),
         chatScope: compactContinuationValue(execution.chatScope),
         serverScopeBlock: execution.serverScopeBlock || null,
-        availableCapabilities: compactContinuationValue(execution.availableCapabilities),
       },
     })
   } catch {
@@ -192,6 +212,16 @@ export function compactResponsesHubContinuationPrompt(prompt: string): string {
 
 function compactCapabilityReceipt(item: { name: string; action?: string; args: Record<string, unknown>; result: any }) {
   const result = item.result && typeof item.result === "object" ? item.result : {}
+  const metadata = result.metadata && typeof result.metadata === "object" ? result.metadata : {}
+  const collections = summarizeAiTeamResultCollections(metadata).map((collection) => ({
+    key: collection.key, itemCount: collection.itemCount,
+    selectableIndexes: collection.selectableIndexes.slice(0, 30),
+    itemIds: collection.itemIds.slice(0, 4), itemIdsTruncated: collection.itemIdsTruncated,
+  }))
+  const metadataSummary = Object.fromEntries(Object.entries(metadata)
+    .filter(([key, value]) => !Array.isArray(value) && !/(?:address|password|secret|token|credential|stripe|payment|auth)/i.test(key))
+    .slice(0, 10)
+    .map(([key, value]) => [key, typeof value === "string" ? value.slice(0, ["body", "text", "content"].includes(key) ? 600 : 180) : value]))
   return compactContinuationValue({
     capability: item.name,
     action: item.action || null,
@@ -199,9 +229,12 @@ function compactCapabilityReceipt(item: { name: string; action?: string; args: R
     ok: result.ok !== false,
     disposition: result.disposition || null,
     errorCode: result.errorCode || null,
+    reference: result.reference || null,
+    kind: result.kind || metadata.kind || null,
+    workflowTaskId: result.workflowTaskId || null,
     text: typeof result.text === "string" ? result.text.slice(0, 900) : "",
     evidenceSteps: Array.isArray(result.evidenceSteps) ? result.evidenceSteps.slice(0, 8) : [],
-    metadata: result.metadata || null,
+    metadata: Object.keys(metadataSummary).length || collections.length ? { ...metadataSummary, collections } : null,
   })
 }
 
@@ -403,7 +436,7 @@ export function groundResponsesHubAnswer(text: string, toolResults: Array<{ resu
 /** Bounded Responses API function-calling loop. Tool implementations remain
  * server injected: model output can choose a capability, never grant access. */
 export async function runResponsesHub(input: ResponsesHubInput): Promise<{
-  text: string; steps: number; toolCalls: number; inputTokens: number; outputTokens: number;
+  text: string; steps: number; toolCalls: number; inputTokens: number; outputTokens: number; cachedInputTokens: number; cacheWriteTokens: number;
   toolResults: Array<{ name: string; action?: string; args: Record<string, unknown>; result: unknown }>
 }> {
   const apiKey = input.apiKey ?? process.env.OPENAI_API_KEY
@@ -420,6 +453,8 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
   let conversationInput: any[] = [...history, { role: "user", content: input.prompt }]
   let totalInput = 0
   let totalOutput = 0
+  let totalCachedInput = 0
+  let totalCacheWrite = 0
   let toolCalls = 0
   const toolResults: Array<{ name: string; action?: string; args: Record<string, unknown>; result: unknown }> = []
   const successfulResultsByTool = new Map<string, { args: Record<string, unknown>; result: unknown; modelOutput: unknown }>()
@@ -427,7 +462,7 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
   let modelCallIndex = 0
   const failWithState = (error: unknown): never => {
     const failure = error instanceof Error ? error : new Error(String(error || "ai_provider_error"))
-    Object.assign(failure, { hubState: { inputTokens: totalInput, outputTokens: totalOutput, toolCalls, toolResults: [...toolResults] } })
+    Object.assign(failure, { hubState: { inputTokens: totalInput, outputTokens: totalOutput, cachedInputTokens: totalCachedInput, cacheWriteTokens: totalCacheWrite, toolCalls, toolResults: [...toolResults] } })
     throw failure
   }
 
@@ -446,9 +481,9 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
     const remainingBudget = HUB_TURN_TOKEN_BUDGET - totalInput - totalOutput
     const reservedTokens = stopAfterToolResult ? 0 : HUB_FINALIZATION_RESERVE_TOKENS
     const availableOutputTokens = remainingBudget - estimatedInputTokens - reservedTokens
-    input.onModelCallStart?.({ callIndex, model, reasoningEffort: reasoningEffort || null, estimatedInputTokens, budgetRemainingTokens: Math.max(0, remainingBudget - estimatedInputTokens), finalizationReserveTokens: reservedTokens, providerRequestAttempted: availableOutputTokens >= 128 })
+    await input.onModelCallStart?.({ callIndex, model, reasoningEffort: reasoningEffort || null, estimatedInputTokens, budgetRemainingTokens: Math.max(0, remainingBudget - estimatedInputTokens), finalizationReserveTokens: reservedTokens, providerRequestAttempted: availableOutputTokens >= 128 })
     const requestOutputTokens = availableOutputTokens < 128 ? 0 : Math.max(128, Math.min(maxOutputTokens, Math.floor(availableOutputTokens)))
-    const recordCall = (status: "succeeded" | "failed", usage?: any, errorCode?: string, providerError?: SanitizedAiHubException, effectiveModel?: string, providerRequestId?: string | null, providerRequestAttempted = true) => input.onModelCall?.({
+    const recordCall = async (status: "succeeded" | "failed", usage?: any, errorCode?: string, providerError?: SanitizedAiHubException, effectiveModel?: string, providerRequestId?: string | null, providerRequestAttempted = true) => input.onModelCall?.({
       callIndex, model: effectiveModel || model, requestedModel: model, reasoningEffort,
       inputTokens: Math.max(0, Number(usage?.input_tokens) || 0),
       outputTokens: Math.max(0, Number(usage?.output_tokens) || 0),
@@ -461,7 +496,7 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
       durationMs: Math.max(0, Date.now() - callStartedAt), status, ...(errorCode ? { errorCode } : {}), ...(providerError ? { providerError } : {}),
     })
     if (availableOutputTokens < 128) {
-      recordCall("failed", undefined, "ai_turn_token_budget_exceeded", undefined, undefined, null, false)
+      await recordCall("failed", undefined, "ai_turn_token_budget_exceeded", undefined, undefined, null, false)
       return failWithState(new Error("ai_turn_token_budget_exceeded"))
     }
     try { response = await fetchImpl("https://api.openai.com/v1/responses", {
@@ -475,12 +510,12 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
         tools,
         tool_choice: stopAfterToolResult ? "none" : "auto", parallel_tool_calls: false, max_output_tokens: requestOutputTokens, store: false,
       }),
-    }) } catch (error) { recordCall("failed", undefined, error instanceof Error && error.name === "TimeoutError" ? "timeout" : "request_failed"); return failWithState(error) }
+    }) } catch (error) { await recordCall("failed", undefined, error instanceof Error && error.name === "TimeoutError" ? "timeout" : "request_failed"); return failWithState(error) }
     if (!response) return failWithState(new Error("ai_provider_error"))
     if (!response.ok) {
       let providerError: SanitizedResponsesApiError | undefined
       try { providerError = sanitizeResponsesApiError({ ...(await response.json()), status: response.status, providerRequestId: response.headers.get("x-request-id") }) } catch { /* Provider body is optional; never log it raw. */ }
-      recordCall("failed", undefined, response.status === 429 ? "rate_limited" : `http_${response.status}`, providerError, undefined, response.headers.get("x-request-id"))
+      await recordCall("failed", undefined, response.status === 429 ? "rate_limited" : `http_${response.status}`, providerError, undefined, response.headers.get("x-request-id"))
       const failure = new Error(response.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error")
       Object.assign(failure, {
         code: response.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error",
@@ -489,10 +524,12 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
       return failWithState(failure)
     }
     let data: any
-    try { data = await response.json() } catch (error) { recordCall("failed", undefined, "invalid_provider_response"); return failWithState(error) }
-    recordCall("succeeded", data?.usage, undefined, undefined, typeof data?.model === "string" ? data.model : undefined, response.headers.get("x-request-id") || (typeof data?.id === "string" ? data.id : null))
+    try { data = await response.json() } catch (error) { await recordCall("failed", undefined, "invalid_provider_response"); return failWithState(error) }
+    await recordCall("succeeded", data?.usage, undefined, undefined, typeof data?.model === "string" ? data.model : undefined, response.headers.get("x-request-id") || (typeof data?.id === "string" ? data.id : null))
     totalInput += Math.max(0, Number(data?.usage?.input_tokens) || 0)
     totalOutput += Math.max(0, Number(data?.usage?.output_tokens) || 0)
+    totalCachedInput += Math.max(0, Number(data?.usage?.input_tokens_details?.cached_tokens) || 0)
+    totalCacheWrite += Math.max(0, Number(data?.usage?.input_tokens_details?.cache_write_tokens ?? data?.usage?.cache_write_tokens) || 0)
     if (totalInput + totalOutput > HUB_TURN_TOKEN_BUDGET) return failWithState(new Error("ai_turn_token_budget_exceeded"))
     const output = Array.isArray(data?.output) ? data.output : []
     for (const item of output) {
@@ -506,7 +543,7 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
     if (!calls.length) {
       const text = responseText(data)
       if (!text) return failWithState(new Error("ai_empty_response"))
-      return { text, steps: step, toolCalls, inputTokens: totalInput, outputTokens: totalOutput, toolResults }
+      return { text, steps: step, toolCalls, inputTokens: totalInput, outputTokens: totalOutput, cachedInputTokens: totalCachedInput, cacheWriteTokens: totalCacheWrite, toolResults }
     }
     const functionCallOutputs: any[] = []
     const previousReceiptCount = toolResults.length

@@ -32,6 +32,8 @@ import { buildQuotaUsageCarryoverSet, getBillableEmailUsage, getEmailQuotaAddonS
 import { getMailDomain } from "../services/adminEmail.js"
 import { getAdminAffiliateWithdrawalSummary, getAdminUserAffiliateWithdrawals } from "./affiliateWithdrawal.controller.js"
 import { sendProfilePhoto } from "./creatorProfile.controller.js"
+import { AiCreditEvent } from "../models/aiCreditEvent.js"
+import { getAiCreditsStatus } from "../services/aiCredits.js"
 
 function escapeRegex(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -1187,6 +1189,113 @@ export async function getAdminUserProfilePhoto(req: Request, res: Response) {
   }
 }
 
+/** Admin-only AI credit ledger view. No provider request is made. */
+export async function getAdminUserAiCredits(req: Request, res: Response) {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "invalid_id" })
+    const user: any = await User.findById(req.params.id).lean()
+    if (!user) return res.status(404).json({ error: "user_not_found" })
+    const [events, byCategory] = await Promise.all([
+      AiCreditEvent.find({ userId: user._id }).sort({ createdAt: -1 }).limit(100).lean(),
+      AiCreditEvent.aggregate([
+        { $match: { userId: user._id, userAttributed: { $ne: false }, periodKey: getAiCreditsStatus(user).monthKey, kind: { $in: ["usage", "reservation_reconcile"] }, status: { $in: ["recorded", "reconciled"] } } },
+        { $group: { _id: { category: "$category", provider: "$provider", model: "$model", agentId: "$agentId" }, costMicroUsd: { $sum: "$actualCostMicroUsd" }, events: { $sum: 1 } } },
+        { $sort: { costMicroUsd: -1 } }, { $limit: 100 },
+      ]),
+    ])
+    return res.json({ credits: getAiCreditsStatus(user), policy: user.aiCreditsPolicy || null, events, byCategory })
+  } catch (error) {
+    console.error("[admin/ai-credits:get] failed", (error as any)?.name || "error")
+    return res.status(500).json({ error: "could_not_load_ai_credits" })
+  }
+}
+
+/** Admin changes are separately audited and do not grant plan features. */
+export async function adminUpdateUserAiCredits(req: Request, res: Response) {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "invalid_id" })
+    const user: any = await User.findById(req.params.id).lean()
+    if (!user) return res.status(404).json({ error: "user_not_found" })
+    const adminId = (req as any).user?._id || (req as any).user?.id
+    const action = String(req.body?.action || "")
+    const reason = String(req.body?.reason || "").trim().slice(0, 500)
+    if (!reason) return res.status(400).json({ error: "reason_required" })
+    const before = getAiCreditsStatus(user)
+    const set: Record<string, unknown> = {
+      "aiCreditsPolicy.updatedBy": new mongoose.Types.ObjectId(String(adminId)),
+      "aiCreditsPolicy.updatedAt": new Date(),
+      "aiCreditsPolicy.reason": reason,
+    }
+    if (action === "grant") {
+      const amount = Number(req.body?.amount)
+      if (!Number.isFinite(amount) || amount <= 0 || amount > 100_000) return res.status(400).json({ error: "invalid_credit_amount" })
+      const samePeriod = user.aiCreditsUsage?.monthKey === before.monthKey && user.aiCreditsUsage?.schemeVersion === 2
+      set["aiCreditsUsage.monthKey"] = before.monthKey
+      set["aiCreditsUsage.schemeVersion"] = 2
+      if (!samePeriod) {
+        set["aiCreditsUsage.used"] = 0
+        set["aiCreditsUsage.charged"] = 0
+        set["aiCreditsUsage.reservedMicroUsd"] = 0
+        set["aiCreditsUsage.reservationIds"] = []
+        set["aiCreditsUsage.settledReservationIds"] = []
+      }
+      set["aiCreditsUsage.bonusCredits"] = (samePeriod ? Math.max(0, Number(user.aiCreditsUsage?.bonusCredits) || 0) : 0) + amount
+      if (req.body?.expiresAt) {
+        const expiresAt = new Date(req.body.expiresAt)
+        if (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) return res.status(400).json({ error: "invalid_expiration" })
+        set["aiCreditsUsage.bonusExpiresAt"] = expiresAt
+      } else set["aiCreditsUsage.bonusExpiresAt"] = null
+    } else if (action === "restore") {
+      if (before.reserved > 0) return res.status(409).json({ error: "active_ai_reservations" })
+      set["aiCreditsUsage.monthKey"] = before.monthKey
+      set["aiCreditsUsage.schemeVersion"] = 2
+      set["aiCreditsUsage.used"] = 0
+      set["aiCreditsUsage.charged"] = 0
+      set["aiCreditsUsage.reservedMicroUsd"] = 0
+    } else if (action === "set_limit") {
+      const limit = Number(req.body?.monthlyLimit)
+      if (!Number.isFinite(limit) || limit < 0 || limit > 100_000) return res.status(400).json({ error: "invalid_monthly_limit" })
+      set["aiCreditsPolicy.monthlyLimit"] = limit
+      if (req.body?.expiresAt) {
+        const expiresAt = new Date(req.body.expiresAt)
+        if (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= Date.now()) return res.status(400).json({ error: "invalid_expiration" })
+        set["aiCreditsPolicy.expiresAt"] = expiresAt
+      } else set["aiCreditsPolicy.expiresAt"] = null
+    } else if (action === "suspend" || action === "restore_access") {
+      set["aiCreditsPolicy.suspended"] = action === "suspend"
+    } else if (action === "remove_overrides") {
+      set["aiCreditsPolicy.monthlyLimit"] = null
+      set["aiCreditsUsage.bonusCredits"] = 0
+      set["aiCreditsUsage.bonusExpiresAt"] = null
+      set["aiCreditsPolicy.expiresAt"] = null
+      set["aiCreditsPolicy.suspended"] = false
+    } else return res.status(400).json({ error: "invalid_action" })
+    const audit: any = await AiCreditEvent.create({
+      userId: user._id,
+      eventKey: `admin:${String(adminId)}:${Date.now()}:${randomBytes(6).toString("hex")}`,
+      kind: "admin_adjustment", status: "pending", periodKey: before.monthKey,
+      category: "admin_adjustment", tariffVersion: "admin-v1", adminId, reason,
+      adminSnapshot: { action, before: { limit: before.limit, used: before.used, remaining: before.remaining, suspended: before.suspended }, after: null },
+    })
+    try {
+      await User.updateOne({ _id: user._id }, { $set: set })
+    } catch (error) {
+      await AiCreditEvent.updateOne({ _id: audit._id, status: "pending" }, { $set: { status: "failed", failureCode: "admin_user_update_failed" } }).catch(() => undefined)
+      throw error
+    }
+    const updated: any = await User.findById(user._id).lean()
+    const after = getAiCreditsStatus(updated)
+    await AiCreditEvent.updateOne({ _id: audit._id, status: "pending" }, { $set: {
+      status: "recorded",
+      adminSnapshot: { action, before: { limit: before.limit, used: before.used, remaining: before.remaining, suspended: before.suspended }, after: { limit: after.limit, used: after.used, remaining: after.remaining, suspended: after.suspended } },
+    } })
+    return res.json({ credits: after, policy: updated.aiCreditsPolicy || null })
+  } catch (error) {
+    console.error("[admin/ai-credits:update] failed", (error as any)?.name || "error")
+    return res.status(500).json({ error: "could_not_update_ai_credits" })
+  }
+}
+
 /**
  * GET /admin/users/:id
  * Detalhe completo: campos + stats agregadas + últimas mensagens outbound.
@@ -1202,19 +1311,10 @@ export async function getUserDetail(req: Request, res: Response) {
 
     // Computa quota period + AI credits (mesmas helpers usadas no toJSON do user)
     const { getQuotaPeriodKey, getNextResetDate } = await import("../lib/quotaPeriod.js")
-    const { PLAN_LIMITS } = await import("../models/user.js")
     const periodKey = getQuotaPeriodKey(user)
     const resetAt   = getNextResetDate(user)
     const plan      = (user.plan || "free") as keyof typeof PLAN_LIMITS
-    const configuredAiLimit = PLAN_LIMITS[plan]?.aiCredits
-    const aiLimit   = configuredAiLimit === undefined ? PLAN_LIMITS.free.aiCredits : configuredAiLimit
-    const aiUnlimited = aiLimit === null
-    const aiRawUsage = user?.aiCreditsUsage?.monthKey === periodKey ? (user.aiCreditsUsage.used || 0) : 0
-    const aiUsed = aiUnlimited
-      ? aiRawUsage
-      : user?.aiCreditsUsage?.monthKey === periodKey
-        ? (user.aiCreditsUsage.charged ?? aiRawUsage)
-        : 0
+    const aiStatus = getAiCreditsStatus(user)
     const emailLimit = PLAN_LIMITS[plan]?.emailsPerMonth ?? PLAN_LIMITS.free.emailsPerMonth
     const emailUsed = await getBillableEmailUsage(oid, user)
     const emailQuotaAddons = await getEmailQuotaAddonSummary(oid)
@@ -1629,10 +1729,7 @@ export async function getUserDetail(req: Request, res: Response) {
         })) : [],
         // AI credits (com período aplicado) + billing info pra admin ver renovação
         aiCredits: {
-          limit:     aiLimit,
-          used:      aiUsed,
-          remaining: aiLimit === null ? null : Math.max(0, aiLimit - aiUsed),
-          unlimited: aiUnlimited,
+          ...aiStatus,
           monthKey:  periodKey,
           resetAt:   resetAt.toISOString(),
         },

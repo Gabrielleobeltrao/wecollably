@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test, { afterEach, beforeEach } from "node:test"
-import { buildSemanticBrandSearchTerms, createResponsesHubTurn, isExactPendingGeneratedBioApproval, isExactPreviouslyGeneratedProfileValue, mergeRegisteredCapabilityReceipts, normalizeResponsesHubRouteOutput, recommendBrandsForCreator, reconcileHubCapabilityReceipts } from "../src/services/aiTeamManager.js"
+import { BRAND_PITCH_BATCH_WRITER_INSTRUCTIONS, BRAND_PITCH_MAX_BODY_CHARS, buildSemanticBrandSearchTerms, createResponsesHubTurn, isExactPendingGeneratedBioApproval, isExactPreviouslyGeneratedProfileValue, mergeRegisteredCapabilityReceipts, normalizeResponsesHubRouteOutput, recommendBrandsForCreator, reconcileHubCapabilityReceipts } from "../src/services/aiTeamManager.js"
 
 const originalApiKey = process.env.OPENAI_API_KEY
 beforeEach(() => { process.env.OPENAI_API_KEY = "test-key" })
@@ -31,6 +31,12 @@ test("action-argument deliverable language survives router normalization", () =>
   assert.equal(plan.responseLanguage, "en")
   assert.equal(plan.requestedContentLanguage, "French")
   assert.equal(plan.pitchBody, "Bonjour.")
+})
+
+test("batch Pitch Writer instructions honor requested length without a fixed short-word cap", () => {
+  assert.match(BRAND_PITCH_BATCH_WRITER_INSTRUCTIONS, /honoring the creator's requested length/i)
+  assert.doesNotMatch(BRAND_PITCH_BATCH_WRITER_INSTRUCTIONS, /concise pitch/i)
+  assert.equal(BRAND_PITCH_MAX_BODY_CHARS, 2400)
 })
 
 test("Hub arguments control language, template edits, and inbox follow-up operation", () => {

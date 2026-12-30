@@ -21,7 +21,7 @@ import {
   isAdmin, updateAdminTalentOffer,
   listAdminUsers, getAdminUser, updateAdminUser, grantAdminEmailAddon, adminUpdateUserPushPreferences, getAdminConversation, adminUpdateAffiliateReferral,
   getAdminUserNotificationHistory,
-  getAdminUserAiContext, updateAdminCreatorMemory,
+  getAdminUserAiContext, updateAdminCreatorMemory, getAdminUserAiCredits, updateAdminUserAiCredits,
   adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminSetAffiliateWithdrawalAccess, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode,
   toPublicUrl, planLabel, aiGenerateTemplate,
   checkUsernameAvailable,
@@ -35,7 +35,7 @@ import {
   type UserPushPreferences,
 } from "../lib/api"
 
-type Tab = "account" | "settings" | "affiliate" | "templates" | "inbox" | "memory" | "talent" | "talent-offers"
+type Tab = "account" | "settings" | "affiliate" | "templates" | "inbox" | "memory" | "ai-usage" | "talent" | "talent-offers"
 
 function useDebounced<T>(value: T, delay = 300): T {
   const [v, setV] = useState(value)
@@ -648,7 +648,7 @@ export default function AdmUsers() {
                       icon={<Sparkles size={13} />}
                       label="AI credits"
                       used={detail.user.aiCredits?.used ?? 0}
-                      limit={detail.user.aiCredits?.unlimited ? null : detail.user.aiCredits?.limit ?? 0}
+                      limit={detail.user.aiCredits?.limit ?? 0}
                     />
                   </div>}
                 </div>
@@ -675,6 +675,7 @@ export default function AdmUsers() {
                 </>}
                 {detail?.talentContext?.asTalentManager && <TabButton active={tab === "talent"} onClick={() => setTab("talent")} icon={<UsersRound size={14} />}>Talent</TabButton>}
                 <TabButton active={tab === "memory"} onClick={() => setTab("memory")} icon={<Brain size={14} />}>AI Context</TabButton>
+                {!detail?.talentContext?.asTalentUser && <TabButton active={tab === "ai-usage"} onClick={() => setTab("ai-usage")} icon={<Sparkles size={14} />}>AI Usage</TabButton>}
                 <TabButton active={tab === "settings"} onClick={() => setTab("settings")} icon={<Smartphone size={14} />}>App & Notifications</TabButton>
               </div>}
 
@@ -710,7 +711,7 @@ export default function AdmUsers() {
                               icon={<Sparkles size={13} />}
                               label="AI credits"
                               used={detail.user.aiCredits?.used ?? 0}
-                              limit={detail.user.aiCredits?.unlimited ? null : detail.user.aiCredits?.limit ?? 0}
+                              limit={detail.user.aiCredits?.limit ?? 0}
                             />
                           </div>
                         </div>}
@@ -898,13 +899,13 @@ export default function AdmUsers() {
                             {detail.user.aiCredits && (
                               <UsageRow
                                 label="AI usage credits / limit"
-                                value={`${detail.user.aiCredits.used} / ${detail.user.aiCredits.unlimited ? "∞" : detail.user.aiCredits.limit}`}
+                                value={`${detail.user.aiCredits.used} / ${detail.user.aiCredits.limit}`}
                               />
                             )}
                             {detail.user.aiCredits && (
                               <UsageRow
                                 label="AI credits remaining"
-                                value={detail.user.aiCredits.unlimited ? "Unlimited" : (detail.user.aiCredits.remaining ?? 0)}
+                                value={detail.user.aiCredits.remaining ?? 0}
                               />
                             )}
                             {detail.user.aiCredits?.resetAt && (
@@ -1338,6 +1339,8 @@ export default function AdmUsers() {
                       error={aiContextError}
                       onMemoryUpdate={handleCreatorMemoryUpdate}
                     />}
+
+                    {tab === "ai-usage" && <AdminAiCreditsPanel userId={detail.user.id} />}
 
                   </div>
                 )}
@@ -3368,6 +3371,65 @@ function SocialAccountsCard({
       })}
     </div>
   )
+}
+
+function AdminAiCreditsPanel({ userId }: { userId: string }) {
+  const [data, setData] = useState<Awaited<ReturnType<typeof getAdminUserAiCredits>> | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [reason, setReason] = useState("")
+  const [amount, setAmount] = useState("50")
+  const [limit, setLimit] = useState("450")
+  const [expiresAt, setExpiresAt] = useState("")
+  const [error, setError] = useState("")
+  const reload = async () => {
+    setLoading(true)
+    try { setData(await getAdminUserAiCredits(userId)); setError("") }
+    catch (err: any) { setError(err?.message || "Could not load AI usage") }
+    finally { setLoading(false) }
+  }
+  useEffect(() => { void reload() }, [userId])
+  const apply = async (action: string, extra: Record<string, unknown> = {}) => {
+    if (!reason.trim()) { setError("An audit reason is required."); return }
+    setSaving(true)
+    try {
+      await updateAdminUserAiCredits(userId, { action, reason: reason.trim(), ...(expiresAt ? { expiresAt: new Date(expiresAt).toISOString() } : {}), ...extra } as any)
+      setReason("")
+      await reload()
+    } catch (err: any) { setError(err?.message || "Could not update AI credits") }
+    finally { setSaving(false) }
+  }
+  const credits = data?.credits
+  return <section className="space-y-4">
+    <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4">
+      <div className="flex items-start justify-between gap-4">
+        <div><h3 className="text-sm font-extrabold text-[#2f2b54]">AI Usage &amp; Credits</h3><p className="mt-1 text-xs text-[#64748b]">Provider cost is recorded in fractional credits. Plan feature permissions remain independent.</p></div>
+        <button type="button" onClick={() => void reload()} className="rounded-lg p-2 text-[#64748b] hover:bg-[#f6f3fa]" aria-label="Refresh AI usage"><RefreshCw size={14}/></button>
+      </div>
+      {loading ? <p className="mt-4 text-xs text-[#64748b]">Loading usage…</p> : credits && <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <QuotaCard icon={<Sparkles size={13}/>} label="Allowance" used={credits.used} limit={credits.limit}/>
+        <div className="rounded-xl border border-[#eeeaf4] bg-[#faf9fc] p-3"><div className="text-[10px] font-bold uppercase text-[#89839a]">Available</div><div className="mt-1 text-sm font-extrabold tabular-nums text-[#2f2b54]">{credits.remaining.toFixed(2)}</div><div className="text-[10px] text-[#89839a]">reserved {credits.reserved?.toFixed(2) || "0.00"}</div></div>
+        <div className="rounded-xl border border-[#eeeaf4] bg-[#faf9fc] p-3"><div className="text-[10px] font-bold uppercase text-[#89839a]">Provider cost</div><div className="mt-1 text-sm font-extrabold tabular-nums text-[#2f2b54]">${(credits.used / 100).toFixed(4)}</div></div>
+        <div className="rounded-xl border border-[#eeeaf4] bg-[#faf9fc] p-3"><div className="text-[10px] font-bold uppercase text-[#89839a]">Next renewal</div><div className="mt-1 text-sm font-extrabold text-[#2f2b54]">{fmt(credits.resetAt)}</div><div className="text-[10px] text-[#89839a]">{credits.suspended ? "AI suspended" : "AI access active"}</div></div>
+      </div>}
+      <div className="mt-4 grid gap-2 md:grid-cols-2">
+        <label className="text-[10px] font-bold text-[#64748b]">Audit reason<input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} className="mt-1 h-9 w-full rounded-lg border border-[#e6e8ec] px-3 text-xs text-[#2f2b54]" placeholder="Why is this adjustment needed?" /></label>
+        <label className="text-[10px] font-bold text-[#64748b]">Override expiration (optional)<input type="datetime-local" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-[#e6e8ec] px-3 text-xs text-[#2f2b54]" /></label>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <input aria-label="Credits to grant" type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className="h-9 w-24 rounded-lg border border-[#e6e8ec] px-2 text-xs" />
+        <button disabled={saving} onClick={() => void apply("grant", { amount: Number(amount) })} className="h-9 rounded-lg bg-[#5e51a8] px-3 text-xs font-bold text-white disabled:opacity-50">Grant credits</button>
+        <input aria-label="Monthly credit limit" type="number" min="0" step="1" value={limit} onChange={(e) => setLimit(e.target.value)} className="h-9 w-24 rounded-lg border border-[#e6e8ec] px-2 text-xs" />
+        <button disabled={saving} onClick={() => void apply("set_limit", { monthlyLimit: Number(limit) })} className="h-9 rounded-lg border border-[#ddd7ea] px-3 text-xs font-bold text-[#514477] disabled:opacity-50">Set monthly limit</button>
+        <button disabled={saving} onClick={() => void apply(credits?.suspended ? "restore_access" : "suspend")} className="h-9 rounded-lg border border-[#ddd7ea] px-3 text-xs font-bold text-[#514477] disabled:opacity-50">{credits?.suspended ? "Restore AI access" : "Suspend AI access"}</button>
+        <button disabled={saving} onClick={() => void apply("restore")} className="h-9 rounded-lg border border-[#ddd7ea] px-3 text-xs font-bold text-[#514477] disabled:opacity-50">Restore available balance</button>
+        <button disabled={saving} onClick={() => void apply("remove_overrides")} className="h-9 rounded-lg border border-[#ddd7ea] px-3 text-xs font-bold text-[#514477] disabled:opacity-50">Remove overrides</button>
+      </div>
+      {error && <p role="alert" className="mt-3 text-xs font-semibold text-red-600">{error}</p>}
+    </div>
+    {!!data?.byCategory?.length && <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4"><h4 className="mb-3 text-xs font-extrabold uppercase tracking-wide text-[#5e51a8]">Usage by category, provider and model</h4><div className="space-y-2">{data.byCategory.slice(0, 12).map((row, index) => <div key={index} className="flex justify-between gap-3 text-xs"><span className="truncate text-[#4b4564]">{row._id.category} · {row._id.provider || "unknown"} · {row._id.model || "unknown"}</span><span className="shrink-0 font-bold tabular-nums text-[#2f2b54]">${(row.costMicroUsd / 1_000_000).toFixed(6)} · {row.events} calls</span></div>)}</div></div>}
+    <div className="rounded-2xl border border-[#e6e8ec] bg-white p-4"><h4 className="mb-3 text-xs font-extrabold uppercase tracking-wide text-[#5e51a8]">Recent credit events</h4>{!data?.events.length ? <p className="text-xs text-[#89839a]">No cost-based events have been recorded for this cycle.</p> : <div className="space-y-2">{data.events.slice(0, 15).map((event, index) => <div key={String(event._id || index)} className="flex justify-between gap-3 border-b border-[#f2eff6] pb-2 text-xs"><span className="min-w-0 truncate text-[#4b4564]">{event.category} · {event.kind} · {event.status}{event.userAttributed === false ? " · platform cost, not charged" : ""}{event.model ? ` · ${event.model}` : ""}{event.failureCode ? ` · ${event.failureCode}` : ""}</span><span className="shrink-0 tabular-nums text-[#64748b]">${(Number(event.actualCostMicroUsd || event.estimatedCostMicroUsd || 0) / 1_000_000).toFixed(6)}</span></div>)}</div>}</div>
+  </section>
 }
 
 function SocialNumInput({

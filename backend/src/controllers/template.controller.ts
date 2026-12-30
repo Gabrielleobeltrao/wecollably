@@ -11,7 +11,8 @@ import {
   type TemplateTone, type TemplateLength, type TemplateGoal,
   type TemplateLanguage, type TemplateFormat, type TemplateEmoji,
 } from "../services/aiTemplateGenerator.js"
-import { precheckAiCredits, chargeAiCredits, tokensToCredits } from "../services/aiCredits.js"
+import { precheckAiCredits, usdToAiCredits, reserveAiCredits, reconcileAiCreditReservation, releaseAiCreditReservation } from "../services/aiCredits.js"
+import { getAiAgentModelConfig } from "../services/aiTeamCatalog.js"
 import { brandDescriptionNeedsReview, formatBrandAiContextForPrompt, getBrandAiContext } from "../services/brandAiContext.js"
 import { estimateAiModelCostUsd } from "../services/aiModelCosts.js"
 import { AiUsageLog } from "../models/aiUsageLog.js"
@@ -318,6 +319,8 @@ export async function upsertTemplate(req: Request, res: Response) {
  * enforces plan access and monthly credits.
  */
 export async function aiGenerateTemplateHandler(req: Request, res: Response) {
+  let activeReservationId: string | null = null
+  let activeReservationModel = ""
   try {
     const userId = getUserId(req)
     const user = await User.findById(userId).lean() as any
@@ -338,7 +341,7 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
       return res.status(402).json({
         error:   "ai_credits_exhausted",
         message: user.plan === "plus"
-          ? "You've used all your AI credits this month. Upgrade to Max for unlimited AI usage."
+          ? "You've used all your AI credits this billing period. They renew with your plan cycle."
           : "You've used all your AI credits this month. They renew on your billing date.",
         credits: credits.status,
       })
@@ -424,8 +427,15 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
     }
 
     const agentId = type === "initial" ? "pitch-writer" : type === "signature" ? "email-signature-designer" : "follow-up-writer"
+    const effectiveModel = getAiAgentModelConfig(agentId).model
+    activeReservationModel = effectiveModel
     const creatorContext = type === "signature" ? buildCreatorSignatureContext(user) : buildCreatorWritingContext(user)
     const generationStartedAt = Date.now()
+    const estimatedInputTokens = Math.ceil((rawPrompt.length + String(creatorContext || "").length + String(brandContext || "").length + 2400) / 3.5)
+    const estimatedCostUsd = estimateAiModelCostUsd(effectiveModel, estimatedInputTokens, 900)
+    if (estimatedCostUsd == null) return res.status(503).json({ error: "ai_tariff_unavailable" })
+    const reservation = await reserveAiCredits({ userId, estimatedCostUsd, eventKey: `template:${userId}:${generationStartedAt}`, category: "template_writer", provider: "openai", model: effectiveModel, agentId })
+    activeReservationId = reservation.reservationId
     const { template: generated, usage, raw } = await generateTemplate({
       prompt: rawPrompt, type,
       tone, length, goal, language, format, emoji,
@@ -440,10 +450,20 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
       apiKey,
     })
 
-    // Cobra créditos pelo total de tokens (input + output).
-    const usageCredits = tokensToCredits(usage.totalTokens)
-    const creditsAfter = await chargeAiCredits(userId, usageCredits)
-    const cost = creditsAfter.unlimited ? 0 : usageCredits
+    // Debit provider cost using the effective model and provider-reported cache.
+    const actualCostUsd = estimateAiModelCostUsd(raw.request.model, usage.promptTokens, usage.completionTokens, {
+      cachedInputTokens: usage.cachedInputTokens,
+      cacheWriteTokens: usage.cacheWriteTokens,
+    })
+    if (actualCostUsd == null) return res.status(503).json({ error: "ai_tariff_unavailable" })
+    const usageCredits = usdToAiCredits(actualCostUsd)
+    const creditsAfter = await reconcileAiCreditReservation({
+      reservationId: activeReservationId!, actualCostUsd,
+      inputTokens: usage.promptTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.completionTokens,
+    })
+    activeReservationId = null
+    if (!creditsAfter) return res.status(503).json({ error: "ai_credit_reconciliation_failed" })
+    const cost = usageCredits
 
     // Log de auditoria — fire-and-forget (não bloqueia o response)
     AiUsageLog.create({
@@ -538,6 +558,16 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
       ...(freshUser ? { user: freshUser } : {}),
     })
   } catch (e: any) {
+    if (activeReservationId && e?.usage) {
+      const failedCost = estimateAiModelCostUsd(activeReservationModel, Number(e.usage.prompt_tokens || 0), Number(e.usage.completion_tokens || 0), {
+        cachedInputTokens: Number(e.usage.prompt_tokens_details?.cached_tokens || 0),
+        cacheWriteTokens: Number(e.usage.prompt_tokens_details?.cache_write_tokens || 0),
+      })
+      if (failedCost != null) await reconcileAiCreditReservation({ reservationId: activeReservationId, actualCostUsd: failedCost, inputTokens: Number(e.usage.prompt_tokens || 0), cachedInputTokens: Number(e.usage.prompt_tokens_details?.cached_tokens || 0), outputTokens: Number(e.usage.completion_tokens || 0), failureCode: String(e?.code || "generation_failed"), chargeToUser: false }).catch(() => undefined)
+      else await releaseAiCreditReservation(activeReservationId, "ai_tariff_unavailable").catch(() => undefined)
+      activeReservationId = null
+    }
+    if (activeReservationId) await releaseAiCreditReservation(activeReservationId, String(e?.code || e?.message || "generation_failed").replace(/[^a-z0-9_.-]/gi, "_").slice(0, 100)).catch(() => undefined)
     const code = e?.code
     if (code === "rate_limited")    return res.status(429).json({ error: "rate_limited" })
     if (code === "upstream_error")  return res.status(502).json({ error: "upstream_error" })

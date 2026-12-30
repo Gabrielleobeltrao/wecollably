@@ -157,12 +157,16 @@ export async function buildQuotaUsageCarryoverSet(
     typeof monthKey === "string" && /^\d{4}-\d{2}$/.test(monthKey) && nextKey.startsWith(`${monthKey}-`)
   const aiMonthKey = previousUser?.aiCreditsUsage?.monthKey
   const aiLegacyKeyMatches = isLegacyMonthKeyForPeriod(aiMonthKey)
-  const aiUsed = aiMonthKey === previousKey || aiLegacyKeyMatches
-    ? Math.max(0, Number(previousUser.aiCreditsUsage.used) || 0)
-    : 0
-  const aiCharged = aiMonthKey === previousKey || aiLegacyKeyMatches
-    ? Math.max(0, Number(previousUser.aiCreditsUsage.charged ?? previousUser.aiCreditsUsage.used) || 0)
-    : 0
+  // Only carry forward balances created by the cost-based v2 system. Legacy
+  // token counters remain historical and never become a v2 credit debit.
+  const aiUsageIsV2 = Number(previousUser?.aiCreditsUsage?.schemeVersion || 1) === 2
+  const aiUsageMatches = aiUsageIsV2 && (aiMonthKey === previousKey || aiLegacyKeyMatches)
+  const aiUsed = aiUsageMatches ? Math.max(0, Number(previousUser.aiCreditsUsage.used) || 0) : 0
+  const aiReservedMicroUsd = aiUsageMatches ? Math.max(0, Number(previousUser.aiCreditsUsage.reservedMicroUsd) || 0) : 0
+  const aiReservationIds = aiUsageMatches && Array.isArray(previousUser.aiCreditsUsage.reservationIds) ? previousUser.aiCreditsUsage.reservationIds : []
+  const aiSettledReservationIds = aiUsageMatches && Array.isArray(previousUser.aiCreditsUsage.settledReservationIds) ? previousUser.aiCreditsUsage.settledReservationIds : []
+  const aiBonusCredits = aiUsageMatches ? Math.max(0, Number(previousUser.aiCreditsUsage.bonusCredits) || 0) : 0
+  const aiBonusExpiresAt = aiUsageMatches ? previousUser.aiCreditsUsage.bonusExpiresAt || null : null
   const followupMonthKey = previousUser?.followupUsage?.monthKey
   const followupLegacyKeyMatches = isLegacyMonthKeyForPeriod(followupMonthKey)
   const followupUsed = followupMonthKey === previousKey || followupLegacyKeyMatches
@@ -177,15 +181,27 @@ export async function buildQuotaUsageCarryoverSet(
     set["emailUsage.carryoverPeriodKey"] = nextKey
     set["emailUsage.carryoverStartAt"] = getQuotaPeriodStart(previousUser)
     set["aiCreditsUsage.monthKey"] = nextKey
+    set["aiCreditsUsage.schemeVersion"] = 2
     set["aiCreditsUsage.used"] = aiUsed
-    set["aiCreditsUsage.charged"] = aiCharged
+    set["aiCreditsUsage.charged"] = aiUsed
+    set["aiCreditsUsage.reservedMicroUsd"] = aiReservedMicroUsd
+    set["aiCreditsUsage.reservationIds"] = aiReservationIds
+    set["aiCreditsUsage.settledReservationIds"] = aiSettledReservationIds
+    set["aiCreditsUsage.bonusCredits"] = aiBonusCredits
+    set["aiCreditsUsage.bonusExpiresAt"] = aiBonusExpiresAt
     set["followupUsage.monthKey"] = nextKey
     set["followupUsage.sent"] = followupUsed
   } else {
     if (aiMonthKey !== nextKey && aiLegacyKeyMatches) {
       set["aiCreditsUsage.monthKey"] = nextKey
+      set["aiCreditsUsage.schemeVersion"] = 2
       set["aiCreditsUsage.used"] = aiUsed
-      set["aiCreditsUsage.charged"] = aiCharged
+      set["aiCreditsUsage.charged"] = aiUsed
+      set["aiCreditsUsage.reservedMicroUsd"] = aiReservedMicroUsd
+      set["aiCreditsUsage.reservationIds"] = aiReservationIds
+      set["aiCreditsUsage.settledReservationIds"] = aiSettledReservationIds
+      set["aiCreditsUsage.bonusCredits"] = aiBonusCredits
+      set["aiCreditsUsage.bonusExpiresAt"] = aiBonusExpiresAt
     }
     if (followupMonthKey !== nextKey && followupLegacyKeyMatches) {
       set["followupUsage.monthKey"] = nextKey

@@ -754,7 +754,7 @@ function LandingPageDesktop({ catalog, catalogError }: { catalog: PublicPlanCata
                     {[
                       { icon: Sparkles, title: "Start with your brief", desc: "Use your goal, selected tone and available profile or brand context to shape a first draft." },
                       { icon: Layers,   title: "Edit before sending", desc: "Save reusable templates or keep a draft. You stay in control of the final message." },
-                    { icon: Zap,      title: "Unlimited AI on Max",        desc: "Plus includes 100 AI credits each month. Max includes unlimited AI writing and Manager conversations, with usage tracked for transparency and no AI-credit deductions." },
+                    { icon: Zap,      title: "Cost-based AI credits",      desc: "Max includes 900 AI credits per billing cycle. Credits reflect provider and model costs, including cached input." },
                     ].map((mf, i) => (
                       <div key={i} className="flex items-start gap-3">
                         <div className="h-9 w-9 rounded-xl bg-white border border-[#e9e3ff] text-[#5e51a8] flex items-center justify-center shrink-0 shadow-sm">

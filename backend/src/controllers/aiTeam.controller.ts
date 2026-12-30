@@ -23,9 +23,10 @@ import { classifyAiTeamDomainOutcome } from "../services/aiTeamAgentLoop.js"
 import { buildAiTeamRegisteredChecklist, resolveAiTeamRegisteredOutcome } from "../services/aiTeamWorkflowEngine.js"
 import { getAiTeamWorkflowDefinition } from "../services/aiTeamWorkflowRegistry.js"
 import { getAiTeamWorkflowForManagerAction } from "../services/aiTeamWorkflowRegistry.js"
-import { getAiCreditsStatus } from "../services/aiCredits.js"
+import { getAiCreditsStatus, precheckAiCredits, reserveAiCredits, reconcileAiCreditReservation, releaseAiCreditReservation } from "../services/aiCredits.js"
 import { getVoyageExpectedEmbeddingDimensions, getVoyageVectorIndexName, inspectAtlasVectorIndex, isVoyageConfigured } from "../services/voyageEmbeddings.js"
 import { AiProviderUsage } from "../models/aiProviderUsage.js"
+import { AiCreditEvent } from "../models/aiCreditEvent.js"
 import { recordAiProviderUsage } from "../services/aiProviderUsage.js"
 import { invalidateInboxSummary } from "../services/inboxSummary.js"
 import { archiveConversationHandler, deleteConversationHandler, replyToConversationHandler, restoreConversationHandler, setConversationCategoryHandler, trashConversationHandler } from "./inbox.controller.js"
@@ -43,7 +44,7 @@ import { listBrandIntelligence } from "../services/brandIntelligence.js"
 import { listAiTeamCapabilityDefinitions, listAiTeamWorkflowDefinitions } from "../services/aiTeamWorkflowRegistry.js"
 import { presentHubClarification, presentHubOperationalFallback } from "../services/aiTeamConversationPolicy.js"
 import { getRuntimeIdentity } from "../services/runtimeIdentity.js"
-import { estimateAiModelCostUsd } from "../services/aiModelCosts.js"
+import { estimateAiModelCostUsd, estimateAiProviderMeteredCostUsd } from "../services/aiModelCosts.js"
 import { recordAiTeamExecutionTrace } from "../services/aiTeamExecutionTrace.js"
 
 const MINUTE = 60_000
@@ -144,7 +145,8 @@ export function safeUserMessage(error: any, prompt = "") {
   if (code === "ai_category_limit_reached") return "You’ve reached the inbox category limit. Remove a category before creating another."
   if (code === "ai_category_name_invalid") return "Use a category name between 2 and 40 characters."
   if (code === "ai_plan_required" || code === "ai_max_plan_required") return "The WeCollably Manager chat is included with Max."
-  if (code === "ai_credits_exhausted") return "You’ve used your AI credits for this billing period. Your credits reset with your plan cycle."
+  if (code === "ai_credits_exhausted") return "You’ve used your AI credits for this billing cycle. Your credits renew with your plan cycle."
+  if (code === "ai_access_suspended") return "AI access is temporarily paused for this account. Contact support if you need help."
   if (code === "ai_not_configured") return "The AI service is not configured yet. No inbox changes were made."
   if (code === "template_limit_reached") return "You’ve reached the template limit for your plan. No template was saved."
   if (code === "signature_feature_plan_required") return "Email signatures are available on Pro and above. No signature was changed."
@@ -497,6 +499,22 @@ export async function transcribeCreatorManagerAudio(req: Request, res: Response)
 
   const apiKey = process.env.OPENAI_API_KEY?.trim()
   if (!apiKey) return res.status(503).json({ error: "ai_not_configured" })
+  const userId = uid(req)
+  const account: any = await User.findById(userId).select({ plan: 1, aiCreditsUsage: 1, aiCreditsPolicy: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1 }).lean()
+  if (!account) return res.status(404).json({ error: "user_not_found" })
+  const precheck = precheckAiCredits(account)
+  if (precheck.planRequired) return res.status(403).json({ error: "ai_plan_required", credits: precheck.status })
+  if (!precheck.allowed) return res.status(402).json({ error: precheck.status.suspended ? "ai_access_suspended" : "ai_credits_exhausted", credits: precheck.status })
+  const durationMinutes = Math.min(MAX_MANAGER_AUDIO_DURATION_MS, Math.round(durationMs)) / 60_000
+  const estimatedCostUsd = estimateAiProviderMeteredCostUsd("openai", "gpt-transcribe", "minute", durationMinutes)
+  if (estimatedCostUsd == null) return res.status(503).json({ error: "ai_tariff_unavailable" })
+  let reservationId: string
+  try {
+    const reservation = await reserveAiCredits({ userId, estimatedCostUsd, eventKey: `audio:${userId}:${Date.now()}`, category: "audio_transcription", provider: "openai", model: "gpt-transcribe" })
+    reservationId = reservation.reservationId
+  } catch (error: any) {
+    return res.status(error?.message === "ai_credits_exhausted" ? 402 : 503).json({ error: error?.message === "ai_credits_exhausted" ? "ai_credits_exhausted" : "ai_credit_reservation_failed" })
+  }
   const providerStartedAt = Date.now()
 
   const form = new FormData()
@@ -516,18 +534,28 @@ export async function transcribeCreatorManagerAudio(req: Request, res: Response)
       signal: AbortSignal.timeout(90_000),
     })
   } catch (error: any) {
+    await releaseAiCreditReservation(reservationId, error?.name === "TimeoutError" ? "provider_timeout" : "provider_unavailable").catch(() => undefined)
     return res.status(503).json({ error: error?.name === "TimeoutError" ? "ai_provider_timeout" : "ai_provider_unavailable" })
   }
 
   if (!providerResponse.ok) {
     // Never log audio, transcript, or provider response content.
     console.error("[ai-team-transcription] OpenAI request failed", providerResponse.status)
+    await releaseAiCreditReservation(reservationId, `http_${providerResponse.status}`).catch(() => undefined)
     return res.status(providerResponse.status === 429 ? 429 : 502).json({ error: providerResponse.status === 429 ? "ai_provider_rate_limited" : "manager_audio_transcription_failed" })
   }
 
   const payload: any = await providerResponse.json().catch(() => null)
+  const actualCostUsd = estimateAiProviderMeteredCostUsd("openai", "gpt-transcribe", "minute", durationMinutes)
+  if (actualCostUsd == null) {
+    await releaseAiCreditReservation(reservationId, "ai_tariff_unavailable").catch(() => undefined)
+    return res.status(503).json({ error: "ai_tariff_unavailable" })
+  }
+  await reconcileAiCreditReservation({ reservationId, actualCostUsd }).catch((error) => {
+    console.error("[ai-team-transcription] credit reconciliation failed", (error as any)?.name || "error")
+  })
   await recordAiProviderUsage({
-    userId: uid(req),
+    userId,
     provider: "openai",
     operation: "manager_voice_transcription",
     model: "gpt-transcribe",
@@ -2214,7 +2242,7 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
     $nor: [EMPTY_AUTO_CATEGORIZATION_EXECUTION],
   }
   const providerMatch = window === "all" ? {} : { createdAt: { $gte: windowStart || new Date(Date.now() - days * 24 * 60 * MINUTE) } }
-  const [totals, byAgent, daily, byModel, byWorkflow, byUserRows, providerRows, providerUserRows, byRoute, byCapability, byError] = await Promise.all([
+  const [totals, byAgent, daily, byModel, byWorkflow, byUserRows, providerRows, providerUserRows, byRoute, byCapability, byError, creditRows] = await Promise.all([
     AiTeamExecution.aggregate([{ $match: match }, { $group: {
       _id: null, calls: { $sum: 1 }, succeeded: { $sum: { $cond: [{ $eq: ["$status", "succeeded"] }, 1, 0] } },
       partial: { $sum: { $cond: [{ $eq: ["$status", "partial"] }, 1, 0] } }, failed: { $sum: { $cond: [{ $eq: ["$status", "failed"] }, 1, 0] } },
@@ -2350,6 +2378,11 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
       { $group: { _id: "$errorCode", calls: { $sum: 1 }, latestAt: { $max: "$createdAt" } } },
       { $sort: { calls: -1, _id: 1 } }, { $limit: 8 },
     ]),
+    AiCreditEvent.aggregate([
+      { $match: { ...(window === "all" ? {} : { createdAt: { $gte: windowStart || new Date(Date.now() - days * 24 * 60 * MINUTE) } }), kind: { $in: ["usage", "reservation_reconcile"] } } },
+      { $group: { _id: { category: "$category", provider: "$provider", model: "$model", agentId: "$agentId", tariffVersion: "$tariffVersion", status: "$status" }, events: { $sum: 1 }, actualCostMicroUsd: { $sum: "$actualCostMicroUsd" }, inputTokens: { $sum: "$inputTokens" }, cachedInputTokens: { $sum: "$cachedInputTokens" }, outputTokens: { $sum: "$outputTokens" } } },
+      { $sort: { actualCostMicroUsd: -1 } }, { $limit: 200 },
+    ]),
   ])
   const row: any = totals[0] || {}
   const canonicalByAgent = new Map<string, any>()
@@ -2478,6 +2511,13 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
       estimatedCostUsd: providerCostKnown ? providerEstimatedCostUsd : null,
       byProvider: externalProviderUsage,
       byUser: providerUsageByUser,
+    },
+    creditAccounting: {
+      tariffVersion: "versioned_per_event",
+      userAttributed: (creditRows as any[]).map((item: any) => ({
+        ...item._id, events: Number(item.events || 0), costUsd: Number(item.actualCostMicroUsd || 0) / 1_000_000,
+        inputTokens: Number(item.inputTokens || 0), cachedInputTokens: Number(item.cachedInputTokens || 0), outputTokens: Number(item.outputTokens || 0),
+      })),
     },
   })
 }

@@ -1666,7 +1666,7 @@ function ManagerSettingsDialog({ settings: initial, canUseAI, canAutoIndexInbox,
               <div className="grid grid-cols-1 gap-2.5">
                 <SettingToggle title="Allow Manager to read my inbox" description={canAutoIndexInbox && draft.inboxAutoIndexEnabled ? "Max prepares all inbound messages, including marketing, for search automatically. The configured AI model processes excerpts up to 650 characters and saves short metadata, not raw email bodies. Only derived metadata goes to Voyage when semantic search is enabled." : "When you request search, indexing, or organization, selected inbound message excerpts are processed by the configured AI service. Saved analysis contains short metadata, not the raw email body."} checked={draft.inboxReadEnabled} onChange={(value) => toggle("inboxReadEnabled", value)} />
                 <SettingToggle title="Enable semantic inbox search" description="With your permission, WeCollably saves compact summaries and sends those derived summaries to Voyage AI to create private search embeddings. Raw email bodies are not sent to Voyage; provider usage may have separate charges." checked={draft.inboxEmbeddingEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxEmbeddingEnabled", value)} />
-                <SettingToggle title="Automatically index my inbox (Max)" description={canAutoIndexInbox ? `Max prepares old and new inbound messages for Manager search in background batches of eight. Provider usage is covered by the platform, not deducted from your monthly AI credits. You can pause this anytime. ${formatCompact(draft.inboxAutoIndexIndexedCount)} messages indexed so far.` : draft.inboxAutoIndexEnabled ? "Indexing is paused until this account has Max again. Turn it off to keep it paused if you upgrade later." : canUseAI ? "Automatic inbox indexing is available only for active Creator Max accounts. Admin and demo workspaces are excluded." : "Upgrade to Max to automatically prepare old and new inbound messages for Manager search."} checked={draft.inboxAutoIndexEnabled} disabled={!canAutoIndexInbox && !draft.inboxAutoIndexEnabled} onChange={(value) => toggle("inboxAutoIndexEnabled", value)} />
+                <SettingToggle title="Automatically index my inbox (Max)" description={canAutoIndexInbox ? `Max prepares old and new inbound messages for Manager search in background batches of eight. AI analysis and embeddings use this account's shared AI credits. Indexing pauses when credits are exhausted and can be paused here at any time. ${formatCompact(draft.inboxAutoIndexIndexedCount)} messages indexed so far.` : draft.inboxAutoIndexEnabled ? "Indexing is paused until this account has Max again. Turn it off to keep it paused if you upgrade later." : canUseAI ? "Automatic inbox indexing is available only for active Creator Max accounts. Admin and demo workspaces are excluded." : "Upgrade to Max to automatically prepare old and new inbound messages for Manager search."} checked={draft.inboxAutoIndexEnabled} disabled={!canAutoIndexInbox && !draft.inboxAutoIndexEnabled} onChange={(value) => toggle("inboxAutoIndexEnabled", value)} />
                 <SettingToggle title="Create categories and organize inbox" description="Allow category creation and assignment to conversations. Other inbox actions have separate permissions below." checked={draft.inboxCategoryWriteEnabled} disabled={!draft.inboxReadEnabled} onChange={(value) => toggle("inboxCategoryWriteEnabled", value)} />
               </div>
               <p className="mt-3 rounded-xl bg-[#f4f0f8] px-3 py-2.5 text-xs leading-5 text-[#746b85]">Turning off semantic search removes saved embeddings but keeps metadata. Turning off inbox access removes both metadata and embeddings for this account.</p>
@@ -1996,14 +1996,16 @@ function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandO
   const [feedback, setFeedback] = useState<"helpful" | "needs_improvement" | null>(message.execution?.userOutcome || null)
   const [feedbackSaving, setFeedbackSaving] = useState(false)
   const [feedbackStatus, setFeedbackStatus] = useState<"" | "saved" | "failed">("")
+  const feedbackExecutionId = String(message.execution?.id || "")
+  const canSubmitFeedback = /^[a-f\d]{24}$/i.test(feedbackExecutionId)
   useEffect(() => setVisibleBrandResultCount(5), [message.id])
   useEffect(() => setFeedback(message.execution?.userOutcome || null), [message.id, message.execution?.userOutcome])
   const saveFeedback = async (outcome: "helpful" | "needs_improvement") => {
-    if (!message.execution?.id || feedbackSaving) return
+    if (!canSubmitFeedback || feedbackSaving) return
     setFeedbackSaving(true)
     setFeedbackStatus("")
     try {
-      const result = await submitCreatorManagerExecutionFeedback(message.execution.id, outcome)
+      const result = await submitCreatorManagerExecutionFeedback(feedbackExecutionId, outcome)
       setFeedback(result.outcome)
       setFeedbackStatus("saved")
     } catch (error) {
@@ -2084,16 +2086,15 @@ function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandO
     {brandDraftBatch.length > 1 && <div className="mt-3 rounded-xl border border-emerald-100 bg-emerald-50/70 p-2.5"><p className="text-[11px] font-bold text-emerald-800">{brandDraftBatch.length} unsent pitch drafts</p><p className="mt-1 text-[12px] leading-4 text-emerald-800/75">No contacts are preselected. Review each draft and choose recipients before sending.</p><div className="mt-2 grid gap-1.5">{brandDraftBatch.map((draft: any) => <button key={String(draft.draftId)} type="button" disabled={!!brandComposerLoadingId} onClick={() => onOpenDraft?.(String(draft.draftId))} className="inline-flex min-h-7 items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-1.5 text-left text-[11px] font-bold text-[#5e51a8] shadow-sm hover:bg-[#faf8fd] disabled:opacity-50"><span className="min-w-0 truncate">{String(draft.brandName || "Brand")}{draft.subject ? ` · ${String(draft.subject)}` : ""}</span>{brandComposerLoadingId === String(draft.draftId) ? <LoaderCircle size={10} className="shrink-0 animate-spin" /> : <Mail size={10} className="shrink-0" />}</button>)}</div></div>}
     {message.metadata?.kind === "profile_updated" && <div className="mt-2 rounded-lg bg-emerald-50 px-2.5 py-2 text-[12px] font-semibold text-emerald-800">Updated: {(message.metadata.fields || []).join(", ")}</div>}
     {bioDraft && <section className="mt-3 rounded-xl border border-[#e5dcef] bg-[#faf8fd] p-2.5"><p className="text-[12px] font-extrabold text-[#514786]">Bio draft · review before applying</p><p className="mt-1.5 whitespace-pre-wrap text-[11px] leading-4 text-[#514a66]">{bioDraft}</p><button type="button" disabled={actionDisabled} onClick={() => onApplyBioDraft?.(bioDraft)} className="mt-2 inline-flex h-7 items-center gap-1 rounded-full gradient-brand px-3 text-[12px] font-bold text-white disabled:opacity-50"><Check size={10} /> Use this bio</button></section>}
-    {execution?.id && <div className="mt-2 flex min-h-7 items-center justify-end gap-1 border-t border-[#f0edf5] pt-1.5">
-      <span role="status" aria-live="polite" className={`mr-auto text-[10px] ${feedbackStatus === "failed" ? "text-rose-600" : "text-[#9690a4]"}`}>
-        {feedbackStatus === "saved" ? "Feedback saved" : feedbackStatus === "failed" ? "Couldn’t save feedback. Try again." : feedbackSaving ? "Saving…" : ""}
-      </span>
-      <button type="button" disabled={feedbackSaving} title="This response was useful" aria-label="This response was useful" aria-pressed={feedback === "helpful"} onClick={() => void saveFeedback("helpful")} className={`grid h-7 w-7 place-items-center rounded-full transition disabled:opacity-50 ${feedback === "helpful" ? "bg-[#f2eff8] text-[#5e51a8]" : "text-[#aaa4b5] hover:bg-[#f8f5fc] hover:text-[#5e51a8]"}`}><ThumbsUp size={13} /></button>
-      <button type="button" disabled={feedbackSaving} title="This response needs improvement" aria-label="This response needs improvement" aria-pressed={feedback === "needs_improvement"} onClick={() => void saveFeedback("needs_improvement")} className={`grid h-7 w-7 place-items-center rounded-full transition disabled:opacity-50 ${feedback === "needs_improvement" ? "bg-[#fff4f6] text-[#a54661]" : "text-[#aaa4b5] hover:bg-[#fff4f6] hover:text-[#a54661]"}`}><ThumbsDown size={13} /></button>
-    </div>}
-    {execution && (execution.steps?.length || execution.status === "failed" || execution.status === "blocked" || execution.status === "partial")
-      ? <ExecutionTeamTrace steps={execution.steps || []} status={execution.status} />
-      : null}
+    {execution?.id && <ExecutionTeamTrace
+      steps={execution.steps || []}
+      status={execution.status}
+      feedback={feedback}
+      feedbackSaving={feedbackSaving}
+      feedbackStatus={feedbackStatus}
+      feedbackEnabled={canSubmitFeedback}
+      onFeedback={(outcome) => void saveFeedback(outcome)}
+    />}
   </div></div>
 }
 
@@ -2795,10 +2796,16 @@ function DemoAgentThinkingIndicator() {
   </div>
 }
 
-function ExecutionTeamTrace({ steps, status }: {
+function ExecutionTeamTrace({ steps, status, feedback, feedbackSaving, feedbackStatus, feedbackEnabled, onFeedback }: {
   steps: NonNullable<AiTeamChatMessage["execution"]>["steps"]
   status?: NonNullable<AiTeamChatMessage["execution"]>["status"]
+  feedback: "helpful" | "needs_improvement" | null
+  feedbackSaving: boolean
+  feedbackStatus: "" | "saved" | "failed"
+  feedbackEnabled: boolean
+  onFeedback: (outcome: "helpful" | "needs_improvement") => void
 }) {
+  const [expanded, setExpanded] = useState(false)
   const participants = steps.filter((step) => step.kind !== "policy")
     .filter((step, index, visible) => index === 0 || step.agentId !== visible[index - 1].agentId)
   const lastParticipant = participants[participants.length - 1]
@@ -2806,18 +2813,29 @@ function ExecutionTeamTrace({ steps, status }: {
   const executionState = status === "partial" ? "Partially completed"
     : status === "failed" ? "Execution failed"
       : status === "blocked" ? "Execution blocked" : ""
-  if (!lastParticipant && !executionState) return null
+  const canExpand = Boolean(lastParticipant || executionState)
 
-  return <details className="manager-team-trace mt-2 border-t border-[#f0edf4] pt-1.5">
-    <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-md py-0.5 text-[12px] text-[#817494] transition hover:text-[#5f4b83]">
-      {lastParticipant ? <CollabMascot collabKey={lastParticipant.agentId} name={lastParticipant.agentName} size={18} /> : <span className="grid h-[18px] w-[18px] place-items-center rounded-full bg-rose-50 text-[10px] font-bold text-rose-600">!</span>}
-      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${status === "failed" || status === "blocked" ? "bg-rose-500" : status === "partial" ? "bg-amber-500" : "bg-[#8b68aa]"}`} aria-hidden="true" />
-      <span className="min-w-0 flex-1 truncate">{executionState
-        ? <span className={`font-semibold ${status === "partial" ? "text-amber-700" : "text-rose-700"}`}>{executionState}</span>
-        : lastParticipant && <><span className="font-semibold text-[#66558f]">{agentNameForStep(lastParticipant.agentName, lastParticipant.agentId, lastParticipant.collabIdentity)}</span><span className="text-[#a39bae]"> - {agentTypeForStep(lastParticipant.kind, lastParticipant.agentId, lastParticipant.collabIdentity)} · {agentRoleForStep(lastParticipant.kind, lastParticipant.agentId, lastParticipant.collabIdentity)}</span></>}</span>
-      <ChevronDown size={11} className="shrink-0 text-[#968da4] transition-transform" />
-    </summary>
-    <div className="ml-0.5 mt-1 space-y-1 border-l border-[#e4dced] py-0.5 pl-2.5">
+  return <div className="mt-2 min-w-0 border-t border-[#f0edf5] pt-1.5">
+    <div className="flex min-w-0 items-center gap-1">
+      {lastParticipant || executionState ? <span className="flex min-w-0 flex-1 items-center gap-1.5 py-0.5 text-[12px] text-[#817494]">
+        {lastParticipant ? <CollabMascot collabKey={lastParticipant.agentId} name={lastParticipant.agentName} size={18} /> : <span className="grid h-[18px] w-[18px] place-items-center rounded-full bg-rose-50 text-[10px] font-bold text-rose-600">!</span>}
+        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${status === "failed" || status === "blocked" ? "bg-rose-500" : status === "partial" ? "bg-amber-500" : "bg-[#8b68aa]"}`} aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate">{executionState
+          ? <span className={`font-semibold ${status === "partial" ? "text-amber-700" : "text-rose-700"}`}>{executionState}</span>
+          : lastParticipant && <><span className="font-semibold text-[#66558f]">{agentNameForStep(lastParticipant.agentName, lastParticipant.agentId, lastParticipant.collabIdentity)}</span><span className="text-[#a39bae]"> - {agentTypeForStep(lastParticipant.kind, lastParticipant.agentId, lastParticipant.collabIdentity)} · {agentRoleForStep(lastParticipant.kind, lastParticipant.agentId, lastParticipant.collabIdentity)}</span></>}</span>
+      </span> : <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-[#66558f]">Hub · response</span>}
+      {feedbackEnabled && <div className="flex shrink-0 items-center gap-0.5" aria-label="Rate this response">
+        <span role="status" aria-live="polite" className={`max-w-24 truncate text-[8px] ${feedbackStatus === "failed" ? "text-rose-600" : "text-[#9690a4]"}`}>
+          {feedbackStatus === "saved" ? "Saved" : feedbackStatus === "failed" ? "Couldn’t save" : feedbackSaving ? "Saving…" : ""}
+        </span>
+        <button type="button" disabled={feedbackSaving} title="This response was useful" aria-label="This response was useful" aria-pressed={feedback === "helpful"} onClick={() => onFeedback("helpful")} className={`grid h-6 w-6 place-items-center rounded-full transition disabled:opacity-50 ${feedback === "helpful" ? "bg-[#f2eff8] text-[#5e51a8]" : "text-[#aaa4b5] hover:bg-[#f8f5fc] hover:text-[#5e51a8]"}`}><ThumbsUp size={12} /></button>
+        <button type="button" disabled={feedbackSaving} title="This response needs improvement" aria-label="This response needs improvement" aria-pressed={feedback === "needs_improvement"} onClick={() => onFeedback("needs_improvement")} className={`grid h-6 w-6 place-items-center rounded-full transition disabled:opacity-50 ${feedback === "needs_improvement" ? "bg-[#fff4f6] text-[#a54661]" : "text-[#aaa4b5] hover:bg-[#fff4f6] hover:text-[#a54661]"}`}><ThumbsDown size={12} /></button>
+      </div>}
+      {canExpand && <button type="button" aria-expanded={expanded} aria-label={expanded ? "Hide Hub execution details" : "Show Hub execution details"} onClick={() => setExpanded((value) => !value)} className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-[#968da4] transition hover:bg-[#f7f4fa] hover:text-[#5f4b83]">
+        <ChevronDown size={11} className={`transition-transform ${expanded ? "rotate-180" : ""}`} />
+      </button>}
+    </div>
+    {expanded && canExpand && <div className="ml-0.5 mt-1 space-y-1 border-l border-[#e4dced] py-0.5 pl-2.5">
       {participants.map((step, index) => <p key={`${step.agentId}-${index}`} className="flex min-w-0 items-center gap-1.5 truncate text-[12px] leading-3.5">
         <CollabMascot collabKey={step.agentId} name={step.agentName} size={16} />
         <span className="min-w-0 flex-1 truncate"><span className="font-medium text-[#66558f]">{agentNameForStep(step.agentName, step.agentId, step.collabIdentity)}</span><span className="text-[#a39bae]"> - {agentTypeForStep(step.kind, step.agentId, step.collabIdentity)} · {agentRoleForStep(step.kind, step.agentId, step.collabIdentity)}</span></span>
@@ -2825,8 +2843,8 @@ function ExecutionTeamTrace({ steps, status }: {
       {tools.map((step, index) => <p key={`${step.toolName}-${index}`} className={`truncate text-[11px] leading-4 ${step.status === "failed" || step.status === "blocked" ? "text-rose-700" : "text-[#817494]"}`}>
         Tool: {step.toolName} · {step.status}
       </p>)}
-    </div>
-  </details>
+    </div>}
+  </div>
 }
 
 function ProfilePhotoActions({ hasPhoto, photoUrl, busy, notice, onUpload, onRemove }: { hasPhoto: boolean; photoUrl?: string | null; busy: boolean; notice: string; onUpload?: (file?: File) => void; onRemove?: () => void }) {

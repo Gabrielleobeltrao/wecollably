@@ -21,7 +21,7 @@ test("creator capability inventory is complete, classified, and cannot expose ma
   assert.deepEqual(validateAiTeamWorkflowRegistry(), [])
   const capabilities = listAiTeamCapabilityDefinitions()
   const byId = new Map(capabilities.map((item) => [item.id, item]))
-  assert.equal(capabilities.length, 97, "the registered capability inventory must remain at 97 entries")
+  assert.equal(capabilities.length, 103, "the registry includes the six currently registered Pulse, Maven, and Radar capabilities")
   for (const id of [
     "creator.brand.search", "creator.brand.recommendations", "creator.brand.campaign_application",
     "creator.email.attachments", "creator.followup.schedule", "creator.inbox.delete",

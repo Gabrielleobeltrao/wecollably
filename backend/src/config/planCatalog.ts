@@ -6,8 +6,6 @@
  * prices here are the existing public monthly prices and do not replace the
  * Stripe Price IDs used by checkout/webhooks.
  */
-export const AI_CREDITS_TOKENS_PER_UNIT = 100
-
 export const PLAN_CATALOG = {
   free: {
     name: "Free",
@@ -60,7 +58,7 @@ export const PLAN_CATALOG = {
     positioning: "AI Assisted",
     tagline: "Add AI writing and automated follow-ups to your workflow.",
     monthlyPriceUsd: 29.99,
-    limits: { templates: 10, emailsPerMonth: 300, aiCredits: 100 },
+    limits: { templates: 10, emailsPerMonth: 300, aiCredits: 450 },
     profileBannerThemes: ["signature", "sunset", "ocean", "blush", "pro-ember", "plus-prism"],
     features: {
       brandDiscovery: true,
@@ -81,11 +79,9 @@ export const PLAN_CATALOG = {
   max: {
     name: "Max",
     positioning: "AI Managed",
-    tagline: "Unlimited AI Manager and writing, with the highest monthly capacity.",
+    tagline: "AI Manager and writing, with the highest monthly capacity.",
     monthlyPriceUsd: 59.99,
-    // Max AI usage is unlimited to the subscriber. The platform still records
-    // token usage and estimated provider cost for internal reporting.
-    limits: { templates: 25, emailsPerMonth: 700, aiCredits: null },
+    limits: { templates: 25, emailsPerMonth: 700, aiCredits: 900 },
     profileBannerThemes: ["signature", "sunset", "ocean", "blush", "pro-ember", "plus-prism", "max-gold"],
     features: {
       brandDiscovery: true,
