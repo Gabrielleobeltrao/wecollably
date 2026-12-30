@@ -1,5 +1,19 @@
 # Progresso e checkpoints
 
+## Exibição de Pulse, Maven e Radar em Collabs (2026-12-30)
+
+- Corrigida a lacuna entre `AI_TEAM_CATALOG` e `AI_TEAM_CHAT_SCOPES`: Pulse, Maven e Radar agora possuem scopes próprios visíveis ao creator, usados pelo endpoint do diretório de Collabs.
+- Os chats diretos descobrem somente as capabilities de seu especialista. Maven continua condicionado à permissão de leitura da inbox; as operações de Radar permanecem limitadas às campanhas visíveis e drafts não submetidos.
+- Regressão cobre presença no diretório e isolamento de tools por scope. Suíte completa backend: **251/251**; build backend e `git diff --check` passaram.
+
+## Publicação AI LLM-first e Credits (2026-12-30)
+
+- Alterações consolidadas em `05b1ed4`, publicadas em `developer` e integradas a `main` em `7489dc3`. Rollback anterior à release preservado no tag `rollback-prod-e1db1aa-2026-12-30` (`e1db1aa2b143123cad6042214a302c5a406d0f71`).
+- Backend: suíte completa **250/250** e build passaram com Node `v20.20.2`. Frontend: build passou com Node `v20.20.2`; avisos existentes de importação dinâmica/estática e chunks grandes permanecem.
+- A leitura do inventário de produção não encontrou assinantes Stripe ativos Plus/Max; há uma assinatura Pro (franquia IA zero). O impacto remanescente é em grants/testes Max (cinco contas ultrapassaram 900 unidades legadas no ciclo atual), sem conversão nem cobrança retroativa.
+- O push de `main` não atualizou `/health/runtime`: a última resposta válida ainda reportou `e1db1aa2b143123cad6042214a302c5a406d0f71`; posteriormente `/health/runtime` e `/health` expiraram. O painel Coolify não está acessível nesta sessão e não há CLI/token de deploy disponível. **Deploy pendente**: recuperar acesso ao Coolify, implantar `main` e confirmar `7489dc3` e saúde dos endpoints antes de declarar a release ativa.
+- Antes da indisponibilidade, consulta somente de leitura confirmou índices Atlas vetoriais `READY` (1024/cosine), cobertura de 619/619 marcas e 502/502 análises de inbox, worker sem pendências/leasing/falhas naquele instante e ausência esperada do ledger v2 no runtime antigo. Não houve reprocessamento, geração de embeddings, envio ou alteração em contas/Stripe.
+
 ## Complemento de cobertura e apresentação de AI Credits (2026-12-29)
 
 - Auditoria dos providers: geração direta de pitch, follow-up, opened-no-reply e assinatura chama o especialista do catálogo e reserva/liquida uma vez; Hub, especialistas, análises da inbox, embeddings atribuíveis e transcrição usam o ledger. Embeddings/manutenção compartilhada do diretório e geração administrativa permanecem custo da plataforma.

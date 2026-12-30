@@ -4690,7 +4690,7 @@ export function campaignPublicRecord(campaign: any, brand: any) {
 function campaignSpecialistTools(input: { user: any; conversation: any; execution?: any }): HubDiscoveredTool[] {
   const user = input.user
   const campaignScope = getAiTeamChatScope(String(input.conversation?.collabId || ""))
-  const canReadCampaigns = isCreatorWorkspaceAccount(user) && !campaignScope
+  const canReadCampaigns = isCreatorWorkspaceAccount(user) && (!campaignScope || campaignScope.agentId === "radar-specialist")
   const tool = (name: string, workflowId: string, permission: string, description: string, properties: Record<string, unknown>, required: string[], execute: (args: Record<string, unknown>) => Promise<unknown>, domain: HubDiscoveredTool["domain"] = "account"): HubDiscoveredTool => ({
     name, domain, workflowId, permission, deferred: true, description, parameters: { type: "object", additionalProperties: false, properties, required }, execute,
   })
@@ -4804,7 +4804,7 @@ function analyticsAndDealTools(input: { user: any; conversation: any; settings: 
   const userId = userIdOf(user)
   const scope = getAiTeamChatScope(String(input.conversation?.collabId || ""))
   const tools: HubDiscoveredTool[] = []
-  if (!scope) {
+  if (!scope || scope.agentId === "pulse-specialist") {
     tools.push({
       name: "pulse_read_performance", domain: "account", deferred: true, workflowId: "creator.analytics.performance", permission: "creator.analytics.read",
       description: "Calculate deterministic performance metrics for the authenticated creator and ask Pulse to explain supported trends. Data includes the date window, unique brands, sent/delivered messages, open signals, human/automated/unknown replies, response rates by current category, follow-ups, quota and coverage. A reply is not a partnership. No mutation.",
@@ -4829,7 +4829,7 @@ function analyticsAndDealTools(input: { user: any; conversation: any; settings: 
       },
     })
   }
-  if (input.settings?.inboxReadEnabled === true && (!scope || (scope.actions as readonly string[]).includes("inbox_request"))) {
+  if (input.settings?.inboxReadEnabled === true && (!scope || scope.agentId === "maven-specialist")) {
     tools.push({
       name: "maven_review_proposal", domain: "inbox", deferred: true, workflowId: "creator.brand_deal.review", permission: "creator.inbox.read",
       description: "Read one selected creator-owned proposal conversation and ask Maven to identify evidenced terms, ambiguity, missing details, and negotiation options. Include source message IDs. Counterproposal mode returns an unsent draft only. Inbox read consent and thread ownership are checked on the server.",
