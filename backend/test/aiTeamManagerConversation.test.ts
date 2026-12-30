@@ -163,6 +163,18 @@ test("a later failed capability preserves the earlier successful receipt as part
   assert.equal(execution.failureDetails.message, "sanitized")
 })
 
+test("a direct specialized capability receipt survives a later Hub token-budget failure", () => {
+  const execution: any = { status: "failed", errorCode: null, resultSummary: "later failure" }
+  const changed = reconcileHubCapabilityReceipts(execution, [
+    { name: "maven_search_inbox", result: { ok: true, disposition: "completed", workflowId: "creator.inbox.search", results: [{ conversationId: "conversation-1" }] } },
+    { name: "maven_review_proposal", result: { ok: true, disposition: "completed", workflowId: "creator.brand_deal.review", sourceSubject: "Copper Pine proposal", terms: [{ term: "Compensation", status: "explicit", value: "USD 450" }] } },
+  ], { type: "Error", code: null, param: null, message: "ai_turn_token_budget_exceeded" })
+  assert.equal(changed, true)
+  assert.equal(execution.status, "partial")
+  assert.equal(execution.errorCode, "hub_followup_failed")
+  assert.equal(execution.failureStage, "hub_capability_followup")
+})
+
 test("a required failed capability cannot be reconciled as succeeded", () => {
   const execution: any = { status: "running", errorCode: null, steps: [] }
   const changed = reconcileHubCapabilityReceipts(execution, [{

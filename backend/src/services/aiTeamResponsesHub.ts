@@ -416,7 +416,47 @@ function hasNewOperationInput(tool: HubDiscoveredTool, previous: Record<string, 
 /** For result kinds with an ordered entity collection, render the exact
  * server-returned rows. The model still chooses and executes the capability;
  * it cannot add names or reorder the resolver's positional contract. */
-export function groundResponsesHubAnswer(text: string, toolResults: Array<{ result?: any }>) {
+export function groundResponsesHubAnswer(text: string, toolResults: Array<{ name?: string; result?: any }>, language: "pt" | "en" = "en") {
+  const campaignReceipt = [...toolResults].reverse().find((item) => item.name === "radar_search_campaigns" && isSuccessfulReceipt(item.result))?.result
+  if (Array.isArray(campaignReceipt?.campaigns) && campaignReceipt.campaigns.length) {
+    const label = language === "pt" ? "Campanhas encontradas:" : "Campaigns found:"
+    const rows = campaignReceipt.campaigns.slice(0, 20).map((campaign: any) => {
+      const name = [String(campaign.brandName || "").trim(), String(campaign.title || "").trim()].filter(Boolean).join(" — ")
+      const type = String(campaign.compensation?.type || "unknown")
+      const rawMinimum = campaign.compensation?.minUsd
+      const rawMaximum = campaign.compensation?.maxUsd
+      const minimum = Number(rawMinimum)
+      const maximum = Number(rawMaximum)
+      const hasMinimum = rawMinimum != null && rawMinimum !== "" && Number.isFinite(minimum)
+      const hasMaximum = rawMaximum != null && rawMaximum !== "" && Number.isFinite(maximum)
+      const compensation = type === "paid"
+        ? hasMinimum && hasMaximum ? `USD ${minimum}–${maximum}` : hasMinimum ? `USD ${minimum}+` : hasMaximum ? `up to USD ${maximum}` : (language === "pt" ? "remunerada; valor não informado" : "paid; amount not provided")
+        : type
+      const open = campaign.backendOpenNow === true
+      const remaining = Number(campaign.remainingSlots)
+      const availability = open
+        ? `${language === "pt" ? "aberta" : "open now"}${Number.isFinite(remaining) ? `; ${remaining} ${language === "pt" ? "vagas restantes" : "slots remaining"}` : ""}`
+        : (language === "pt" ? "não está aberta agora" : "not open now")
+      return `${name || String(campaign.id || "Campaign")} — ${compensation} — ${availability}`
+    })
+    return `${label}\n${rows.join("\n")}`
+  }
+
+  const mavenReceipt = [...toolResults].reverse().find((item) => item.name === "maven_review_proposal" && isSuccessfulReceipt(item.result))?.result
+  if (Array.isArray(mavenReceipt?.terms) && mavenReceipt.terms.length) {
+    const label = language === "pt" ? "Termos identificados na proposta:" : "Proposal terms identified:"
+    const source = String(mavenReceipt.sourceSubject || "").trim()
+    const rows = mavenReceipt.terms.slice(0, 18).map((term: any) => {
+      const status = String(term.status || "not_stated")
+      const statusLabel = language === "pt"
+        ? status === "explicit" ? "explícito" : status === "ambiguous" ? "ambíguo" : "não informado"
+        : status === "explicit" ? "explicit" : status === "ambiguous" ? "ambiguous" : "not stated"
+      return `- ${String(term.term || "Term").slice(0, 80)} (${statusLabel}): ${String(term.value || "").slice(0, 500)}`
+    })
+    const questions = Array.isArray(mavenReceipt.questions) ? mavenReceipt.questions.slice(0, 6).map((item: unknown) => `- ${String(item).slice(0, 300)}`) : []
+    return [label, ...(source ? [`${language === "pt" ? "Fonte" : "Source"}: ${source}`] : []), ...rows, ...(questions.length ? [language === "pt" ? "\nPontos a esclarecer:" : "\nQuestions to clarify:", ...questions] : [])].join("\n")
+  }
+
   const receipt = [...toolResults].reverse().map((item) => item.result).find((item) => isSuccessfulReceipt(item)
     && ["brand_search_results", "email_draft_created"].includes(String(item?.metadata?.kind || "")))
   if (!receipt?.metadata) return text

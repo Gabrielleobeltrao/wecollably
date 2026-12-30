@@ -72,6 +72,7 @@ test("controller → Responses Hub → account handler persists one real handler
     async save() { conversationSaves += 1 },
   }
   const executionRows: any[] = []
+  const userProjections: any[] = []
   let persistedExecution: any = null
   const originalFetch = originals.fetch
   let apiCalls = 0
@@ -85,7 +86,7 @@ test("controller → Responses Hub → account handler persists one real handler
       maxInboxDataEligibleSince: new Date(Date.now() - 60_000), brandSearchEnabled: true,
       brandPitchDraftEnabled: true, brandChatSendEnabled: false,
     }) })
-    ;(User as any).findById = () => ({ select() { return this }, lean: async () => user })
+    ;(User as any).findById = () => ({ select(projection: any) { userProjections.push(projection); return this }, lean: async () => user })
     ;(User as any).findOneAndUpdate = () => ({ select() { return this }, lean: async () => ({ ...user, aiCreditsUsage: { monthKey: "test", used: 1, charged: 0 } }) })
     ;(User as any).findOne = () => ({ select() { return this }, lean: async () => user })
     ;(User as any).updateOne = async () => ({ modifiedCount: 1 })
@@ -180,6 +181,7 @@ test("controller → Responses Hub → account handler persists one real handler
     assert.equal(responseBody.message.metadata.kind, "account_plan_answer")
     assert.equal(responseBody.execution.routedAction, "account_request")
     assert.equal(responseBody.execution.status, "succeeded")
+    assert.ok(userProjections.some((projection) => projection.role === 1), "the runtime user projection includes role for Creator workspace capability checks")
     assert.equal(responseBody.execution.inputTokens, 100)
     assert.equal(responseBody.execution.outputTokens, 32)
     assert.equal(responseBody.execution.model, "gpt-6-luna", "the execution identifies the model used by the Hub")

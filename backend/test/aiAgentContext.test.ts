@@ -4,7 +4,7 @@ import { AI_AGENT_CONTEXT_VERSION, composeSharedAgentSystemPrompt } from "../src
 import { AI_AGENT_MODEL_CONFIG, AI_TEAM_AGENTS, AI_TEAM_COLLAB_IDENTITIES, getAiAgentInputContract } from "../src/services/aiTeamCatalog.js"
 import { buildLlmFirstHubContext, campaignPublicRecord, createLlmFirstResponsesHubTools, emailAnalysisPayload, sanitizeCampaignDraftAnswers, scopeHandoffFallback, shouldUseCreatorAccountManager } from "../src/services/aiTeamManager.js"
 import { listAiTeamCapabilityDefinitions, listAiTeamWorkflowDefinitions } from "../src/services/aiTeamWorkflowRegistry.js"
-import { getAiTeamCreatorCollabs } from "../src/services/aiTeamChatScopes.js"
+import { aiTeamChatScopeAllowsInboxIntent, aiTeamChatScopeAllowsInboxOperation, getAiTeamCreatorCollabs } from "../src/services/aiTeamChatScopes.js"
 
 test("shared agent context is versioned, segmented, and does not copy private creator fields", () => {
   const prompt = composeSharedAgentSystemPrompt({
@@ -129,14 +129,30 @@ test("Pulse, Maven, and Radar appear in the creator Collabs directory with only 
 
   const maven = discover("specialist:maven-specialist", { inboxReadEnabled: true })
   assert.ok(maven.has("maven_review_proposal"))
+  assert.ok(maven.has("maven_search_inbox"), "Maven can use the existing read-only inbox search before analyzing a proposal")
+  assert.equal(maven.has("hub_route_search_inbox"), false, "Maven search returns results to the LLM loop instead of stopping at the interactive selector workflow")
+  const mavenSearch = createLlmFirstResponsesHubTools({ userId: user._id, user, settings: { inboxReadEnabled: true }, conversation: { collabId: "specialist:maven-specialist" } }).find((tool) => tool.name === "maven_search_inbox")
+  assert.deepEqual(mavenSearch?.parameters.required, ["query"])
+  assert.equal(mavenSearch?.permission, "creator.inbox.read")
+  assert.equal(mavenSearch?.workflowId, "creator.inbox.search")
+  assert.equal(aiTeamChatScopeAllowsInboxIntent("specialist:maven-specialist", "search"), true)
+  assert.equal(aiTeamChatScopeAllowsInboxOperation("specialist:maven-specialist", "read"), true)
   assert.equal(maven.has("pulse_read_performance"), false)
   assert.equal(maven.has("radar_search_campaigns"), false)
   assert.equal(discover("specialist:maven-specialist").has("maven_review_proposal"), false, "Maven must still respect inbox read permission")
+  assert.equal(discover("specialist:maven-specialist").has("maven_search_inbox"), false, "inbox search remains behind inbox read permission")
+  const replyOnly = discover("specialist:maven-specialist", { inboxReplyEnabled: true })
+  assert.equal(replyOnly.has("maven_search_inbox"), false, "reply permission alone does not grant inbox search")
+  assert.equal(replyOnly.has("maven_review_proposal"), false, "proposal analysis also requires inbox read permission")
 
   const radar = discover("specialist:radar-specialist")
   for (const name of ["radar_search_campaigns", "radar_read_campaign", "radar_read_applications", "radar_prepare_application"]) assert.ok(radar.has(name), name)
   assert.equal(radar.has("pulse_read_performance"), false)
   assert.equal(radar.has("maven_review_proposal"), false)
+  const radarWithoutRole = new Set(createLlmFirstResponsesHubTools({
+    userId: user._id, user: { _id: user._id, plan: "max" }, settings: {}, conversation: { collabId: "specialist:radar-specialist" },
+  }).map((tool) => tool.name))
+  assert.equal(radarWithoutRole.has("radar_search_campaigns"), false, "Radar tools require the creator workspace role")
 })
 
 test("Compass avoids a second model interpretation when the Hub supplied an account operation", () => {

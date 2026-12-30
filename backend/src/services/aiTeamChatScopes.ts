@@ -194,6 +194,8 @@ export const AI_TEAM_CHAT_SCOPES: Record<string, AiTeamChatScopeDefinition> = {
     creatorVisible: true,
     creatorKind: "specialist",
     agentId: "maven-specialist",
+    inboxOperations: ["read"],
+    inboxIntents: ["search"],
   },
   "specialist:radar-specialist": {
     name: "Radar",

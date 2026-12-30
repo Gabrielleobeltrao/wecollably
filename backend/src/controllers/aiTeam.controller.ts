@@ -1484,7 +1484,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   const requestId = suppliedRequestId || new mongoose.Types.ObjectId().toString()
   const executionId = new mongoose.Types.ObjectId()
   const traceId = executionId.toString()
-  const user = await User.findById(userId).select({ plan: 1, aiCreditsUsage: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, timezone: 1, affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean() as any
+  const user = await User.findById(userId).select({ role: 1, plan: 1, aiCreditsUsage: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, timezone: 1, affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean() as any
   if (!user) return res.status(404).json({ error: "user_not_found" })
   const conversation: any = await AiTeamConversation.findOne({ _id: req.params.id, userId: new mongoose.Types.ObjectId(userId) })
   if (!conversation) return res.status(404).json({ error: "manager_conversation_not_found" })
