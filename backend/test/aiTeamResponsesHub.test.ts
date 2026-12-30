@@ -409,6 +409,22 @@ test("structured brand responses preserve result order and exclude model-invente
   assert.equal(result, "Encontrei 3 marcas elegíveis.\n\n1. The Kript\n2. Frontier Airlines\n3. Casely")
 })
 
+test("campaign search responses are rendered from exact handler results even when model text denies results", () => {
+  const result = groundResponsesHubAnswer("I don’t have any campaign results to list yet.", [{ name: "radar_search_campaigns", result: {
+    ok: true, disposition: "completed", workflowId: "creator.campaign.search", campaigns: [{ brandName: "Copper Pine Ceramics", title: "Paid creator tutorial", compensation: { type: "paid", minUsd: 425, maxUsd: 475 }, backendOpenNow: true, remainingSlots: 2 }],
+  } }], "en")
+  assert.equal(result, "Campaigns found:\nCopper Pine Ceramics — Paid creator tutorial — USD 425–475 — open now; 2 slots remaining")
+})
+
+test("Maven direct-chat result grounding preserves only terms and questions returned by the proposal handler", () => {
+  const result = groundResponsesHubAnswer("I could not find the proposal.", [{ name: "maven_review_proposal", result: {
+    ok: true, disposition: "completed", workflowId: "creator.brand_deal.review", sourceSubject: "Copper Pine paid pottery proposal",
+    terms: [{ term: "Compensation", status: "explicit", value: "USD 450" }, { term: "Usage", status: "ambiguous", value: "90 days organic usage" }],
+    questions: ["Confirm the payment date."],
+  } }], "en")
+  assert.equal(result, "Proposal terms identified:\nSource: Copper Pine paid pottery proposal\n- Compensation (explicit): USD 450\n- Usage (ambiguous): 90 days organic usage\n\nQuestions to clarify:\n- Confirm the payment date.")
+})
+
 test("partial failures keep the successful structured result as the user-facing outcome", () => {
   const result = groundResponsesHubAnswer("Nothing was completed.", [
     { result: { ok: true, disposition: "completed", text: "Salvei dois rascunhos sem enviar emails.", metadata: { kind: "email_draft_created", batch: true, drafts: [{ brandName: "First Brand" }, { brandName: "Second Brand" }] } } },
