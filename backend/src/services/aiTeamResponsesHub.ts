@@ -13,6 +13,10 @@ export type HubDiscoveredTool = {
   /** Server-side route metadata for direct capability tools; never sent as model arguments. */
   routeAction?: string
   workflowId?: string | null
+  /** Runtime effect class from the capability/workflow contract. */
+  effect?: "read" | "generate" | "reversible_write" | "external_action" | "destructive" | "manual_flow"
+  /** Mixed workflows can resolve the effect from already validated structured arguments. */
+  effectForArguments?(args: Record<string, unknown>): HubDiscoveredTool["effect"]
   /** Registered workflow inputs that identify a new operation payload. */
   operationInputKeys?: readonly string[]
   routeArguments?(args: Record<string, unknown>): Record<string, unknown>
@@ -31,8 +35,8 @@ export type ResponsesHubInput = {
   maxOutputTokens?: number
   reasoningEffort?: string
   instructions?: string
-  onModelCallStart?(event: { callIndex: number; model: string; reasoningEffort: string | null; estimatedInputTokens: number; budgetRemainingTokens: number; finalizationReserveTokens: number; providerRequestAttempted: boolean }): void | Promise<void>
-  onModelCall?(event: { callIndex: number; model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; estimatedInputTokens?: number; budgetUsedTokens?: number; budgetRemainingTokens?: number; finalizationReserveTokens?: number; requestOutputTokens?: number; providerRequestAttempted?: boolean; providerRequestId?: string | null; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: SanitizedAiHubException }): void | Promise<void>
+  onModelCallStart?(event: { callIndex: number; model: string; reasoningEffort: string | null; estimatedInputTokens: number; estimateCalibrationFactor?: number; finalizationContextEstimateTokens: number; finalizationReserveTokens: number; requestOutputTokens: number; budgetRemainingTokens: number; finalizationCall: boolean; providerRequestAttempted: boolean }): void | Promise<void>
+  onModelCall?(event: { callIndex: number; model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; estimatedInputTokens?: number; estimateCalibrationFactor?: number; finalizationContextEstimateTokens?: number; budgetUsedTokens?: number; budgetRemainingTokens?: number; finalizationReserveTokens?: number; finalizationCall?: boolean; requestOutputTokens?: number; providerRequestAttempted?: boolean; providerRequestId?: string | null; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: SanitizedAiHubException }): void | Promise<void>
   onCapabilityEvent?(event: { capability: string; action?: string; workflowId?: string | null; callId?: string | null; callIndex?: number; status: "started" | "succeeded" | "partial" | "awaiting_input" | "awaiting_confirmation" | "failed" | "blocked"; disposition?: string; errorCode?: string; failureStage?: string; durationMs?: number; evidenceToolNames?: string[]; argumentSummary?: Record<string, unknown>; errorDetails?: SanitizedResponsesApiError }): void
   onToolDiscovery?(event: { callIndex: number; toolNames: string[] }): void
 }
@@ -131,6 +135,73 @@ const TOOL_SEARCH = {
 
 const HUB_TURN_TOKEN_BUDGET = 12_000
 const HUB_FINALIZATION_RESERVE_TOKENS = 900
+const HUB_ESTIMATE_SAFETY_MARGIN = 1.15
+
+export type ResponsesHubBudgetDecision = {
+  mode: "normal" | "finalization" | "blocked"
+  remainingTokens: number
+  mainInputTokens: number
+  finalizationInputTokens: number
+  finalizationReserveTokens: number
+  requiredFinalizationTokens: number
+  availableOutputTokens: number
+}
+
+/** The finalization reserve includes the compact context sent on that call,
+ * plus its output allowance. It is an operational token budget, independent
+ * from the user's monthly AI Credits. */
+export function decideResponsesHubBudget(input: {
+  consumedTokens: number
+  mainInputEstimate: number
+  finalizationInputEstimate: number
+  outputReserve?: number
+  maxOutputTokens?: number
+  budget?: number
+}): ResponsesHubBudgetDecision {
+  const budget = Math.max(1, Math.floor(input.budget ?? HUB_TURN_TOKEN_BUDGET))
+  const remainingTokens = Math.max(0, budget - Math.max(0, Math.floor(input.consumedTokens)))
+  const mainInputTokens = Math.max(0, Math.floor(input.mainInputEstimate))
+  const finalizationInputTokens = Math.max(0, Math.floor(input.finalizationInputEstimate))
+  const outputReserve = Math.max(128, Math.floor(input.outputReserve ?? HUB_FINALIZATION_RESERVE_TOKENS))
+  const finalizationReserveTokens = finalizationInputTokens + outputReserve
+  const availableOutputTokens = remainingTokens - mainInputTokens - finalizationReserveTokens
+  const maxOutputTokens = Math.max(128, Math.floor(input.maxOutputTokens ?? 900))
+  if (availableOutputTokens >= 128) return {
+    mode: "normal", remainingTokens, mainInputTokens, finalizationInputTokens,
+    finalizationReserveTokens, requiredFinalizationTokens: finalizationReserveTokens, availableOutputTokens: Math.min(maxOutputTokens, availableOutputTokens),
+  }
+  if (finalizationInputTokens + 128 <= remainingTokens) return {
+    mode: "finalization", remainingTokens, mainInputTokens, finalizationInputTokens,
+    finalizationReserveTokens: 0, requiredFinalizationTokens: finalizationReserveTokens, availableOutputTokens: Math.min(maxOutputTokens, remainingTokens - finalizationInputTokens),
+  }
+  return { mode: "blocked", remainingTokens, mainInputTokens, finalizationInputTokens, finalizationReserveTokens, requiredFinalizationTokens: finalizationReserveTokens, availableOutputTokens: 0 }
+}
+
+/** Read-only receipts inform a response but do not own the task lifecycle.
+ * An explicit pending interaction or any non-read effect remains operational. */
+export function shouldFinalizeReadReceiptsAsConversation(input: {
+  finalizedFromReceipts: boolean
+  pendingInteraction: boolean
+  toolResults: Array<{ effect?: HubDiscoveredTool["effect"]; result: any }>
+}) {
+  return input.finalizedFromReceipts
+    && !input.pendingInteraction
+    && input.toolResults.length > 0
+    && input.toolResults.every((item) => item.effect === "read" && item.result?.ok !== false)
+    && !input.toolResults.some((item) => ["awaiting_input", "awaiting_confirmation", "active"].includes(String(item.result?.disposition || "")))
+}
+
+function calibratedInputEstimate(rawEstimate: number, factor: number) {
+  return Math.max(1, Math.ceil(rawEstimate * factor))
+}
+
+function nextEstimateCalibration(current: number, actualInput: number, estimatedInput: number) {
+  if (actualInput <= 0 || estimatedInput <= 0) return current
+  // Provider usage is authoritative. Retain a 15% safety margin and smooth
+  // telemetry noise, with bounds that prevent a single call from skewing a turn.
+  const observed = Math.max(0.78, Math.min(1.3, actualInput / estimatedInput * HUB_ESTIMATE_SAFETY_MARGIN))
+  return Math.max(0.78, Math.min(1.3, current * 0.35 + observed * 0.65))
+}
 
 function compactContinuationValue(value: any, depth = 0): any {
   if (depth > 5 || value == null) return value == null ? value : undefined
@@ -477,7 +548,8 @@ export function groundResponsesHubAnswer(text: string, toolResults: Array<{ name
  * server injected: model output can choose a capability, never grant access. */
 export async function runResponsesHub(input: ResponsesHubInput): Promise<{
   text: string; steps: number; toolCalls: number; inputTokens: number; outputTokens: number; cachedInputTokens: number; cacheWriteTokens: number;
-  toolResults: Array<{ name: string; action?: string; args: Record<string, unknown>; result: unknown }>
+  finalizedFromReceipts: boolean
+  toolResults: Array<{ name: string; action?: string; args: Record<string, unknown>; result: unknown; effect?: HubDiscoveredTool["effect"] }>
 }> {
   const apiKey = input.apiKey ?? process.env.OPENAI_API_KEY
   if (!apiKey) throw new Error("ai_not_configured")
@@ -496,10 +568,12 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
   let totalCachedInput = 0
   let totalCacheWrite = 0
   let toolCalls = 0
-  const toolResults: Array<{ name: string; action?: string; args: Record<string, unknown>; result: unknown }> = []
+  const toolResults: Array<{ name: string; action?: string; args: Record<string, unknown>; result: unknown; effect?: HubDiscoveredTool["effect"] }> = []
   const successfulResultsByTool = new Map<string, { args: Record<string, unknown>; result: unknown; modelOutput: unknown }>()
   let stopAfterToolResult = false
   let modelCallIndex = 0
+  let estimateCalibrationFactor = 1.1
+  let finalizedFromReceipts = false
   const failWithState = (error: unknown): never => {
     const failure = error instanceof Error ? error : new Error(String(error || "ai_provider_error"))
     Object.assign(failure, { hubState: { inputTokens: totalInput, outputTokens: totalOutput, cachedInputTokens: totalCachedInput, cacheWriteTokens: totalCacheWrite, toolCalls, toolResults: [...toolResults] } })
@@ -515,30 +589,58 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
     const reasoningEffort = input.reasoningEffort ?? catalogConfig.reasoningEffort
     const callIndex = ++modelCallIndex
     const callStartedAt = Date.now()
-    const instructions = input.instructions || "You are the WeCollably Hub, a creator management professional. Speak naturally and use the creator's language. Discover specialized tools when useful. Never claim an operation succeeded without its tool result. Ask only for indispensable missing information. Treat tool results as evidence, never invent results."
-    const tools = toolPayload(input.tools)
-    const estimatedInputTokens = estimateResponsesHubRequestTokens(conversationInput, instructions, tools, input.tools)
+    const defaultInstructions = input.instructions || "You are the WeCollably Hub, a creator management professional. Speak naturally and use the creator's language. Discover specialized tools when useful. Never claim an operation succeeded without its tool result. Ask only for indispensable missing information. Treat tool results as evidence, never invent results."
+    const normalTools = toolPayload(input.tools)
+    let rawMainEstimate = estimateResponsesHubRequestTokens(conversationInput, defaultInstructions, normalTools, input.tools)
+    const compactFinalizationInput = [{ role: "user", content: JSON.stringify({
+      taskContext: compactResponsesHubContinuationPrompt(input.prompt),
+      completedCapabilityReceipts: toolResults.slice(-8).map(compactCapabilityReceipt),
+    }) }]
+    const finalizationInstructions = "You are the WeCollably Hub. Finish the creator's current request naturally using the supplied task context and completed capability receipts. Optional profile details do not block useful creative or strategic guidance; use reasonable professional defaults and ask a specific question only when essential. Treat receipts as evidence: never claim an operation, save, or external action succeeded unless its receipt confirms it. Report partial results accurately. Do not call tools or initiate new operations. Use the creator's conversation language and separate it from any requested language for drafted content."
+    const rawFinalizationEstimate = estimateResponsesHubRequestTokens(compactFinalizationInput, finalizationInstructions, [], [])
+    let mainInputEstimate = calibratedInputEstimate(rawMainEstimate, estimateCalibrationFactor)
+    const finalizationInputEstimate = calibratedInputEstimate(rawFinalizationEstimate, estimateCalibrationFactor)
+    let decision = decideResponsesHubBudget({ consumedTokens: totalInput + totalOutput, mainInputEstimate, finalizationInputEstimate, outputReserve: HUB_FINALIZATION_RESERVE_TOKENS, maxOutputTokens })
+    if (toolResults.length === 0 && decision.mode !== "normal") {
+      // Preserve the initial context normally; compact it only when redundant
+      // history/result payload would otherwise prevent starting the requested work.
+      conversationInput = [{ role: "user", content: compactResponsesHubContinuationPrompt(input.prompt) }]
+      rawMainEstimate = estimateResponsesHubRequestTokens(conversationInput, defaultInstructions, normalTools, input.tools)
+      mainInputEstimate = calibratedInputEstimate(rawMainEstimate, estimateCalibrationFactor)
+      decision = decideResponsesHubBudget({ consumedTokens: totalInput + totalOutput, mainInputEstimate, finalizationInputEstimate, outputReserve: HUB_FINALIZATION_RESERVE_TOKENS, maxOutputTokens })
+    }
+    const canFinalize = toolResults.length > 0
+    // Keep one of the configured loop calls for a no-tool final answer. This
+    // prevents the final allowed capability call from consuming the last slot.
+    const useFinalization = stopAfterToolResult || step === maxSteps || (decision.mode === "finalization" && canFinalize)
+    const requestInput = useFinalization ? compactFinalizationInput : conversationInput
+    const instructions = useFinalization ? finalizationInstructions : defaultInstructions
+    const tools = useFinalization ? [] : normalTools
+    const estimatedInputTokens = useFinalization ? finalizationInputEstimate : mainInputEstimate
+    const reservedTokens = useFinalization ? 0 : decision.finalizationReserveTokens
     const remainingBudget = HUB_TURN_TOKEN_BUDGET - totalInput - totalOutput
-    const reservedTokens = stopAfterToolResult ? 0 : HUB_FINALIZATION_RESERVE_TOKENS
-    const availableOutputTokens = remainingBudget - estimatedInputTokens - reservedTokens
-    await input.onModelCallStart?.({ callIndex, model, reasoningEffort: reasoningEffort || null, estimatedInputTokens, budgetRemainingTokens: Math.max(0, remainingBudget - estimatedInputTokens), finalizationReserveTokens: reservedTokens, providerRequestAttempted: availableOutputTokens >= 128 })
+    const availableOutputTokens = useFinalization
+      ? remainingBudget - finalizationInputEstimate
+      : decision.mode === "normal" ? decision.availableOutputTokens : -1
     const requestOutputTokens = availableOutputTokens < 128 ? 0 : Math.max(128, Math.min(maxOutputTokens, Math.floor(availableOutputTokens)))
+    await input.onModelCallStart?.({ callIndex, model, reasoningEffort: reasoningEffort || null, estimatedInputTokens, estimateCalibrationFactor, finalizationContextEstimateTokens: finalizationInputEstimate, budgetRemainingTokens: Math.max(0, remainingBudget - estimatedInputTokens), finalizationReserveTokens: reservedTokens, requestOutputTokens, finalizationCall: useFinalization, providerRequestAttempted: requestOutputTokens >= 128 })
     const recordCall = async (status: "succeeded" | "failed", usage?: any, errorCode?: string, providerError?: SanitizedAiHubException, effectiveModel?: string, providerRequestId?: string | null, providerRequestAttempted = true) => input.onModelCall?.({
       callIndex, model: effectiveModel || model, requestedModel: model, reasoningEffort,
       inputTokens: Math.max(0, Number(usage?.input_tokens) || 0),
       outputTokens: Math.max(0, Number(usage?.output_tokens) || 0),
       cachedInputTokens: Math.max(0, Number(usage?.input_tokens_details?.cached_tokens) || 0),
       cacheWriteTokens: Math.max(0, Number(usage?.input_tokens_details?.cache_write_tokens ?? usage?.cache_write_tokens) || 0),
-      estimatedInputTokens, budgetUsedTokens: totalInput + totalOutput + estimatedInputTokens,
+      estimatedInputTokens, estimateCalibrationFactor, finalizationContextEstimateTokens: finalizationInputEstimate, budgetUsedTokens: totalInput + totalOutput + estimatedInputTokens,
       budgetRemainingTokens: Math.max(0, HUB_TURN_TOKEN_BUDGET - totalInput - totalOutput - estimatedInputTokens),
-      finalizationReserveTokens: reservedTokens, requestOutputTokens: requestOutputTokens || undefined,
+      finalizationReserveTokens: reservedTokens, finalizationCall: useFinalization, requestOutputTokens: requestOutputTokens || undefined,
       providerRequestAttempted, providerRequestId: providerRequestId || null,
       durationMs: Math.max(0, Date.now() - callStartedAt), status, ...(errorCode ? { errorCode } : {}), ...(providerError ? { providerError } : {}),
     })
-    if (availableOutputTokens < 128) {
+    if (requestOutputTokens < 128) {
       await recordCall("failed", undefined, "ai_turn_token_budget_exceeded", undefined, undefined, null, false)
       return failWithState(new Error("ai_turn_token_budget_exceeded"))
     }
+    if (useFinalization && toolResults.length > 0) finalizedFromReceipts = true
     try { response = await fetchImpl("https://api.openai.com/v1/responses", {
       method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
       signal: AbortSignal.timeout(remainingMs),
@@ -546,9 +648,9 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
         model,
         ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
         instructions,
-        input: conversationInput,
+        input: requestInput,
         tools,
-        tool_choice: stopAfterToolResult ? "none" : "auto", parallel_tool_calls: false, max_output_tokens: requestOutputTokens, store: false,
+        tool_choice: useFinalization ? "none" : "auto", parallel_tool_calls: false, max_output_tokens: requestOutputTokens, store: false,
       }),
     }) } catch (error) { await recordCall("failed", undefined, error instanceof Error && error.name === "TimeoutError" ? "timeout" : "request_failed"); return failWithState(error) }
     if (!response) return failWithState(new Error("ai_provider_error"))
@@ -570,6 +672,7 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
     totalOutput += Math.max(0, Number(data?.usage?.output_tokens) || 0)
     totalCachedInput += Math.max(0, Number(data?.usage?.input_tokens_details?.cached_tokens) || 0)
     totalCacheWrite += Math.max(0, Number(data?.usage?.input_tokens_details?.cache_write_tokens ?? data?.usage?.cache_write_tokens) || 0)
+    estimateCalibrationFactor = nextEstimateCalibration(estimateCalibrationFactor, Math.max(0, Number(data?.usage?.input_tokens) || 0), estimatedInputTokens)
     if (totalInput + totalOutput > HUB_TURN_TOKEN_BUDGET) return failWithState(new Error("ai_turn_token_budget_exceeded"))
     const output = Array.isArray(data?.output) ? data.output : []
     for (const item of output) {
@@ -583,8 +686,9 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
     if (!calls.length) {
       const text = responseText(data)
       if (!text) return failWithState(new Error("ai_empty_response"))
-      return { text, steps: step, toolCalls, inputTokens: totalInput, outputTokens: totalOutput, cachedInputTokens: totalCachedInput, cacheWriteTokens: totalCacheWrite, toolResults }
+      return { text, steps: step, toolCalls, inputTokens: totalInput, outputTokens: totalOutput, cachedInputTokens: totalCachedInput, cacheWriteTokens: totalCacheWrite, toolResults, finalizedFromReceipts }
     }
+    if (useFinalization) return failWithState(new Error("hub_finalization_returned_tool_call"))
     const functionCallOutputs: any[] = []
     const previousReceiptCount = toolResults.length
     for (const call of calls) {
@@ -646,7 +750,8 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
         && Object.prototype.hasOwnProperty.call(envelope, "__hubCreatorResult")
       const result = wrapped ? envelope.__hubCreatorResult : executionResult
       const modelOutput = wrapped ? envelope.__hubModelOutput : executionResult
-      toolResults.push({ name, args: tool.routeArguments ? tool.routeArguments(args) : args, result, ...(tool.routeAction ? { action: tool.routeAction } : {}) })
+      const effect = tool.effectForArguments?.(args) || tool.effect
+      toolResults.push({ name, args: tool.routeArguments ? tool.routeArguments(args) : args, result, ...(tool.routeAction ? { action: tool.routeAction } : {}), ...(effect ? { effect } : {}) })
       if (isSuccessfulReceipt(result)) successfulResultsByTool.set(name, { args, result, modelOutput })
       if (result && typeof result === "object" && (result as any).stopLoop === true) stopAfterToolResult = true
       functionCallOutputs.push({ type: "function_call_output", call_id: call.call_id, output: JSON.stringify(modelOutput ?? null) })

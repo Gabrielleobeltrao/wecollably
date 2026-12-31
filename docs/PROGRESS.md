@@ -1,5 +1,14 @@
 # Progresso e checkpoints
 
+## Finalização conversacional após capabilities auxiliares (2026-12-30)
+
+- O budget operacional permanece em 12.000 tokens e é separado do ledger de AI Credits. Estimativas do input usam telemetria anterior `usage.input_tokens` com margem de segurança. A reserva inclui o input compacto de finalização e até 900 tokens de saída.
+- Quando a continuação com schemas/ferramentas não cabe, o Hub usa uma chamada sem ferramentas com contexto compacto e recibos reais. Uma posição do limite configurado de chamadas fica para a finalização. Se ainda não couber, o bloqueio preserva a evidência e não repete o handler.
+- O Workflow Registry declara efeitos por operação do handler account; recibos de leitura podem fundamentar resposta sem virar uma tarefa operacional. Interações pendentes e recibos de escrita preservam sua disposição, confirmação e reconciliação.
+- Regressões direcionadas: cenário aritmético 5.646 consumidos / 6.174 estimados / reserva 900, finalização depois de leitura de perfil, busca de marcas, inbox e referência estruturada, idempotência do handler, confirmação pendente, task lifecycle e grounding.
+- Um smoke real isolado com creator e banco temporários produziu um planejamento semanal em duas chamadas `gpt-6-luna`/low: 5.120 input + 358 output (1.927 input em cache), custo tarifário estimado US$ 0,000597, teto US$ 0,10. Nenhum envio externo ou dado real foi usado; o banco temporário foi descartado.
+- Build backend, 71 testes direcionados e suíte completa do backend (**257/257**) passaram; `git diff --check` também passou. O build usa o script existente de identidade. Sem merge, deploy, alterações em produção ou mudança de modelo.
+
 ## Validação de chats diretos Maven e Radar (2026-12-30)
 
 - Corrigido o scope direto do Maven para expor busca somente de leitura da inbox, com consentimento e janela elegível revalidados; a projeção do usuário agora inclui `role`, necessário para a descoberta segura das tools do Radar.
@@ -415,3 +424,9 @@ Release note: no deployment or commit has been made. The backend suite passed; p
 - Regressão direcionada comprova recuperação de 30 resultados, resposta final sob o limite, um dispatch efetivo e recibo completo persistido. Testes focados: **34/34**; suíte backend: **250/250**; builds backend e frontend concluídos. O frontend ainda emite avisos conhecidos de Node 18.20.5 (Vite pede Node 20.19+) e tamanho/imports de chunks; build concluiu.
 - Smoke isolado real do caso que falhava passou com Luna Low: 7.119 tokens de entrada e 64 de saída totais, 2 chamadas, 30 itens fonte preservados, sem ação externa; débito sintético de 0,0478 AI Credits e reserva zerada. Smoke restante também passou: Pitch Writer direto (Luna Low), Pulse (Luna Low), Radar (Luna Low), Maven (Sol Medium) e busca de inbox pelo Hub (Luna Low). Resposta do Radar encontrou 1 campanha sintética, Maven citou mensagens de origem, inbox encontrou 1 thread e não houve mensagens outbound; créditos sintéticos totalizaram 1,1511, reservas zeradas.
 - O guard de custo de provider registrou aproximadamente **US$ 0,01394** em todas as tentativas ao vivo desta etapa, abaixo do teto de US$ 0,50. O guard agrupou cache-write com input não cacheado; aplicar o pior ajuste de tarifa observado (+25%) mantém a estimativa abaixo de **US$ 0,0175**. Ledgers sintéticos usaram tarifas internas versionadas e reconciliaram as operações concluídas. Todos os bancos temporários foram descartados no `finally`; nenhum dado de conta real foi alterado. Sem merge ou deploy.
+
+## Fechamento conversacional após leitura de perfil (2026-12-30)
+
+- A continuação Sol Medium consultou o perfil sintético via `read_creator_profile` e iniciou/concluiu uma chamada final sem tools. O turno ficou dentro do orçamento operacional de 12 mil tokens. Três requisições Sol Medium foram conciliadas pelo ledger, sem reservas pendentes; custo estimado **US$ 0,035105** (3,5105 AI Credits), abaixo do guard de **US$ 0,10**.
+- O resultado de validação foi **inconclusivo**, não uma falha comprovada do runtime: o harness anterior lançou `turn_2_assertion_failed` sem guardar qual condição falhou nem a resposta final. O relatório existente comprova a leitura e a finalização, mas grounding textual e estado operacional final continuam pendentes de validação prática.
+- O harness foi corrigido para registrar cada condição, resposta final sanitizada, chamadas, tokens, custos, recibos e reconciliação antes de descartar o banco. Build TypeScript e suíte determinística completa passaram sob Node **20.20.2**; **258/258** testes passaram. Nenhuma nova chamada paga foi executada após aquele smoke. Aguardando testes naturais na plataforma.

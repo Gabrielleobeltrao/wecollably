@@ -48,6 +48,8 @@ export type AiTeamWorkflowDefinition = {
   completionEvidence?: readonly AiTeamWorkflowCompletionEvidence[]
   /** Optional stricter evidence for handlers that expose multiple operations. */
   operationCompletionEvidence?: Readonly<Record<string, readonly AiTeamWorkflowCompletionEvidence[]>>
+  /** Runtime effect for multi-operation handlers, declared per structured operation. */
+  operationEffects?: Readonly<Record<string, AiTeamCapabilityEffect>>
   interactionKinds?: Readonly<Partial<Record<"awaiting_input" | "awaiting_confirmation", readonly string[]>>>
 }
 
@@ -90,6 +92,7 @@ const definition = (value: AiTeamWorkflowDefinition): AiTeamWorkflowDefinition =
   operationCompletionEvidence: Object.freeze(Object.fromEntries(Object.entries(value.operationCompletionEvidence || {}).map(([operation, items]) => [
     operation, Object.freeze(items.map((item) => Object.freeze({ ...item }))),
   ]))),
+  operationEffects: Object.freeze({ ...(value.operationEffects || {}) }),
   interactionKinds: Object.freeze(Object.fromEntries(Object.entries(value.interactionKinds || {}).map(([status, kinds]) => [status, Object.freeze([...(kinds || [])])]))),
 })
 
@@ -152,6 +155,15 @@ const catalog: AiTeamWorkflowDefinition[] = [
     add_address: [{ toolName: "add_creator_address", metadataKind: "profile_updated" }],
     update_notification_preferences: [{ toolName: "update_creator_notification_preferences", metadataKind: "profile_updated" }],
     request_username_change: [{ toolName: "confirm_pending_manager_action", metadataKind: "manager_confirmation_decision", metadataFields: { confirmedType: "username_change", status: "confirmed" } }],
+  }, operationEffects: {
+    read_profile: "read", read_plan: "read",
+    update_profile: "reversible_write", update_social_account: "reversible_write",
+    add_featured_work: "reversible_write", remove_featured_work: "reversible_write",
+    set_featured_work_item_visibility: "reversible_write", reorder_social_accounts: "reversible_write",
+    reorder_featured_work: "reversible_write", set_profile_visibility: "reversible_write",
+    set_profile_banner: "reversible_write", manage_profile_photo: "reversible_write",
+    add_address: "reversible_write", update_notification_preferences: "reversible_write",
+    request_username_change: "reversible_write", draft_bio: "generate", request_support_code_change: "reversible_write",
   }, interactionKinds: { awaiting_input: ["account_request_clarification", "text_choice", "profile_banner_picker", "profile_photo_actions"], awaiting_confirmation: ["pending_username_change", "pending_affiliate_support_change"] } }),
   definition({ id: "creator.templates", domain: "templates", intent: "template_request", managerActions: ["template_request", "signature_request"], description: "Use existing template manager and template services.", inputs: ["objective", "templateType", "templateId"], resultInputs: [
     { kind: "creator_templates", collections: ["templates"], selection: "many" }, { kind: "creator_template_detail", selection: "result" },

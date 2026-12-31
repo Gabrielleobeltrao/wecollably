@@ -30,3 +30,4 @@ Thumbs.db
 # Local diagnostic / one-off DB scripts (may contain credentials)
 backend/*.mjs
 backend/scripts/local/
+backend/evals/reports/

@@ -72,8 +72,8 @@ function uid(req: Request) { return String((req.user as any)?._id || "") }
 
 function recordControllerModelCall(execution: any, event: {
   model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number;
-  cachedInputTokens?: number; cacheWriteTokens?: number; estimatedInputTokens?: number; budgetUsedTokens?: number;
-  budgetRemainingTokens?: number; finalizationReserveTokens?: number; requestOutputTokens?: number; providerRequestAttempted?: boolean;
+  cachedInputTokens?: number; cacheWriteTokens?: number; estimatedInputTokens?: number; estimateCalibrationFactor?: number; finalizationContextEstimateTokens?: number; budgetUsedTokens?: number;
+  budgetRemainingTokens?: number; finalizationReserveTokens?: number; finalizationCall?: boolean; requestOutputTokens?: number; providerRequestAttempted?: boolean;
   providerRequestId?: string | null; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: any
 }, stage: string) {
   const cachedInputTokens = Math.max(0, Number(event.cachedInputTokens) || 0)
@@ -99,6 +99,8 @@ function recordControllerModelCall(execution: any, event: {
     providerRequestId: event.providerRequestId,
     contextMetrics: {
       estimatedInputTokens: event.estimatedInputTokens ?? null, budgetUsedTokens: event.budgetUsedTokens ?? null,
+      estimateCalibrationFactor: event.estimateCalibrationFactor ?? null,
+      finalizationContextEstimateTokens: event.finalizationContextEstimateTokens ?? null, finalizationCall: event.finalizationCall ?? false,
       budgetRemainingTokens: event.budgetRemainingTokens ?? null, finalizationReserveTokens: event.finalizationReserveTokens ?? null,
       requestOutputTokens: event.requestOutputTokens ?? null, providerRequestAttempted: event.providerRequestAttempted ?? true,
     },

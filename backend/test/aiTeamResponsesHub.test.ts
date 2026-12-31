@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { compactResponsesHubContinuationPrompt, evaluateResponsesHubAnswer, groundResponsesHubAnswer, runResponsesHub, sanitizeAiHubException, sanitizeResponsesApiError, summarizeResponsesHubConversation, summarizeCapabilityArguments } from "../src/services/aiTeamResponsesHub.js"
+import { compactResponsesHubContinuationPrompt, decideResponsesHubBudget, evaluateResponsesHubAnswer, groundResponsesHubAnswer, runResponsesHub, sanitizeAiHubException, sanitizeResponsesApiError, shouldFinalizeReadReceiptsAsConversation, summarizeResponsesHubConversation, summarizeCapabilityArguments } from "../src/services/aiTeamResponsesHub.js"
 
 test("native tool search loads a deferred tool before its function call", async () => {
   const requests: any[] = []
@@ -88,6 +88,8 @@ test("Hub records the effective model, reasoning, token usage, and capability li
   assert.equal(modelCalls[0].reasoningEffort, "low")
   assert.equal(modelCalls[0].inputTokens, 19)
   assert.equal(modelCalls[1].inputTokens, 11)
+  assert.equal(modelCalls[0].estimateCalibrationFactor, 1.1)
+  assert.ok(modelCalls[1].estimateCalibrationFactor < modelCalls[0].estimateCalibrationFactor)
   assert.deepEqual(capabilityEvents.map((event) => event.status), ["started", "succeeded"])
   assert.deepEqual(discoveryEvents[0].toolNames, ["read"])
   assert.deepEqual(capabilityEvents[0].argumentSummary.providedKeys, ["brandCategories", "brandResultLimit", "searchTerms"])
@@ -214,11 +216,10 @@ test("a workflow waiting for creator input stops additional tool execution", asy
       { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: "send" }, { type: "function", name: "delete" }] },
       { type: "function_call", name: "send", call_id: "send-1", arguments: "{}" },
     ] }), { status: 200 })
-    if (requestCount === 2) {
-      assert.equal(body.tool_choice, "none")
-      return new Response(JSON.stringify({ output: [{ type: "function_call", name: "delete", call_id: "delete-1", arguments: "{}" }] }), { status: 200 })
-    }
-    assert.match(JSON.stringify(body.input), /hub_loop_stopped_after_pending_or_irreversible_result/)
+    assert.equal(requestCount, 2)
+    assert.equal(body.tool_choice, "none")
+    assert.deepEqual(body.tools, [])
+    assert.match(JSON.stringify(body.input), /awaiting_confirmation/)
     return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "I need your confirmation before sending." }] }] }), { status: 200 })
   }
   const result = await runResponsesHub({ prompt: "Send", apiKey: "test-key", fetchImpl, tools: ["send", "delete"].map((name) => ({
@@ -316,33 +317,99 @@ test("tool execution compacts prior context and keeps a finalization reserve", a
   assert.equal(result.text, "Found the requested results.")
   assert.equal(requests.length, 2)
   assert.ok(requests[0].max_output_tokens <= 900)
-  assert.ok(JSON.stringify(requests[1].input).length < JSON.stringify(requests[0].input).length)
+  assert.match(JSON.stringify(requests[1].input), /function_call_output/)
   assert.doesNotMatch(JSON.stringify(requests[1].input), /tool_search_output/)
   assert.match(JSON.stringify(requests[1].input), /Found Aster and Northstar/)
 })
 
-test("a budget failure after a completed tool preserves the real receipt", async () => {
+test("the 5,646 consumed / 6,174 next input case reserves finalizer input and output", () => {
+  const decision = decideResponsesHubBudget({
+    consumedTokens: 5_646,
+    mainInputEstimate: 6_174,
+    finalizationInputEstimate: 1_250,
+    outputReserve: 900,
+  })
+  assert.equal(decision.remainingTokens, 6_354)
+  assert.equal(decision.requiredFinalizationTokens, 2_150)
+  assert.equal(decision.mode, "finalization")
+  assert.equal(decision.availableOutputTokens, 900)
+})
+
+test("a budget-constrained continuation finalizes from compact receipts without repeating the capability", async () => {
   let requestCount = 0
   let effects = 0
-  const fetchImpl: typeof fetch = async () => {
+  const requestBodies: any[] = []
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    requestBodies.push(JSON.parse(String(init?.body || "{}")))
     requestCount += 1
     if (requestCount === 1) return new Response(JSON.stringify({ output: [
       { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: "save_draft" }] },
       { type: "function_call", name: "save_draft", call_id: "save-1", arguments: "{}" },
-    ], usage: { input_tokens: 5000, output_tokens: 100 } }), { status: 200 })
-    return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "Done." }] }], usage: { input_tokens: 7000, output_tokens: 1 } }), { status: 200 })
+    ], usage: { input_tokens: 5_368, output_tokens: 278 } }), { status: 200 })
+    assert.equal(requestBodies[1].tool_choice, "none")
+    assert.deepEqual(requestBodies[1].tools, [])
+    return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "The requested draft is saved and ready for review." }] }], usage: { input_tokens: 780, output_tokens: 90 } }), { status: 200 })
   }
-  await assert.rejects(runResponsesHub({ prompt: "Save a draft", apiKey: "test-key", fetchImpl, tools: [{
+  const result = await runResponsesHub({ prompt: "Save a draft", apiKey: "test-key", fetchImpl, tools: [{
     name: "save_draft", domain: "outreach", description: "Save one draft", permission: "draft.write", deferred: true,
     parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
-    execute: async () => { effects += 1; return { ok: true, disposition: "completed", evidenceSteps: [{ kind: "tool", toolName: "save_email_draft", status: "succeeded" }], text: "Saved one unsent draft." } },
-  }] }), (error: any) => {
-    assert.equal(error.message, "ai_turn_token_budget_exceeded")
-    assert.equal(error.hubState.toolResults[0].result.text, "Saved one unsent draft.")
-    assert.equal(error.hubState.inputTokens, 12000)
-    return true
-  })
+    execute: async () => { effects += 1; return { ok: true, disposition: "completed", evidenceSteps: [{ kind: "tool", toolName: "save_email_draft", status: "succeeded" }], text: `Saved one unsent draft. ${"receipt detail ".repeat(1_500)}` } },
+  }] })
   assert.equal(effects, 1)
+  assert.equal(result.finalizedFromReceipts, true)
+  assert.equal(result.text, "The requested draft is saved and ready for review.")
+  assert.match(result.toolResults[0].result.text, /^Saved one unsent draft\./)
+  assert.equal(result.inputTokens + result.outputTokens, 6_516)
+  assert.equal(requestBodies.length, 2)
+})
+
+test("finalization follows auxiliary profile, brand, inbox, and structured-reference reads", async () => {
+  const scenarios = [
+    { toolName: "hub_capability_account_request", prompt: "Use profile context to give professional advice.", arguments: { accountOperation: "read_profile", accountFields: ["niche", "contentStyle"] } },
+    { toolName: "search_brands", prompt: "Use the saved criteria and explain the best matches." },
+    { toolName: "search_inbox", prompt: "Review the returned inbox results and summarize them." },
+    { toolName: "resolve_reference", prompt: "Use the selected structured result for the next step." },
+  ]
+  for (const scenario of scenarios) {
+    let executions = 0
+    let requests = 0
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body || "{}"))
+      requests += 1
+      if (requests === 1) return new Response(JSON.stringify({ output: [
+        { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: scenario.toolName }] },
+        { type: "function_call", name: scenario.toolName, call_id: `${scenario.toolName}-1`, arguments: JSON.stringify(scenario.arguments || {}) },
+      ], usage: { input_tokens: 5_368, output_tokens: 278 } }), { status: 200 })
+      assert.equal(body.tool_choice, "none")
+      assert.deepEqual(body.tools, [])
+      assert.match(JSON.stringify(body.input), /completedCapabilityReceipts/)
+      return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "Here is the requested answer based on the available results." }] }], usage: { input_tokens: 750, output_tokens: 80 } }), { status: 200 })
+    }
+    const result = await runResponsesHub({ prompt: JSON.stringify({ contextVersion: "test", conversationContext: { currentRequest: scenario.prompt, previousStructuredResults: [{ reference: "result-1", kind: "test_result", summary: "Selected result" }] } }), apiKey: "test-key", fetchImpl, tools: [{
+      name: scenario.toolName, domain: "account", description: scenario.toolName, permission: "read.scoped", deferred: true, effect: "read",
+      parameters: { type: "object", properties: {}, required: [], additionalProperties: false },
+      execute: async () => {
+        executions += 1
+        return { ok: true, disposition: "completed", text: `Read result for ${scenario.toolName}. ${"detail ".repeat(3_000)}`, ...(scenario.toolName === "hub_capability_account_request" ? { metadata: { kind: "account_profile_answer" }, evidenceSteps: [{ kind: "tool", toolName: "read_creator_profile", status: "succeeded" }] } : {}) }
+      },
+    }] })
+    assert.equal(result.finalizedFromReceipts, true)
+    assert.equal(result.toolCalls, 1)
+    assert.equal(executions, 1)
+    assert.equal(requests, 2)
+    if (scenario.toolName === "hub_capability_account_request") {
+      assert.equal((result.toolResults[0].result as any).metadata.kind, "account_profile_answer")
+      assert.equal((result.toolResults[0].args as any).accountOperation, "read_profile")
+      assert.deepEqual((result.toolResults[0].result as any).evidenceSteps.map((step: any) => step.toolName), ["read_creator_profile"])
+    }
+  }
+})
+
+test("read-only finalization clears auxiliary task ownership but preserves pending and non-read work", () => {
+  const readReceipt = { effect: "read" as const, result: { ok: true, disposition: "completed" } }
+  assert.equal(shouldFinalizeReadReceiptsAsConversation({ finalizedFromReceipts: true, pendingInteraction: false, toolResults: [readReceipt] }), true)
+  assert.equal(shouldFinalizeReadReceiptsAsConversation({ finalizedFromReceipts: true, pendingInteraction: true, toolResults: [readReceipt] }), false)
+  assert.equal(shouldFinalizeReadReceiptsAsConversation({ finalizedFromReceipts: true, pendingInteraction: false, toolResults: [readReceipt, { effect: "reversible_write", result: { ok: true } }] }), false)
 })
 
 test("continuation prompt keeps result order and task references while dropping unrelated payload", () => {
@@ -452,8 +519,8 @@ test("Hub model output is sanitized while the controller receipt keeps original 
   const actualMetadata = { kind: "brand_send_contact_picker", brandGroups: [{ choices: [{ label: "creator@brand.test", value: "creator@brand.test" }] }] }
   const fetchImpl: typeof fetch = async (_url, init) => {
     const body = JSON.parse(String(init?.body || "{}"))
-    if (body.input.length > 1) modelOutput = String(body.input.at(-1)?.output || "")
-    return new Response(JSON.stringify(body.input.length === 1 ? { output: [
+    if (body.tool_choice === "none") modelOutput = JSON.stringify(body.input)
+    return new Response(JSON.stringify(body.tool_choice !== "none" ? { output: [
       { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: "picker" }] },
       { type: "function_call", name: "picker", call_id: "picker-1", arguments: "{}" },
     ] } : { output: [{ type: "message", content: [{ type: "output_text", text: "Choose a recipient." }] }] }), { status: 200 })
