@@ -2,7 +2,9 @@ import { Schema, model, Types, InferSchemaType } from "mongoose"
 
 const AiTeamMessageSchema = new Schema({
   role: { type: String, enum: ["user", "assistant"], required: true },
-  content: { type: String, required: true, maxlength: 6000 },
+  // Complete conversational responses are preserved. Input limits, task fields,
+  // and operational payloads remain bounded independently.
+  content: { type: String, required: true },
   executionId: { type: Schema.Types.ObjectId, ref: "AiTeamExecution", default: null },
   // Small structured UI result payloads (brand recommendations, saved draft
   // links, profile update summary). Never used as trusted execution input.

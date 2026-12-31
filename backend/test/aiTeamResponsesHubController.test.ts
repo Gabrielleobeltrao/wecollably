@@ -25,6 +25,13 @@ test("safe chat failures use neutral Portuguese copy instead of email-specific E
   assert.doesNotMatch(genericMessage, /email|e-mail/i)
 })
 
+test("output-limit messaging does not assume that no earlier capability effects occurred", () => {
+  const message = safeUserMessage({ code: "ai_output_limit_reached" }, "Create a plan")
+  assert.match(message, /reached its output limit before finishing/i)
+  assert.match(message, /completed actions remain recorded/i)
+  assert.doesNotMatch(message, /no email was sent|no account changes were made/i)
+})
+
 test("a saved delivery receipt survives failure to finalize its pending action", async () => {
   const originalFindOne = AiTeamConversation.findOne
   const originalConsoleError = console.error
@@ -78,6 +85,8 @@ test("controller → Responses Hub → account handler persists one real handler
   let apiCalls = 0
   let hubCalls = 0
   let failProvider = false
+  const longAnswer = `# Weekly creator plan\n\n${"Plan the content around a clear idea, a helpful hook, and one practical takeaway. ".repeat(110)}\n\nClosing: choose the first post to draft.`
+  assert.ok(longAnswer.length > 6000)
   const creditEvents = new Map<string, any>()
 
   try {
@@ -162,7 +171,7 @@ test("controller → Responses Hub → account handler persists one real handler
         const receipt = body.input.find((item: any) => item.type === "function_call_output")
         assert.ok(receipt, "the real handler receipt is returned to the model")
         assert.match(receipt.output, /Max/i)
-        return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "Your account is on Max." }] }], usage: { input_tokens: 30, output_tokens: 8 } }), { status: 200 })
+        return new Response(JSON.stringify({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: longAnswer }] }], usage: { input_tokens: 30, output_tokens: 800 } }), { status: 200 })
       }
       return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ verdict: "keep", response: "Your account is on Max.", deliverables: [] }) }] }], usage: { input_tokens: 20, output_tokens: 5 } }), { status: 200 })
     }) as typeof fetch
@@ -177,13 +186,13 @@ test("controller → Responses Hub → account handler persists one real handler
     await sendCreatorManagerMessage(req, res)
 
     assert.equal(statusCode, 200)
-    assert.equal(responseBody.message.content, "Your account is on Max.")
+    assert.equal(responseBody.message.content, longAnswer)
     assert.equal(responseBody.message.metadata.kind, "account_plan_answer")
     assert.equal(responseBody.execution.routedAction, "account_request")
     assert.equal(responseBody.execution.status, "succeeded")
     assert.ok(userProjections.some((projection) => projection.role === 1), "the runtime user projection includes role for Creator workspace capability checks")
     assert.equal(responseBody.execution.inputTokens, 100)
-    assert.equal(responseBody.execution.outputTokens, 32)
+    assert.equal(responseBody.execution.outputTokens, 824)
     assert.equal(responseBody.execution.model, "gpt-6-luna", "the execution identifies the model used by the Hub")
     assert.equal(responseBody.execution.traceId, responseBody.execution.id)
     assert.equal(persistedExecution.traceId, String(persistedExecution._id))

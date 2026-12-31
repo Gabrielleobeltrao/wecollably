@@ -1,5 +1,13 @@
 # Progresso e checkpoints
 
+## Preservação de respostas longas e Markdown (2026-12-30)
+
+- Removidos os cortes de 1.200 caracteres no normalizador e 6.000 no controller/schema de mensagens. Campos operacionais, argumentos, contexto e limites de tokens continuam delimitados.
+- O Responses Hub agora registra `status` e motivo seguro de incompletude; uma resposta `incomplete` não é concluída como sucesso. `max_output_tokens` segue a recuperação compacta existente ou é apresentada como saída incompleta, sem afirmar que ações anteriores não ocorreram. Especialistas que usam Chat Completions também tratam `finish_reason=length` como falha.
+- O renderer do chat suporta títulos, parágrafos, ênfase, listas e tabelas GFM responsivas por elementos React, sem interpretar HTML arbitrário. O mesmo renderer serve respostas do Hub e chats escopados.
+- A leitura somente de metadados em produção encontrou a mensagem de 21:51:53 EST com exatamente 1.200 caracteres e final “Para facilitar a produção: escol”. O execution foi marcado `succeeded`, com Sol Medium e 434 tokens de saída. O código cortava a resposta em 1.200; a telemetria antiga não guardava o status do objeto Responses, portanto não é possível excluir truncamento adicional no provider.
+- Regressões: preservação >6.000 caracteres através de normalização, controller e persistência; estado incompleto; parser seguro/estruturado. Suíte backend 263/263 passou. Builds backend e frontend passaram em Node 20.20.2; permanecem avisos existentes do Vite sobre import dinâmico e chunk grande.
+
 ## Finalização conversacional após capabilities auxiliares (2026-12-30)
 
 - O budget operacional permanece em 12.000 tokens e é separado do ledger de AI Credits. Estimativas do input usam telemetria anterior `usage.input_tokens` com margem de segurança. A reserva inclui o input compacto de finalização e até 900 tokens de saída.
@@ -430,3 +438,16 @@ Release note: no deployment or commit has been made. The backend suite passed; p
 - A continuação Sol Medium consultou o perfil sintético via `read_creator_profile` e iniciou/concluiu uma chamada final sem tools. O turno ficou dentro do orçamento operacional de 12 mil tokens. Três requisições Sol Medium foram conciliadas pelo ledger, sem reservas pendentes; custo estimado **US$ 0,035105** (3,5105 AI Credits), abaixo do guard de **US$ 0,10**.
 - O resultado de validação foi **inconclusivo**, não uma falha comprovada do runtime: o harness anterior lançou `turn_2_assertion_failed` sem guardar qual condição falhou nem a resposta final. O relatório existente comprova a leitura e a finalização, mas grounding textual e estado operacional final continuam pendentes de validação prática.
 - O harness foi corrigido para registrar cada condição, resposta final sanitizada, chamadas, tokens, custos, recibos e reconciliação antes de descartar o banco. Build TypeScript e suíte determinística completa passaram sob Node **20.20.2**; **258/258** testes passaram. Nenhuma nova chamada paga foi executada após aquele smoke. Aguardando testes naturais na plataforma.
+
+## Variáveis de templates e escopo do Draft (2026-12-30)
+
+- Unificado o contrato de placeholders em `emailTemplateVariables.ts`: geração direta, Pitch Writer, Template Writer e revisão do Hub usam chaves canônicas `{{camelCase}}`. O contexto Creator expõe somente valores preenchidos não sensíveis e runtime variables de outreach; o normalizador padrão não canonicaliza chaves exclusivas de Talent. Variáveis Creator oficiais já presentes em conteúdo reutilizado podem ser preservadas ao revisar ou traduzir.
+- Assuntos e corpos gerados são validados contra as variáveis suportadas antes da apresentação ou gravação. Sintaxe desconhecida/não canônica falha sem persistir. Draft tem list/read/create/update restritos a templates `initial`, inclusive na resolução de seleção e confirmação; Quill conserva o escopo geral de templates.
+- Regressões determinísticas cobrem separação Creator/Talent, perfil incompleto, variáveis reais vs dados privados, tradução com placeholders preservados, sintaxe inventada e pitch anterior → template no chat Draft. Incluídas na suíte final de 270/270; sem chamadas pagas, merge ou deploy.
+
+## Revisão consolidada de escopos Collabs (2026-12-31)
+
+- Escopo no servidor foi aplicado em descoberta, schemas, dispatch e ações pendentes: leitura de perfil por projeção allowlisted, operações de inbox/tipo de template por chat e confirmação vinculada ao tipo exato.
+- Reach agora pode usar templates initial; Echo/Nudge têm follow-up elegível e templates de follow-up, com envio bloqueado para Nudge. Compose pode localizar e ler threads, mas não há serviço existente que persista rascunho de resposta associado à conversa.
+- Link foi ligado ao snapshot account-scoped existente no runtime LLM-first. A leitura direta não cria códigos ausentes nem executa backfill de comissões; Creator Support exige código exato da mensagem atual e confirmação. Scout pode consultar histórico próprio de outreach sem mensagens nem endereços. Maven aceita termos do chat ou thread com consentimento; não há persistência para um rascunho de reply ligado à conversa. Radar permanece em draft porque o endpoint autenticado não vincula os dados exatos do formulário a uma confirmação pendente do Hub. A rota usa um delivery ID estável e marca a notificação concluída; isso não substitui o ciclo de revisão/commit do Hub.
+- A revisão preserva as alterações anteriores de respostas longas/Markdown e placeholders do Draft. Validação final: **33/33** testes focados; suíte backend **270/270**; build backend e build frontend passaram sob Node 20.20.2. O Vite emitiu avisos existentes de importação mista e chunks acima de 500 kB; a suíte mantém o aviso Mongoose existente de índice duplicado `relationshipId`. Sem modelos reais, envios, candidaturas, alterações de dados, commit, merge ou deploy.

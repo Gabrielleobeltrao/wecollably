@@ -88,7 +88,7 @@ test("Plus and Max direct writing calls charge one specialist call without routi
       ok: true,
       json: async () => ({
         model: "gpt-6-luna",
-        choices: [{ message: { content: JSON.stringify({ name: "Outreach", subject: "Hello", body: "<p>Hello {{firstName}}</p>" }) } }],
+        choices: [{ message: { content: JSON.stringify({ name: "Outreach", subject: "Hello", body: String(lastProviderRequest.messages?.[1]?.content || "").includes("Type: signature") ? "<p>Creator Name</p>" : "<p>Hello {{firstName}}</p>" }) } }],
         usage: { prompt_tokens: 1000, completion_tokens: 100, total_tokens: 1100, prompt_tokens_details: { cached_tokens: 100 } },
       }),
     } as Response

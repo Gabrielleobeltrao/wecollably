@@ -36,7 +36,7 @@ export type ResponsesHubInput = {
   reasoningEffort?: string
   instructions?: string
   onModelCallStart?(event: { callIndex: number; model: string; reasoningEffort: string | null; estimatedInputTokens: number; estimateCalibrationFactor?: number; finalizationContextEstimateTokens: number; finalizationReserveTokens: number; requestOutputTokens: number; budgetRemainingTokens: number; finalizationCall: boolean; providerRequestAttempted: boolean }): void | Promise<void>
-  onModelCall?(event: { callIndex: number; model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; estimatedInputTokens?: number; estimateCalibrationFactor?: number; finalizationContextEstimateTokens?: number; budgetUsedTokens?: number; budgetRemainingTokens?: number; finalizationReserveTokens?: number; finalizationCall?: boolean; requestOutputTokens?: number; providerRequestAttempted?: boolean; providerRequestId?: string | null; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: SanitizedAiHubException }): void | Promise<void>
+  onModelCall?(event: { callIndex: number; model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; estimatedInputTokens?: number; estimateCalibrationFactor?: number; finalizationContextEstimateTokens?: number; budgetUsedTokens?: number; budgetRemainingTokens?: number; finalizationReserveTokens?: number; finalizationCall?: boolean; requestOutputTokens?: number; providerRequestAttempted?: boolean; providerRequestId?: string | null; providerResponseStatus?: string; incompleteReason?: string | null; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: SanitizedAiHubException }): void | Promise<void>
   onCapabilityEvent?(event: { capability: string; action?: string; workflowId?: string | null; callId?: string | null; callIndex?: number; status: "started" | "succeeded" | "partial" | "awaiting_input" | "awaiting_confirmation" | "failed" | "blocked"; disposition?: string; errorCode?: string; failureStage?: string; durationMs?: number; evidenceToolNames?: string[]; argumentSummary?: Record<string, unknown>; errorDetails?: SanitizedResponsesApiError }): void
   onToolDiscovery?(event: { callIndex: number; toolNames: string[] }): void
 }
@@ -516,7 +516,7 @@ export function groundResponsesHubAnswer(text: string, toolResults: Array<{ name
   const mavenReceipt = [...toolResults].reverse().find((item) => item.name === "maven_review_proposal" && isSuccessfulReceipt(item.result))?.result
   if (Array.isArray(mavenReceipt?.terms) && mavenReceipt.terms.length) {
     const label = language === "pt" ? "Termos identificados na proposta:" : "Proposal terms identified:"
-    const source = String(mavenReceipt.sourceSubject || "").trim()
+    const source = String(mavenReceipt.source?.subject || mavenReceipt.sourceSubject || (mavenReceipt.source?.kind === "creator_provided" ? (language === "pt" ? "Termos fornecidos pelo creator" : "Terms supplied by the creator") : "")).trim()
     const rows = mavenReceipt.terms.slice(0, 18).map((term: any) => {
       const status = String(term.status || "not_stated")
       const statusLabel = language === "pt"
@@ -624,7 +624,7 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
       : decision.mode === "normal" ? decision.availableOutputTokens : -1
     const requestOutputTokens = availableOutputTokens < 128 ? 0 : Math.max(128, Math.min(maxOutputTokens, Math.floor(availableOutputTokens)))
     await input.onModelCallStart?.({ callIndex, model, reasoningEffort: reasoningEffort || null, estimatedInputTokens, estimateCalibrationFactor, finalizationContextEstimateTokens: finalizationInputEstimate, budgetRemainingTokens: Math.max(0, remainingBudget - estimatedInputTokens), finalizationReserveTokens: reservedTokens, requestOutputTokens, finalizationCall: useFinalization, providerRequestAttempted: requestOutputTokens >= 128 })
-    const recordCall = async (status: "succeeded" | "failed", usage?: any, errorCode?: string, providerError?: SanitizedAiHubException, effectiveModel?: string, providerRequestId?: string | null, providerRequestAttempted = true) => input.onModelCall?.({
+    const recordCall = async (status: "succeeded" | "failed", usage?: any, errorCode?: string, providerError?: SanitizedAiHubException, effectiveModel?: string, providerRequestId?: string | null, providerRequestAttempted = true, providerResponseStatus?: string, incompleteReason?: string | null) => input.onModelCall?.({
       callIndex, model: effectiveModel || model, requestedModel: model, reasoningEffort,
       inputTokens: Math.max(0, Number(usage?.input_tokens) || 0),
       outputTokens: Math.max(0, Number(usage?.output_tokens) || 0),
@@ -634,6 +634,8 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
       budgetRemainingTokens: Math.max(0, HUB_TURN_TOKEN_BUDGET - totalInput - totalOutput - estimatedInputTokens),
       finalizationReserveTokens: reservedTokens, finalizationCall: useFinalization, requestOutputTokens: requestOutputTokens || undefined,
       providerRequestAttempted, providerRequestId: providerRequestId || null,
+      ...(providerResponseStatus ? { providerResponseStatus } : {}),
+      ...(incompleteReason ? { incompleteReason } : {}),
       durationMs: Math.max(0, Date.now() - callStartedAt), status, ...(errorCode ? { errorCode } : {}), ...(providerError ? { providerError } : {}),
     })
     if (requestOutputTokens < 128) {
@@ -667,11 +669,25 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
     }
     let data: any
     try { data = await response.json() } catch (error) { await recordCall("failed", undefined, "invalid_provider_response"); return failWithState(error) }
-    await recordCall("succeeded", data?.usage, undefined, undefined, typeof data?.model === "string" ? data.model : undefined, response.headers.get("x-request-id") || (typeof data?.id === "string" ? data.id : null))
+    const providerRequestId = response.headers.get("x-request-id") || (typeof data?.id === "string" ? data.id : null)
+    const providerResponseStatus = typeof data?.status === "string" ? data.status.slice(0, 40) : "unknown"
+    const rawIncompleteReason = String(data?.incomplete_details?.reason || "")
+    const incompleteReason = ["max_output_tokens", "content_filter"].includes(rawIncompleteReason) ? rawIncompleteReason : null
     totalInput += Math.max(0, Number(data?.usage?.input_tokens) || 0)
     totalOutput += Math.max(0, Number(data?.usage?.output_tokens) || 0)
     totalCachedInput += Math.max(0, Number(data?.usage?.input_tokens_details?.cached_tokens) || 0)
     totalCacheWrite += Math.max(0, Number(data?.usage?.input_tokens_details?.cache_write_tokens ?? data?.usage?.cache_write_tokens) || 0)
+    if (providerResponseStatus === "incomplete") {
+      const errorCode = incompleteReason === "max_output_tokens" ? "ai_output_limit_reached" : "ai_provider_incomplete_response"
+      await recordCall("failed", data?.usage, errorCode, undefined, typeof data?.model === "string" ? data.model : undefined, providerRequestId, true, providerResponseStatus, incompleteReason)
+      return failWithState(Object.assign(new Error(errorCode), { code: errorCode }))
+    }
+    if (providerResponseStatus === "failed" || providerResponseStatus === "cancelled") {
+      const errorCode = "ai_provider_response_failed"
+      await recordCall("failed", data?.usage, errorCode, undefined, typeof data?.model === "string" ? data.model : undefined, providerRequestId, true, providerResponseStatus)
+      return failWithState(Object.assign(new Error(errorCode), { code: errorCode }))
+    }
+    await recordCall("succeeded", data?.usage, undefined, undefined, typeof data?.model === "string" ? data.model : undefined, providerRequestId, true, providerResponseStatus)
     estimateCalibrationFactor = nextEstimateCalibration(estimateCalibrationFactor, Math.max(0, Number(data?.usage?.input_tokens) || 0), estimatedInputTokens)
     if (totalInput + totalOutput > HUB_TURN_TOKEN_BUDGET) return failWithState(new Error("ai_turn_token_budget_exceeded"))
     const output = Array.isArray(data?.output) ? data.output : []
@@ -778,7 +794,7 @@ export async function evaluateResponsesHubAnswer(input: {
   apiKey?: string
   model: string
   reasoningEffort?: string
-  onModelCall?(event: { model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; providerRequestId?: string | null; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: SanitizedAiHubException }): void
+  onModelCall?(event: { model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; providerRequestId?: string | null; providerResponseStatus?: string; incompleteReason?: string | null; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: SanitizedAiHubException }): void
 }): Promise<{ text: string; deliverables: Array<{ key: string; kind: string; language: string; content: string }>; inputTokens: number; outputTokens: number }> {
   if (!input.candidate.trim()) throw new Error("hub_evaluator_empty_candidate")
   const apiKey = input.apiKey ?? process.env.OPENAI_API_KEY
@@ -787,7 +803,7 @@ export async function evaluateResponsesHubAnswer(input: {
       type: "object", additionalProperties: false, required: ["verdict", "response", "deliverables"],
     properties: {
       verdict: { type: "string", enum: ["keep", "correct"] },
-      response: { type: "string", minLength: 1, maxLength: 6000 },
+      response: { type: "string", minLength: 1 },
         deliverables: { type: "array", maxItems: 8, items: { type: "object", additionalProperties: false, required: ["key", "kind", "language", "content"], properties: { key: { type: "string", maxLength: 80 }, kind: { type: "string", maxLength: 40 }, language: { type: "string", maxLength: 60 }, content: { type: "string", maxLength: 6000 } } } },
     },
   }
@@ -819,6 +835,21 @@ export async function evaluateResponsesHubAnswer(input: {
     throw Object.assign(new Error(result.status === 429 ? "ai_provider_rate_limited" : "ai_provider_error"), { status: result.status, providerRequestId, cause: providerError })
   }
   const data: any = await result.json()
+  const providerResponseStatus = typeof data?.status === "string" ? data.status.slice(0, 40) : "unknown"
+  const rawIncompleteReason = String(data?.incomplete_details?.reason || "")
+  const incompleteReason = ["max_output_tokens", "content_filter"].includes(rawIncompleteReason) ? rawIncompleteReason : null
+  if (providerResponseStatus === "incomplete" || providerResponseStatus === "failed" || providerResponseStatus === "cancelled") {
+    const errorCode = providerResponseStatus === "incomplete" && incompleteReason === "max_output_tokens" ? "ai_output_limit_reached" : "ai_provider_incomplete_response"
+    input.onModelCall?.({
+      model: typeof data?.model === "string" ? data.model : input.model, requestedModel: input.model, reasoningEffort: input.reasoningEffort || null,
+      inputTokens: Math.max(0, Number(data?.usage?.input_tokens) || 0), outputTokens: Math.max(0, Number(data?.usage?.output_tokens) || 0),
+      cachedInputTokens: Math.max(0, Number(data?.usage?.input_tokens_details?.cached_tokens) || 0),
+      cacheWriteTokens: Math.max(0, Number(data?.usage?.input_tokens_details?.cache_write_tokens ?? data?.usage?.cache_write_tokens) || 0),
+      providerRequestId: result.headers.get("x-request-id") || (typeof data?.id === "string" ? data.id : null),
+      providerResponseStatus, incompleteReason, durationMs: Date.now() - callStartedAt, status: "failed", errorCode,
+    })
+    throw Object.assign(new Error(errorCode), { code: errorCode })
+  }
   input.onModelCall?.({
     model: typeof data?.model === "string" ? data.model : input.model, requestedModel: input.model, reasoningEffort: input.reasoningEffort || null,
     inputTokens: Math.max(0, Number(data?.usage?.input_tokens) || 0),
@@ -826,7 +857,7 @@ export async function evaluateResponsesHubAnswer(input: {
     cachedInputTokens: Math.max(0, Number(data?.usage?.input_tokens_details?.cached_tokens) || 0),
     cacheWriteTokens: Math.max(0, Number(data?.usage?.input_tokens_details?.cache_write_tokens ?? data?.usage?.cache_write_tokens) || 0),
     providerRequestId: result.headers.get("x-request-id") || (typeof data?.id === "string" ? data.id : null),
-    durationMs: Date.now() - callStartedAt, status: "succeeded",
+    providerResponseStatus, durationMs: Date.now() - callStartedAt, status: "succeeded",
   })
   const raw = responseText(data)
   let evaluation: any
@@ -836,7 +867,7 @@ export async function evaluateResponsesHubAnswer(input: {
   const corrected = evaluation?.verdict === "correct" ? String(evaluation.response || "").trim() : input.candidate.trim()
   if (!corrected) throw new Error("hub_evaluator_empty_response")
   const deliverables = Array.isArray(evaluation?.deliverables) ? evaluation.deliverables.slice(0, 8).map((item: any) => ({ key: String(item.key || "").slice(0, 80), kind: String(item.kind || "content").slice(0, 40), language: String(item.language || "").slice(0, 60), content: String(item.content || "").slice(0, 6000) })) : []
-  return { text: corrected.slice(0, 6000), deliverables, inputTokens, outputTokens }
+  return { text: corrected, deliverables, inputTokens, outputTokens }
 }
 
 export async function summarizeResponsesHubConversation(input: {
