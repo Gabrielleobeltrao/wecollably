@@ -47,7 +47,11 @@ function statusForReferral({ attribution, payment, referred, ownerUserId, now }:
 }
 
 /** Returns a small, server-authored affiliate snapshot for the authenticated account only. */
-export async function getCreatorAffiliateSnapshot(userId: string, sections: AffiliateManagerSection[]) {
+export async function getCreatorAffiliateSnapshot(
+  userId: string,
+  sections: AffiliateManagerSection[],
+  options: { ensureCodes?: boolean; backfillCommissions?: boolean } = {},
+) {
   const owner: any = await User.findOne({ _id: userId, ...affiliateAccessQuery })
     .select({ _id: 1, affiliateAccessSetByAdmin: 1, affiliateEnabled: 1, affiliateReferralCode: 1, affiliateCommissionRateBps: 1, affiliateWithdrawalsEnabled: 1, stripeGlobalPayoutsOnboardingStatus: 1 })
     .lean()
@@ -58,11 +62,16 @@ export async function getCreatorAffiliateSnapshot(userId: string, sections: Affi
   const needsPayments = sectionSet.has("overview") || sectionSet.has("payments") || sectionSet.has("payout") || needsReferrals
   const needsPayout = sectionSet.has("payout") || sectionSet.has("overview")
 
-  if (needsPayments) await backfillAffiliatePaymentCommissions(userId)
+  // Authenticated, read-only chat tools must not create new codes or mutate
+  // legacy commission records as a side effect of a query. Existing callers
+  // retain the historical behavior unless they explicitly request a pure read.
+  if (needsPayments && options.backfillCommissions !== false) await backfillAffiliatePaymentCommissions(userId)
   const [referralCode, activeCodes, attributionRows, paymentRows, paymentReferralRows, paymentSummary, withdrawals, paidWithdrawals, payoutSettings, addressUser] = await Promise.all([
-    needsCodes ? ensureAffiliateReferralCode(userId) : Promise.resolve(String(owner.affiliateReferralCode || "")),
+    needsCodes
+      ? options.ensureCodes === false ? Promise.resolve(String(owner.affiliateReferralCode || "")) : ensureAffiliateReferralCode(userId)
+      : Promise.resolve(String(owner.affiliateReferralCode || "")),
     needsCodes ? (async () => {
-      await ensureAffiliateSupportCode(userId)
+      if (options.ensureCodes !== false) await ensureAffiliateSupportCode(userId)
       return AffiliateSupportCode.find({ ownerUserId: userId, active: true }).sort({ createdAt: 1 }).select({ code: 1, label: 1, createdAt: 1 }).lean() as any
     })() : Promise.resolve([]),
     needsReferrals ? AffiliateAttribution.find({

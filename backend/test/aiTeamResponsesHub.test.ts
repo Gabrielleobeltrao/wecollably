@@ -124,6 +124,25 @@ test("provider HTTP failures retain the provider status and error category witho
   assert.equal(toolRuns, 0)
 })
 
+test("an incomplete Responses API result is recorded as failed and its partial text is never returned as complete", async () => {
+  const modelCalls: any[] = []
+  await assert.rejects(runResponsesHub({
+    prompt: "Create a complete weekly plan", apiKey: "test-key",
+    fetchImpl: async () => new Response(JSON.stringify({
+      id: "resp_synthetic", status: "incomplete", incomplete_details: { reason: "max_output_tokens" },
+      output_text: "For production: choose a topic and then stop…",
+      usage: { input_tokens: 123, output_tokens: 900 },
+    }), { status: 200, headers: { "x-request-id": "req_synthetic" } }),
+    tools: [], onModelCall: (event) => modelCalls.push(event),
+  }), (error: any) => error?.code === "ai_output_limit_reached"
+    && error?.hubState?.inputTokens === 123 && error?.hubState?.outputTokens === 900)
+  assert.equal(modelCalls.length, 1)
+  assert.equal(modelCalls[0].status, "failed")
+  assert.equal(modelCalls[0].providerResponseStatus, "incomplete")
+  assert.equal(modelCalls[0].incompleteReason, "max_output_tokens")
+  assert.equal(modelCalls[0].errorCode, "ai_output_limit_reached")
+})
+
 test("provider error sanitizer extracts only the provider error fields and bounds sensitive text", () => {
   assert.deepEqual(sanitizeResponsesApiError({ error: {
     type: "invalid_request_error", code: "unsupported_parameter", param: "reasoning.effort",

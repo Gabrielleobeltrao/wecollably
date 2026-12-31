@@ -353,7 +353,7 @@ test("a request to turn the previous generated email into a template reaches the
             : schema.type === "boolean" ? false
               : schema.type === "number" ? 0 : ""
       }
-      Object.assign(args, { templateOperation: "create", templateType: "initial", templateName: "Armani introduction", templateTitle: "A creator introduction", templateBody: emailBody })
+      Object.assign(args, { scopeDecision: "in_scope", templateOperation: "create", templateType: "initial", templateName: "Armani introduction", templateTitle: "A creator introduction", templateBody: emailBody })
       return new Response(JSON.stringify({ output: [
         { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: templateTool.name }] },
         { type: "function_call", name: templateTool.name, call_id: "template-from-prior-email", arguments: JSON.stringify(args) },
@@ -365,7 +365,7 @@ test("a request to turn the previous generated email into a template reaches the
     const result = await createResponsesHubTurn(
       { _id: "creator-1", plan: "max", aiCreditsUsage: {} },
       "legal, cria um template para mim com esse email",
-      { collabId: null, messages: [{ role: "assistant", content: emailBody, metadata: { kind: "email_draft_created", body: emailBody } }], workflowTasks: [], pendingActions: [] },
+      { collabId: "specialist:pitch-writer", messages: [{ role: "assistant", content: emailBody, metadata: { kind: "email_draft_created", body: emailBody } }], workflowTasks: [], pendingActions: [] },
       settings, false, false, false, [], "",
       { responsesFetch: fetchImpl, skipResponsesUsageCharge: true, executeRoute: async (action, args, workflowId) => {
         dispatched = { action, args, workflowId }

@@ -419,12 +419,8 @@ export async function aiGenerateTemplateHandler(req: Request, res: Response) {
     // (mesmo helper que o outreach usa em runtime). Vars com string não-vazia
     // estão "disponíveis" e podem ser sugeridas pra IA. Vars vazias NÃO devem
     // aparecer no template — gerariam placeholders mortos no email final.
-    const { buildSocialVars } = await import("../lib/socialTemplateVars.js")
-    const allVars = buildSocialVars(user)
-    const availableVars: string[] = []
-    for (const [k, v] of Object.entries(allVars)) {
-      if (v && String(v).trim()) availableVars.push(k)
-    }
+    const { availableCreatorEmailVariableKeys } = await import("../lib/emailTemplateVariables.js")
+    const availableVars = availableCreatorEmailVariableKeys(user)
 
     const agentId = type === "initial" ? "pitch-writer" : type === "signature" ? "email-signature-designer" : "follow-up-writer"
     const effectiveModel = getAiAgentModelConfig(agentId).model

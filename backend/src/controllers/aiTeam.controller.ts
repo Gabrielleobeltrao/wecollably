@@ -74,7 +74,7 @@ function recordControllerModelCall(execution: any, event: {
   model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number;
   cachedInputTokens?: number; cacheWriteTokens?: number; estimatedInputTokens?: number; estimateCalibrationFactor?: number; finalizationContextEstimateTokens?: number; budgetUsedTokens?: number;
   budgetRemainingTokens?: number; finalizationReserveTokens?: number; finalizationCall?: boolean; requestOutputTokens?: number; providerRequestAttempted?: boolean;
-  providerRequestId?: string | null; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: any
+  providerRequestId?: string | null; providerResponseStatus?: string; incompleteReason?: string | null; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: any
 }, stage: string) {
   const cachedInputTokens = Math.max(0, Number(event.cachedInputTokens) || 0)
   const cacheWriteTokens = Math.max(0, Number(event.cacheWriteTokens) || 0)
@@ -156,7 +156,7 @@ export function safeUserMessage(error: any, prompt = "") {
   if (code === "manager_template_changed") return "That template changed or was removed before confirmation. No action was applied. Please refresh the template list and try again."
   if (code === "ai_provider_rate_limited") return "The AI service is busy. Wait a moment, then try again. No inbox changes were made."
   if (code === "ai_provider_timeout") return "The inbox review took too long. No inbox changes were made; please try again."
-  if (code === "ai_output_limit_reached") return "The AI response hit its output limit before it could finish planning. No email was sent and no account changes were made. Please try again with a shorter request."
+  if (code === "ai_output_limit_reached") return "The AI response reached its output limit before finishing. Any completed actions remain recorded; review the conversation before retrying."
   if (code === "ai_empty_response") return "The AI service returned an empty planning response. No email was sent and no account changes were made. Please try again in a moment."
   if (code === "manager_chat_scope_action_forbidden") return "This chat is limited to a specific area, so it did not run that action. Open the suggested Manager or specialist chat to continue. No changes were made."
   if (code === "ai_plan_invalid_action_payload") return "I understood the request, but could not safely validate its action details. No changes were made. Please restate the request with the exact item or choice."
@@ -1943,7 +1943,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
     ? { ...result.metadata, workflowTaskId: workflowTransition.workflow.taskId }
     : { workflowTaskId: workflowTransition.workflow.taskId }
   conversation.messages.push({
-    role: "assistant", content: String(result.text || "").slice(0, 6000), executionId: execution._id,
+    role: "assistant", content: String(result.text || ""), executionId: execution._id,
     metadata: workflowMessageMetadata,
     model: execution.model || null, inputTokens: execution.inputTokens || 0, outputTokens: execution.outputTokens || 0,
     creditsCharged: execution.creditsCharged || 0, estimatedCostUsd: execution.estimatedCostUsd ?? null, createdAt: new Date(),
