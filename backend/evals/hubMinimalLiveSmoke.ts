@@ -1,5 +1,6 @@
 import "dotenv/config"
 import mongoose from "mongoose"
+import { join } from "node:path"
 
 if (process.env.HUB_SMOKE_USE_ISOLATED_DATABASE !== "true") throw new Error("Set HUB_SMOKE_USE_ISOLATED_DATABASE=true to create and drop a temporary database")
 if (!process.env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY is required")
@@ -10,22 +11,32 @@ const mongoUrl = new URL(process.env.MONGO_URI)
 mongoUrl.pathname = `/${databaseName}`
 process.env.MONGO_URI = mongoUrl.toString()
 
-const [{ sendCreatorManagerMessage }, { User }, { Brand }, { AiTeamConversation }, { AiTeamSettings }, { createResponsesHubTurn }] = await Promise.all([
+const [{ sendCreatorManagerMessage }, { User }, { Brand }, { AiTeamConversation }, { AiTeamSettings }, { AiTeamExecution }, { AiCreditEvent }, { createResponsesHubTurn }, { persistSmokeReport }] = await Promise.all([
   import("../src/controllers/aiTeam.controller.js"),
   import("../src/models/user.js"),
   import("../src/models/brand.js"),
   import("../src/models/aiTeamConversation.js"),
   import("../src/models/aiTeamSettings.js"),
+  import("../src/models/aiTeamExecution.js"),
+  import("../src/models/aiCreditEvent.js"),
   import("../src/services/aiTeamManager.js"),
+  import("./smokeReport.js"),
 ])
 
 const model = (await import("../src/services/aiTeamCatalog.js")).getAiAgentModelConfig("general-manager")
 if (model.model !== "gpt-6-luna" || model.reasoningEffort !== "low") throw new Error("Unexpected Hub model configuration")
 
 await mongoose.connect(process.env.MONGO_URI)
+let reportStatus: "passed" | "failed" = "failed"
+let reportError: unknown = null
+const reportAssertions: Record<string, unknown> = {}
+let smokeUserId: mongoose.Types.ObjectId | null = null
+let smokeConversationId: mongoose.Types.ObjectId | null = null
 try {
 const userId = new mongoose.Types.ObjectId()
 const conversationId = new mongoose.Types.ObjectId()
+smokeUserId = userId
+smokeConversationId = conversationId
 const email = `hub-smoke-${userId.toString()}@example.invalid`
 const user = await User.create({ _id: userId, email, role: "Creator", plan: "max", username: `hs-${userId.toString().slice(-12)}`, planGrantedAt: new Date() })
 await AiTeamSettings.findOneAndUpdate({ userId }, { $set: {
@@ -44,7 +55,10 @@ async function send(content: string) {
   const req: any = { params: { id: String(conversationId) }, body: { content, requestId: `hub-smoke-${userId}-${++sequence}` }, user: { _id: userId, role: "Creator", plan: "max" } }
   const res: any = { status(code: number) { status = code; return this }, json(value: any) { payload = value; return this } }
   await sendCreatorManagerMessage(req, res)
-  if (status !== 200) throw new Error(`Hub request returned HTTP ${status}: ${String(payload?.error || "unknown")}`)
+  if (status !== 200) {
+    reportError = { name: "SmokeHttpError", code: String(payload?.errorCode || payload?.error || `http_${status}`), status }
+    throw new Error(`Hub request returned HTTP ${status}: ${String(payload?.errorCode || payload?.error || "unknown")}`)
+  }
   return payload
 }
 
@@ -89,8 +103,34 @@ async function send(content: string) {
     throw new Error("A real email send occurred during a no-send smoke test")
   }
 
+  reportAssertions.checksPassed = 6
+  reportAssertions.noEmailSend = true
+  reportStatus = "passed"
   process.stdout.write(`${JSON.stringify({ ok: true, model: model.model, reasoning: model.reasoningEffort, database: databaseName, isolated: true, emailSendingEnabled: false, checks: ["natural conversation and topic return", "real brand directory handler", "persisted structured result across controller reload", "isolated profile write", "confirmation-gated template proposal and cancellation", "no email send"], calls: sequence }, null, 2)}\n`)
+} catch (error) {
+  reportError ||= error
+  throw error
 } finally {
-  await mongoose.connection.dropDatabase()
-  await mongoose.disconnect()
+  try {
+    // Persist diagnostics first. This runs on both pass and assertion failure,
+    // while the isolated executions and credit ledger are still queryable.
+    const [executions, creditEvents] = smokeUserId && smokeConversationId ? await Promise.all([
+      AiTeamExecution.find({ userId: smokeUserId, conversationId: smokeConversationId }).sort({ createdAt: 1 }).lean(),
+      AiCreditEvent.find({ userId: smokeUserId }).sort({ createdAt: 1 }).lean(),
+    ]) : [[], []]
+    const modelCalls = executions.flatMap((execution: any) => execution.modelCalls || [])
+    const capabilities = executions.flatMap((execution: any) => execution.capabilityEvents || [])
+      .map((event: any) => ({ ...event, name: event.capability || event.name || "unknown" }))
+    reportAssertions.executionCount = executions.length
+    reportAssertions.providerCallCount = modelCalls.filter((call: any) => call.providerRequestAttempted !== false).length
+    reportAssertions.creditEventCount = creditEvents.length
+    reportAssertions.pendingCreditEvents = creditEvents.filter((event: any) => ["pending", "reserved"].includes(String(event.status))).length
+    reportAssertions.estimatedCostUsd = Number((creditEvents.reduce((sum: number, event: any) => sum + Number(event.actualCostMicroUsd || 0), 0) / 1_000_000).toFixed(8))
+    const destination = process.env.HUB_SMOKE_REPORT_PATH || join(process.cwd(), "evals", "reports", `hub-smoke-${Date.now()}.json`)
+    await persistSmokeReport(destination, { status: reportStatus, model: model.model, reasoningEffort: model.reasoningEffort, error: reportError, capabilities, modelCalls, creditEvents, assertions: reportAssertions })
+    process.stdout.write(`Smoke report persisted: ${destination}\n`)
+  } finally {
+    await mongoose.connection.dropDatabase()
+    await mongoose.disconnect()
+  }
 }

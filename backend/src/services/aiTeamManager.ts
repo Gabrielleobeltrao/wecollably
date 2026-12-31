@@ -63,7 +63,7 @@ import { scopeAiTeamConversationToTask } from "./aiTeamTaskScope.js"
 import { getBrandIntelligenceRows } from "./brandIntelligence.js"
 import { applyHubConversationalPolicy, buildHubQueryRecoveryPrompt, presentHubQueryRecoveryUnavailable, presentHubOperationalFallback, type HubTurnIntent } from "./aiTeamConversationPolicy.js"
 import { classifyAiTeamDomainOutcome } from "./aiTeamAgentLoop.js"
-import { evaluateResponsesHubAnswer, groundResponsesHubAnswer, runResponsesHub, sanitizeAiHubException, summarizeCapabilityArguments, summarizeResponsesHubConversation, type HubDiscoveredTool } from "./aiTeamResponsesHub.js"
+import { evaluateResponsesHubAnswer, groundResponsesHubAnswer, runResponsesHub, sanitizeAiHubException, shouldFinalizeReadReceiptsAsConversation, summarizeCapabilityArguments, summarizeResponsesHubConversation, type HubDiscoveredTool } from "./aiTeamResponsesHub.js"
 import { AI_AGENT_CONTEXT_VERSION, composeSharedAgentSystemPrompt, type SharedAgentId } from "./aiAgentContext.js"
 
 export { isActiveMaxCreatorPlan, isActiveMaxInboxPlan, isCreatorWorkspaceAccount } from "./creatorPlanEntitlement.js"
@@ -1616,7 +1616,7 @@ function addBrandResearchUsage(execution: any, input: { model: string; inputToke
 
 function recordHubModelCall(execution: any, event: {
   model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number;
-  estimatedInputTokens?: number; budgetUsedTokens?: number; budgetRemainingTokens?: number; finalizationReserveTokens?: number;
+  estimatedInputTokens?: number; estimateCalibrationFactor?: number; finalizationContextEstimateTokens?: number; budgetUsedTokens?: number; budgetRemainingTokens?: number; finalizationReserveTokens?: number; finalizationCall?: boolean;
   requestOutputTokens?: number; providerRequestAttempted?: boolean; providerRequestId?: string | null; durationMs: number;
   status: "succeeded" | "failed"; errorCode?: string; providerError?: any
 }, stage: string) {
@@ -1645,7 +1645,9 @@ function recordHubModelCall(execution: any, event: {
     inputTokens, outputTokens, cachedInputTokens, cacheWriteTokens, estimatedCostUsd, durationMs: event.durationMs,
     providerRequestId: event.providerRequestId,
     contextMetrics: {
-      estimatedInputTokens: event.estimatedInputTokens ?? null, budgetUsedTokens: event.budgetUsedTokens ?? null,
+      estimatedInputTokens: event.estimatedInputTokens ?? null, estimateCalibrationFactor: event.estimateCalibrationFactor ?? null,
+      finalizationContextEstimateTokens: event.finalizationContextEstimateTokens ?? null, finalizationCall: event.finalizationCall ?? false,
+      budgetUsedTokens: event.budgetUsedTokens ?? null,
       budgetRemainingTokens: event.budgetRemainingTokens ?? null, finalizationReserveTokens: event.finalizationReserveTokens ?? null,
       requestOutputTokens: event.requestOutputTokens ?? null, providerRequestAttempted: event.providerRequestAttempted ?? true,
     },
@@ -4444,8 +4446,8 @@ type ResponsesHubTurnDependencies = {
   /** Evaluation-only override; production callers use the central agent catalog. */
   modelOverride?: string
   reasoningEffortOverride?: string
-  onModelCall?: (event: { callIndex: number; model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; estimatedInputTokens?: number; budgetUsedTokens?: number; budgetRemainingTokens?: number; finalizationReserveTokens?: number; requestOutputTokens?: number; providerRequestAttempted?: boolean; providerRequestId?: string | null; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: any }) => void
-  onModelCallStart?: (event: { callIndex: number; model: string; reasoningEffort: string | null; estimatedInputTokens: number; budgetRemainingTokens: number; finalizationReserveTokens: number; providerRequestAttempted: boolean }) => void
+  onModelCall?: (event: { callIndex: number; model: string; requestedModel?: string; reasoningEffort: string | null; inputTokens: number; outputTokens: number; cachedInputTokens?: number; cacheWriteTokens?: number; estimatedInputTokens?: number; estimateCalibrationFactor?: number; finalizationContextEstimateTokens?: number; budgetUsedTokens?: number; budgetRemainingTokens?: number; finalizationReserveTokens?: number; finalizationCall?: boolean; requestOutputTokens?: number; providerRequestAttempted?: boolean; providerRequestId?: string | null; durationMs: number; status: "succeeded" | "failed"; errorCode?: string; providerError?: any }) => void
+  onModelCallStart?: (event: { callIndex: number; model: string; reasoningEffort: string | null; estimatedInputTokens: number; estimateCalibrationFactor?: number; finalizationContextEstimateTokens: number; budgetRemainingTokens: number; finalizationReserveTokens: number; requestOutputTokens: number; finalizationCall: boolean; providerRequestAttempted: boolean }) => void
   onCapabilityEvent?: (event: { capability: string; action?: string; workflowId?: string | null; callId?: string | null; callIndex?: number; status: "started" | "succeeded" | "partial" | "awaiting_input" | "awaiting_confirmation" | "failed" | "blocked"; disposition?: string; errorCode?: string; failureStage?: string; durationMs?: number; evidenceToolNames?: string[]; argumentSummary?: Record<string, unknown>; errorDetails?: any }) => void
   onToolDiscovery?: (event: { callIndex: number; toolNames: string[] }) => void
   executeRoute?: (action: ManagerAction, args: Record<string, unknown>, workflowId: string | null) => Promise<unknown>
@@ -4541,7 +4543,9 @@ function responsesHubTools(input: {
   const workflows = listAiTeamWorkflowDefinitions()
   return [...availableActions].map((action) => {
     const workflow = workflows.find((item) => item.managerActions?.includes(action))
-    const capability = implementedCapabilities.find((item) => item.workflowId === workflow?.id)
+    const workflowCapabilities = implementedCapabilities.filter((item) => item.workflowId === workflow?.id)
+    const capability = workflowCapabilities[0]
+    const effects = [...new Set(workflowCapabilities.map((item) => item.effect))]
     const resultInputSummary = (workflow?.resultInputs || []).map((item) => `${item.kind}${item.collections?.length ? ` (${item.collections.join(", ")}${item.selection === "many" ? ": explicit collection selection" : ""})` : ""}`).join("; ")
     const description = action === "answer" ? "Respond directly to a creator conversation without an operation."
       : action === "clarify" ? "Ask one focused question when indispensable information is missing."
@@ -4551,6 +4555,8 @@ function responsesHubTools(input: {
     return {
       name: `hub_route_${action}`,
       workflowId: workflow?.id || null,
+      ...(effects.length === 1 ? { effect: effects[0] } : {}),
+      ...(workflow?.operationEffects ? { effectForArguments: (args: Record<string, unknown>) => workflow.operationEffects?.[String(args.accountOperation || args.operation || "")] } : {}),
       operationInputKeys: workflow?.inputs || [],
       domain: (workflow?.domain.includes("brand") ? "brands" : workflow?.domain === "inbox" ? "inbox"
         : workflow?.domain === "account" || workflow?.domain === "creator_profile" ? "creator_profile"
@@ -5012,6 +5018,7 @@ export function createLlmFirstResponsesHubTools(input: {
       name: "hub_capability_creator_profile_update", domain: "creator_profile", deferred: true,
       description: `${profileUpdateCapability.note} Call for an explicit reversible profile update when its exact values are known. This uses the account handler's value, ownership, plan, and field validation.`,
       permission: profileUpdateCapability.permission, routeAction: "account_request", workflowId: profileUpdateCapability.workflowId,
+      effect: profileUpdateCapability.effect,
       parameters: { type: "object", additionalProperties: false, properties: {
         fields: { type: "array", minItems: 1, maxItems: 6, items: { type: "string", enum: ["name", "bio", "niche", "contentStyle", "languages", "birthday"] } },
         exactValues: { type: "object", additionalProperties: false, properties: {
@@ -5041,6 +5048,7 @@ export function createLlmFirstResponsesHubTools(input: {
       name: "hub_capability_creator_bio_apply", domain: "creator_profile", deferred: true,
       description: `${bioApplyCapability.note} Call only when the creator approves the exact bio from the currently pending review. The server binds it to that task and will reject stale or altered content.`,
       permission: bioApplyCapability.permission, routeAction: "account_request", workflowId: bioApplyCapability.workflowId,
+      effect: bioApplyCapability.effect,
       parameters: { type: "object", additionalProperties: false, properties: {
         approvedBio: { type: "string", minLength: 1, maxLength: 1200 },
         pendingActionDecision: { type: "string", enum: ["confirm"] },
@@ -5079,6 +5087,7 @@ export function createLlmFirstResponsesHubTools(input: {
       name: "hub_capability_profile_bio_writer", domain: "creator_profile",
       description: `${bioCapability.note} Use this specialist only to draft an unsaved bio; it cannot publish or apply the draft.`,
       permission: bioCapability.permission, deferred: true, routeAction: "account_request", workflowId: bioCapability.workflowId,
+      effect: bioCapability.effect,
       routeArguments,
       parameters: { type: "object", additionalProperties: false, properties: {
         objective: { type: "string", maxLength: 600 },
@@ -5397,6 +5406,7 @@ function compactPersistedResultForModel(result: any) {
 export function createPersistedConversationResultTool(conversation: any, userId?: string): HubDiscoveredTool {
   return {
     name: "hub_retrieve_persisted_result", domain: "tasks", deferred: false,
+    effect: "read",
     description: "Resolve a typed structured result saved in this authenticated conversation. Use its exact reference; selection is explicit and the server does not infer items.",
     permission: "ai_team.conversation.read",
     parameters: { type: "object", additionalProperties: false, required: ["reference", "selection", "collection", "indexes", "ids"], properties: {
@@ -5573,7 +5583,7 @@ async function createResponsesManagerRoute(input: {
       onModelCallStart: async (event) => {
         await input.onModelCallStart?.(event)
         if (input.skipUsageCharge || !event.providerRequestAttempted) return
-        const estimateUsd = estimateAiModelCostUsd(event.model, event.estimatedInputTokens, Math.max(128, Math.min(1600, Number(input.maxCompletionTokens) || 900)))
+        const estimateUsd = estimateAiModelCostUsd(event.model, event.estimatedInputTokens, Math.max(128, Number(event.requestOutputTokens) || 900))
         if (estimateUsd == null) throw new AiTeamError("ai_tariff_unavailable", 503)
         const reservation = await reserveAiCredits({
           userId: authenticatedUserId, estimatedCostUsd: estimateUsd,
@@ -5626,6 +5636,7 @@ async function createResponsesManagerRoute(input: {
       cachedInputTokens: Math.max(0, Number(state.cachedInputTokens) || 0),
       cacheWriteTokens: Math.max(0, Number(state.cacheWriteTokens) || 0),
       toolResults: state.toolResults,
+      finalizedFromReceipts: false,
     }
   }
   let credits: any = null
@@ -5640,9 +5651,23 @@ async function createResponsesManagerRoute(input: {
       charged: credits.used,
     }
   }
-  const selected = [...response.toolResults].reverse().find((item) => item.action)
+  const latestReceipt = [...response.toolResults].reverse().find((item) => item.action)
+  const preservedPendingInteraction = ["awaiting_input", "awaiting_confirmation"].includes(String(input.conversation?.activeWorkflow?.status || ""))
+    || (Array.isArray(input.conversation?.pendingActions) && input.conversation.pendingActions.some((item: any) => item?.status === "pending"))
+    || (Array.isArray(input.conversation?.workflowTasks) && input.conversation.workflowTasks.some((item: any) => ["awaiting_input", "awaiting_confirmation"].includes(String(item?.status || ""))))
+  const finalizedFromReadReceipts = shouldFinalizeReadReceiptsAsConversation({
+    finalizedFromReceipts: response.finalizedFromReceipts,
+    pendingInteraction: preservedPendingInteraction,
+    toolResults: response.toolResults,
+  })
+  // A read receipt supplies evidence for the Hub's answer; it is not itself
+  // the conversation's operational objective. Preserve the real receipt and
+  // traces while avoiding a stale `account_request` task after finalization.
+  const selected = finalizedFromReadReceipts ? undefined : latestReceipt
   const selectedAction = selected ? String(selected.action) as ManagerAction : "answer"
-  const selectedArgs = selected?.args || {}
+  const selectedArgs = selected?.args || (finalizedFromReadReceipts
+    ? { responseLanguage: latestReceipt?.args?.responseLanguage }
+    : {})
   const value = {
     turnIntent: selectedArgs.turnIntent || (selectedAction === "answer" ? "conversation" : "query"),
     workflowTaskDecision: selectedArgs.workflowTaskDecision || "none",
@@ -9192,7 +9217,7 @@ export async function executeCreatorManagerRequest({
       onModelCallStart: (event) => recordAiTeamExecutionTrace(execution, {
         component: "responses_api", stage: "model_request", status: "started", callIndex: event.callIndex,
         model: event.model, requestedModel: event.model, reasoningEffort: event.reasoningEffort,
-        contextMetrics: { estimatedInputTokens: event.estimatedInputTokens, budgetRemainingTokens: event.budgetRemainingTokens, finalizationReserveTokens: event.finalizationReserveTokens, providerRequestAttempted: event.providerRequestAttempted, systemPromptVersion: HUB_SYSTEM_PROMPT_VERSION },
+        contextMetrics: { estimatedInputTokens: event.estimatedInputTokens, estimateCalibrationFactor: event.estimateCalibrationFactor, finalizationContextEstimateTokens: event.finalizationContextEstimateTokens, budgetRemainingTokens: event.budgetRemainingTokens, finalizationReserveTokens: event.finalizationReserveTokens, requestOutputTokens: event.requestOutputTokens, finalizationCall: event.finalizationCall, providerRequestAttempted: event.providerRequestAttempted, systemPromptVersion: HUB_SYSTEM_PROMPT_VERSION },
       }),
       onModelCall: (event) => {
         effectiveManagerModel = event.model
