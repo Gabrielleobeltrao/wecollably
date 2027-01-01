@@ -1,5 +1,13 @@
 # Progresso e checkpoints
 
+## Pitch Writer, Quill e contratos de workflows (2027-01-01)
+
+- `creator.templates` agora reconhece recibos de criação/edição de templates e assinaturas pela operação e tool exatas. Criações repetidas com o mesmo nome/tipo/conteúdo retornam o registro existente sem duplicar; conteúdo diferente com nome existente não sobrescreve e pede edição explícita ou novo nome.
+- Hub encaminha geração, tradução, revisão e melhoria profissional de pitches à capability `creator.pitch.compose`. O handler usa o composer real do Draft, que passa pelo `callJsonModel` com a recuperação Learning existente, consentimento e isolamento por creator. A conversa direta do Draft pode usar o piloto individual com a reserva de créditos existente; o Hub geral continua exigindo o entitlement normal.
+- Hub, Draft e Quill seguem o registry oficial de variáveis; aliases inequívocos em inglês/português são centralizados. Na conversão para template, placeholder sem correspondência inequívoca aciona Quill para naturalizar/omitir o texto antes da validação final.
+- Contrato de referência de resultados é compartilhado entre schema e execução. Valores são validados sem coerções, coleções precisam estar registradas para a ação, e seletores de índice/ID conflitantes são rejeitados.
+- Regressões determinísticas adicionadas para recibos exatos, retries, roteamento Draft, autorização do piloto, payload de Learning enviado ao provider simulado, aliases de placeholders e validação de source-result. Suíte completa backend **308/308**, build backend e build frontend passaram; `git diff --check` passou. Node 22.17.1 atende ao requisito do projeto. O build frontend mantém avisos existentes de import dinâmico misto e chunks acima de 500 kB. Nenhuma chamada paga, commit, merge ou deploy.
+
 ## Projeções de autorização AI Studio Access (2026-12-31)
 
 - `createCreatorManagerConversation` buscava somente campos de afiliado antes de chamar `scopeAvailableForUser`, que depende também de plano/estado Stripe, validade do plano e `aiStudioAccess`. Uma projeção compartilhada agora é usada nos endpoints da lista de Collabs, lista/criação/abertura/renomeação/exclusão e no status de consentimento Learning; o caminho de execução continua carregando também créditos e timezone.

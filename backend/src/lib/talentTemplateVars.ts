@@ -1,6 +1,6 @@
 import { buildSocialVars } from "./socialTemplateVars.js"
 
-export type TalentTemplateVariable = { key: string; label: string; group: string; description: string; sensitive?: boolean }
+export type TalentTemplateVariable = { key: string; label: string; group: string; description: string; sensitive?: boolean; aliases?: string[] }
 
 export const TALENT_TEMPLATE_VARIABLES: TalentTemplateVariable[] = [
   { key: "creatorName", label: "Creator full name", group: "Creator", description: "First and last name from the creator account." },
@@ -61,8 +61,8 @@ export const TALENT_TEMPLATE_VARIABLES: TalentTemplateVariable[] = [
   { key: "addressCountry", label: "Primary address country", group: "Sensitive creator details", description: "Country from the primary address. Insert only when sharing it is authorized.", sensitive: true },
   { key: "addressLabel", label: "Primary address label", group: "Sensitive creator details", description: "Label of the primary address. Insert only when sharing it is authorized.", sensitive: true },
   { key: "addresses", label: "All saved addresses", group: "Sensitive creator details", description: "All creator addresses formatted for an email. Insert only when sharing them is authorized.", sensitive: true },
-  { key: "firstName", label: "Brand contact first name", group: "Brand contact", description: "Contact first name from the brand directory (brand outreach only)." },
-  { key: "companyName", label: "Brand name", group: "Brand contact", description: "Brand name (brand outreach only)." },
+  { key: "firstName", label: "Brand contact first name", group: "Brand contact", description: "Contact first name from the brand directory (brand outreach only).", aliases: ["first name", "contact first name", "nome do contato", "primeiro nome do contato"] },
+  { key: "companyName", label: "Brand name", group: "Brand contact", description: "Brand name (brand outreach only).", aliases: ["brand", "company", "company name", "nome da marca", "marca", "nome da empresa", "nome da companhia"] },
 ]
 
 function withAt(value: unknown) {

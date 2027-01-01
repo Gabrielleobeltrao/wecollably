@@ -10,6 +10,15 @@ test("registered bracketed variable labels normalize to canonical double-curly k
   )
 })
 
+test("unambiguous Portuguese and short brand aliases use the shared official variable registry", () => {
+  assert.equal(
+    normalizeEmailPlaceholderSyntax("Olá [nome da marca], primeiro falo com [nome do contato]; não invente [seu nome].", ["companyName", "firstName"]),
+    "Olá {{companyName}}, primeiro falo com {{firstName}}; não invente [seu nome].",
+  )
+  assert.deepEqual(findInvalidEmailPlaceholders("[nome da marca] [nome do contato]", ["companyName", "firstName"]), ["[nome da marca]", "[nome do contato]"])
+  assert.deepEqual(findInvalidEmailPlaceholders("[seu nome]", ["companyName", "firstName"]), [])
+})
+
 test("the final email renderer fills normalized variables and leaves unsupported brackets alone", () => {
   const rendered = fillPlaceholders("Hi [first name] at [company name]. Please review [the campaign]", {
     firstName: "Ari",

@@ -121,6 +121,12 @@ const catalog: AiTeamWorkflowDefinition[] = [
   ], steps: [
     { id: "creator_brand_pitch_draft_workflow", permission: "brand_pitch_draft", kind: "handler", next: [] },
   ], completion: ["user_input", "tool_result"], completionEvidence: [{ toolName: "save_email_draft", metadataKind: "email_draft_created" }], interactionKinds: { awaiting_input: ["manager_action_clarification", "text_choice"] } }),
+  definition({ id: "creator.pitch.compose", domain: "brand_outreach", intent: "pitch_writer_request", managerActions: ["pitch_writer_request"], description: "Use Draft (Pitch Writer) to write, translate, review, or revise professional creator-to-brand pitch copy. It may be generic when no specific brand is needed; it returns an unsent, reusable draft and never sends email.", inputs: ["objective", "pitchSubject", "pitchBody", "requestedContentLanguage", "writingMode"], resultInputs: [
+    { kind: "creator_pitch_draft", selection: "result" }, { kind: "creator_template_detail", selection: "result" },
+    { kind: "conversation_output", selection: "result" },
+  ], steps: [
+    { id: "creator_pitch_writer_workflow", permission: "creator.pitch_writer", kind: "handler", next: [] },
+  ], completion: ["user_input", "tool_result"], completionEvidence: [{ toolName: "compose_creator_pitch", metadataKind: "creator_pitch_draft" }], interactionKinds: { awaiting_input: ["manager_action_clarification", "text_choice"] } }),
   definition({ id: "creator.brand.outreach", domain: "brand_outreach", intent: "send_brand_email", managerActions: ["send_brand_email"], description: "Use the existing reviewed outreach handler; it owns eligibility, recipient selection, confirmation, quota, and persistent idempotency.", inputs: ["brandIds", "templateId", "objective", "writingMode", "recipients"], resultInputs: [
     { kind: "brand_search_results", collections: ["brands", "availableBrandIds"], selection: "many" },
     { kind: "brand_recommendations", collections: ["brands"], selection: "many" },
@@ -166,12 +172,17 @@ const catalog: AiTeamWorkflowDefinition[] = [
     request_username_change: "reversible_write", draft_bio: "generate", request_support_code_change: "reversible_write",
   }, interactionKinds: { awaiting_input: ["account_request_clarification", "text_choice", "profile_banner_picker", "profile_photo_actions"], awaiting_confirmation: ["pending_username_change", "pending_affiliate_support_change"] } }),
   definition({ id: "creator.templates", domain: "templates", intent: "template_request", managerActions: ["template_request", "signature_request"], description: "Use existing template manager and template services.", inputs: ["objective", "templateType", "templateId"], resultInputs: [
+    { kind: "creator_pitch_draft", selection: "result" },
     { kind: "creator_templates", collections: ["templates"], selection: "many" }, { kind: "creator_template_detail", selection: "result" },
     { kind: "email_draft_created", collections: ["drafts"], selection: "many" }, { kind: "conversation_output", selection: "result" },
   ], steps: [{ id: "creator_template_workflow", permission: "creator.template_request", kind: "handler", next: [] }], completion: ["user_input", "user_confirmation", "tool_result"], completionEvidence: [
     { toolName: "list_creator_templates", metadataKind: "creator_templates" }, { toolName: "list_creator_signatures", metadataKind: "creator_templates" },
     { toolName: "read_creator_template", metadataKind: "creator_template_detail" }, { toolName: "read_creator_signature", metadataKind: "creator_template_detail" },
     { toolName: "check_creator_template_quota", metadataKind: "creator_template_quota" }, { toolName: "check_creator_signature_capacity", metadataKind: "creator_template_quota" },
+    { toolName: "create_creator_template", metadataKind: "creator_template_detail", metadataFields: { operation: "create" } },
+    { toolName: "update_creator_template", metadataKind: "creator_template_detail", metadataFields: { operation: "update" } },
+    { toolName: "create_creator_signature", metadataKind: "creator_template_detail", metadataFields: { operation: "create", templateType: "signature" } },
+    { toolName: "update_creator_signature", metadataKind: "creator_template_detail", metadataFields: { operation: "update", templateType: "signature" } },
     { toolName: "confirm_pending_manager_action", metadataKind: "manager_confirmation_decision", metadataFields: { confirmedType: "template_change", status: "confirmed" } },
   ], interactionKinds: { awaiting_input: ["manager_action_clarification", "text_choice"], awaiting_confirmation: ["creator_template_change", "pending_template_change"] } }),
   definition({ id: "creator.workflow_settings", domain: "workflows", intent: "workflow_request", managerActions: ["workflow_request"], description: "Propose workflow settings through the existing validated workflow service.", inputs: ["objective", "workflowSettings"], steps: [{ id: "creator_workflow_settings", permission: "creator.workflow_settings", kind: "handler", next: [] }], completion: ["user_input", "user_confirmation", "tool_result"], completionEvidence: [
@@ -238,6 +249,7 @@ const capabilityCatalog: AiTeamCapabilityDefinition[] = [
   capability("creator.brand.campaign_application", "partial", "external_action", null, "creator.campaign_application", "explicit", "user_confirmation", "Application UI and focused Brand Opportunity workflow exist; the general Hub does not yet own the full apply/withdraw endpoint lifecycle.", ["campaignId", "application"]),
   // Brand Outreach — Reach and Draft
   capability("creator.brand.pitch_draft", "implemented", "generate", "creator.brand.pitch_draft", "brand_pitch_draft", "review", "user_confirmation", "Pitch Writer prepares one or a specifically selected batch of scoped, unsent drafts for review.", ["brandId", "brandIds", "brandNames", "objective", "writingMode"]),
+  capability("creator.pitch_writer.compose", "implemented", "generate", "creator.pitch.compose", "creator.pitch_writer", "review", "tool_result", "Draft (Pitch Writer) writes, translates, reviews, and revises generic or brand-specific professional pitch copy. The result stays unsent and may be reused in a template.", ["objective", "pitchSubject", "pitchBody", "requestedContentLanguage"]),
   capability("creator.brand.outreach", "implemented", "external_action", "creator.brand.outreach", "brand_chat_send", "explicit", "tool_result", "Existing individual/multi-contact and multi-brand sender owns eligibility, quota, confirmation, and idempotency.", ["brandIds", "recipients", "templateId", "objective"]),
   capability("creator.brand.outreach.resume", "implemented", "external_action", "creator.brand.outreach.resume", "brand_chat_send", "explicit", "tool_result", "Resumes only the current task and its valid pending action through the existing sender.", ["taskId", "pendingActionId"]),
   capability("creator.email.compose", "implemented", "generate", "creator.inbox", "creator.inbox_request", "review", "user_confirmation", "The inbox compose path creates an editable, unsent message and uses the existing recipient/send checks.", ["recipients", "subject", "body"]),

@@ -17,6 +17,7 @@ import {
 import { canAccessCreatorCollabScope } from "../src/services/aiTeamChatScopes.js"
 import { isActiveMaxInboxPlan } from "../src/services/creatorPlanEntitlement.js"
 import { precheckAiCredits } from "../src/services/aiCredits.js"
+import { getQuotaPeriodKey } from "../src/lib/quotaPeriod.js"
 
 const USER_ID = "507f1f77bcf86cd799439011"
 const CONVERSATION_ID = "507f1f77bcf86cd799439012"
@@ -66,7 +67,7 @@ test("Plus, Pro, and Free pilot access remains Draft-only and still checks AI Cr
     const pilot = user(plan, { pitchWriterPilot: true })
     assert.equal(canAccessCreatorCollabScope(pilot, DRAFT, false), true, `${plan} pilot gets Draft`)
     assert.equal(canAccessCreatorCollabScope(pilot, FOLLOW_UP, false), false, `${plan} pilot does not get other Collabs`)
-    const creditAccount = { ...pilot, aiCreditsUsage: { schemeVersion: 2, monthKey: "2026-12", bonusCredits: 20, used: 0, reservedMicroUsd: 0 } }
+    const creditAccount = { ...pilot, aiCreditsUsage: { schemeVersion: 2, monthKey: getQuotaPeriodKey(pilot), bonusCredits: 20, used: 0, reservedMicroUsd: 0 } }
     assert.equal(precheckAiCredits(creditAccount, { allowDraftPilot: true }).allowed, true)
     assert.equal(precheckAiCredits(creditAccount, { allowDraftPilot: false }).planRequired, !hasPlanFeature(plan, "aiWriting"))
   }
