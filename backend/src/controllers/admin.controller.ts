@@ -1709,7 +1709,11 @@ export async function getUserDetail(req: Request, res: Response) {
         emailUsage:              user.emailUsage || { sent: 0, monthKey: null },
         emailQuota: {
           limit: emailLimit,
-          used: emailUsed,
+          // Keep plan usage within the published allowance. Excess sends are
+          // accounted for by the separate persistent add-on balance below.
+          used: Math.min(emailUsed, emailLimit),
+          usedIncludingAddons: emailUsed,
+          addonUsedThisPeriod: Math.max(0, emailUsed - emailLimit),
           remaining: Math.max(0, emailLimit - emailUsed),
           periodKey,
           resetAt: resetAt.toISOString(),
