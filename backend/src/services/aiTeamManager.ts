@@ -4545,7 +4545,7 @@ function responsesRouteSchema(action: ManagerAction, settings: any, scope: Retur
   }
   if (!(["answer", "clarify"] as ManagerAction[]).includes(action)) {
     const allowedCollections = [...new Set((getAiTeamWorkflowForManagerAction(action)?.resultInputs || []).flatMap((item) => item.collections || []))]
-    properties.sourceResultCollection = { ...(properties.sourceResultCollection as Record<string, unknown>), enum: ["", ...allowedCollections] }
+    properties.sourceResultCollection = { ...(properties.sourceResultCollection as Record<string, unknown>), type: ["string", "null"], enum: allowedCollections.length ? [...allowedCollections, null] : [null] }
   }
   return {
     type: "object", additionalProperties: false,
@@ -4556,8 +4556,8 @@ function responsesRouteSchema(action: ManagerAction, settings: any, scope: Retur
 
 const SOURCE_RESULT_SELECTOR_PROPERTIES: Record<string, unknown> = {
   sourceResultReference: { type: "string", maxLength: 80, pattern: "^[A-Za-z0-9_.:-]+$", description: "Exact prior result reference from conversationContext.previousStructuredResults when this capability should consume it." },
-  sourceResultSelection: { type: "string", enum: ["", "result", "all", "indexes", "ids"] },
-  sourceResultCollection: { type: "string", maxLength: 80, pattern: "^[A-Za-z][A-Za-z0-9_]{0,79}$" },
+  sourceResultSelection: { type: ["string", "null"], enum: ["result", "all", "indexes", "ids", null] },
+  sourceResultCollection: { type: ["string", "null"], maxLength: 80, pattern: "^[A-Za-z][A-Za-z0-9_]{0,79}$" },
   sourceResultIndexes: { type: "array", maxItems: 30, items: { type: "integer", minimum: 0 } },
   sourceResultItemIds: { type: "array", maxItems: 30, items: { type: "string", minLength: 1, maxLength: 120 } },
 }

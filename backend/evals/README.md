@@ -1,5 +1,15 @@
 # Hub conversation evaluation set
 
+## AI Evaluation Suite
+
+`npm run eval:ai -- --case all` runs the deterministic, no-provider suite for Hub and Collab workflows. It reuses the Node test harness and its mocked providers, reports each included scenario and assertion output, and writes a mode-0600 JSON report under `evals/reports/` (ignored by Git). `npm run eval:ai -- --case schemas,pitch-templates` runs only selected areas. Available cases are `schemas`, `pitch-templates`, `brands-batch`, `send-lifecycle`, `bio`, `inbox-results`, `conversation-state`, `direct-scopes`, and `learning-credits`.
+
+The schemas case validates the exact request body at the centralized Responses API network boundary. It covers immediate functions, deferred/discovered namespace functions, strict JSON-schema output formats, and rejects empty enums or enum values that violate type/pattern/length constraints. Invalid payloads are rejected before network I/O. All four backend Responses API call paths use that boundary: the Hub loop, Hub evaluator, Hub conversation summary, and brand research.
+
+The one-call real schema smoke is deliberately separate from evaluations and is limited to the Hub tool registry: `npm run eval:ai -- --mode real --case schemas --budget-usd 0.05`. It requires `OPENAI_API_KEY` and `MONGO_URI`; it rewrites the URI database path to a unique temporary database, creates a synthetic creator there, disables capability effects, caps output at 128 tokens, permits at most one provider request, checks a conservative pre-call tariff bound, and drops the database in `finally`. The budget is capped at US$0.05. The real mode refuses other cases; it is not a benchmark or a full live workflow suite. Use a dedicated nonproduction Mongo cluster credential with create/drop access. The API key is never included in reports.
+
+Reports include scenario IDs, status, elapsed time, and test output, but not source prompts or credentials. Keep reports local and sanitized before sharing.
+
 `hub-conversation-cases.json` is the initial regression set for multi-turn Hub behavior. It covers outreach progression, task detours and resumption, draft/send separation, template confirmation, expiry, and category pivots.
 
 The expected actions are product contracts, not model transcripts. To score a captured run, save a JSON file with the same `id` values and this shape:

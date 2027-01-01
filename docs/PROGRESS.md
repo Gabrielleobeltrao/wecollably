@@ -1,5 +1,13 @@
 # Progresso e checkpoints
 
+## Responses schemas e AI Evaluation Suite (2027-01-01)
+
+- Corrigido o schema `sourceResultCollection`: não envia string vazia; ausência é representada por `null`, inclusive quando a coleção permitida é limitada por workflow.
+- Criada validação central aplicada no limite de rede de todas as quatro famílias de chamadas Responses API: loop do Hub (incluindo namespaces descobertos), avaliação de resposta, resumo e pesquisa de marcas com JSON Schema. Ela verifica funções estritas, propriedades obrigatórias, `additionalProperties`, enum contra tipo/padrão/limites e schemas de saída estruturada; rejeita incompatibilidades antes do fetch. Regressão inclui o payload inválido de produção.
+- Adicionada `backend/evals/aiEvaluationSuite.ts`, com nove grupos determinísticos reutilizando testes simulados e relatórios locais `0600`; real mode permite somente o smoke único de schemas, com creator sintético, banco Mongo temporário exclusivo, capability effects desativados, uma chamada e limite configurável até US$ 0,05.
+- Node 22.17.1: suíte backend completa **313/313**, grupos da AI Evaluation Suite **165/165**, builds de backend e frontend passaram. Smoke real de schemas: **1** request ao `gpt-6-luna`/low; estimativa reportada US$0,0000171 e teto conservador pré-request US$0,0002222, ambos abaixo de US$0,05; banco temporário removido. Nenhuma coleção de produção, email ou benchmark amplo foi usado. `git diff --check` passou.
+- Para repetir: `npm --prefix backend run eval:ai -- --case all`; smoke autorizado individual: `npm --prefix backend run eval:ai -- --mode real --case schemas --budget-usd 0.05`. Detalhes em `backend/evals/README.md` e `docs/TESTING.md`.
+
 ## Pitch Writer, Quill e contratos de workflows (2027-01-01)
 
 - `creator.templates` agora reconhece recibos de criação/edição de templates e assinaturas pela operação e tool exatas. Criações repetidas com o mesmo nome/tipo/conteúdo retornam o registro existente sem duplicar; conteúdo diferente com nome existente não sobrescreve e pede edição explícita ou novo nome.

@@ -348,12 +348,19 @@ test("a request to turn the previous generated email into a template reaches the
       assert.ok(templateTool)
       const args: Record<string, unknown> = {}
       for (const [key, schema] of Object.entries(templateTool.parameters.properties as Record<string, any>)) {
-        args[key] = Array.isArray(schema.enum) ? schema.enum[0]
-          : schema.type === "array" ? []
-            : schema.type === "boolean" ? false
-              : schema.type === "number" ? 0 : ""
+        const types = Array.isArray(schema.type) ? schema.type : [schema.type]
+        args[key] = Array.isArray(schema.enum) ? (schema.enum.includes(null) ? null : schema.enum[0])
+          : types.includes("null") ? null
+            : types.includes("array") ? []
+              : types.includes("boolean") ? false
+                : types.includes("number") ? 0 : ""
       }
-      Object.assign(args, { scopeDecision: "in_scope", templateOperation: "create", templateType: "initial", templateName: "Armani introduction", templateTitle: "A creator introduction", templateBody: emailBody })
+      Object.assign(args, {
+        scopeDecision: "in_scope", templateOperation: "create", templateType: "initial",
+        templateName: "Armani introduction", templateTitle: "A creator introduction", templateBody: emailBody,
+        sourceResultReference: null, sourceResultSelection: null, sourceResultCollection: null,
+        sourceResultIndexes: [], sourceResultItemIds: [],
+      })
       return new Response(JSON.stringify({ output: [
         { type: "tool_search_output", execution: "server", status: "completed", tools: [{ type: "function", name: templateTool.name }] },
         { type: "function_call", name: templateTool.name, call_id: "template-from-prior-email", arguments: JSON.stringify(args) },
@@ -466,10 +473,12 @@ function responseForRoute(routeName: string, requestedArgs: Record<string, unkno
       assert.ok(route, `Hub should expose ${routeName}`)
       const args: Record<string, unknown> = {}
       for (const [key, schema] of Object.entries(route.parameters.properties as Record<string, any>)) {
-        args[key] = Array.isArray(schema.enum) ? schema.enum[0]
-          : schema.type === "array" ? []
-            : schema.type === "boolean" ? false
-              : schema.type === "number" ? 0 : ""
+        const types = Array.isArray(schema.type) ? schema.type : [schema.type]
+        args[key] = Array.isArray(schema.enum) ? (schema.enum.includes(null) ? null : schema.enum[0])
+          : types.includes("null") ? null
+            : types.includes("array") ? []
+              : types.includes("boolean") ? false
+                : types.includes("number") ? 0 : ""
       }
       Object.assign(args, requestedArgs)
       return new Response(JSON.stringify({ output: [
