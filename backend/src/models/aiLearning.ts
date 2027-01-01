@@ -1,0 +1,21 @@
+import { Schema, model, Types, InferSchemaType } from "mongoose"
+
+const AiLearningSettingsSchema = new Schema({
+  agentId: { type: String, required: true, unique: true, index: true }, enabled: { type: Boolean, default: false },
+  creatorWeight: { type: Number, min: 0, max: 20, default: 1 }, professionalWeight: { type: Number, min: 0, max: 20, default: 3 }, adminWeight: { type: Number, min: 0, max: 20, default: 5 },
+  maxExamples: { type: Number, min: 0, max: 3, default: 3 }, maxContextTokens: { type: Number, min: 0, max: 600, default: 600 }, minEvidence: { type: Number, min: 1, max: 20, default: 3 }, policyVersion: { type: Number, default: 1 }, updatedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+  minDistinctEvaluators: { type: Number, min: 1, max: 20, default: 2 }, overrides: { type: Schema.Types.Mixed, default: {} }, policyHistory: { type: [Schema.Types.Mixed], default: [] },
+}, { timestamps: true })
+export const AiLearningSettings = model("AiLearningSettings", AiLearningSettingsSchema)
+
+const AiLearningFeedbackSchema = new Schema({
+  demoSeedId: { type: String, default: null, maxlength: 80 }, demoSeedKey: { type: String, default: null, maxlength: 120 },
+  executionId: { type: Schema.Types.ObjectId, ref: "AiTeamExecution", required: true }, conversationId: { type: Schema.Types.ObjectId, ref: "AiTeamConversation", default: null }, messageId: { type: Schema.Types.ObjectId, default: null }, creatorId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true }, evaluatorId: { type: Schema.Types.ObjectId, ref: "User", required: true }, agentId: { type: String, required: true, index: true }, outcome: { type: String, enum: ["positive", "negative"], required: true }, kind: { type: String, enum: ["content", "technical", "no_pitch"], default: "content" }, weight: { type: Number, default: 1 }, evaluatorRole: { type: String, default: "creator" }, pitchHash: { type: String, default: null }, policyVersion: { type: Number, default: 1 }, policySnapshot: { type: Schema.Types.Mixed, default: {} }, metadata: { type: Schema.Types.Mixed, default: {} }, active: { type: Boolean, default: true }, reviewedAt: { type: Date, default: null }, reviewedBy: { type: Schema.Types.ObjectId, ref: "User", default: null }, reviewNote: { type: String, default: "", maxlength: 1000 }, history: { type: [Schema.Types.Mixed], default: [] },
+}, { timestamps: true })
+AiLearningFeedbackSchema.index({ executionId: 1, evaluatorId: 1 }, { unique: true })
+export const AiLearningFeedback = model("AiLearningFeedback", AiLearningFeedbackSchema)
+
+const AiLearningExampleSchema = new Schema({ demoSeedId: { type: String, default: null, maxlength: 80 }, demoSeedKey: { type: String, default: null, maxlength: 120 }, agentId: { type: String, required: true, index: true }, kind: { type: String, enum: ["positive", "negative", "contextual"], required: true }, content: { type: String, required: true, maxlength: 6000 }, niche: { type: String, default: "", maxlength: 120 }, objective: { type: String, default: "", maxlength: 600 }, language: { type: String, default: "", maxlength: 40 }, explanation: { type: String, default: "", maxlength: 1000 }, anonymized: { type: Boolean, default: false }, sourceFeedbackId: { type: Schema.Types.ObjectId, ref: "AiLearningFeedback", default: null }, sourceCreatorId: { type: Schema.Types.ObjectId, ref: "User", default: null, index: true }, sourceConsentVersion: { type: String, default: null, maxlength: 40 }, embedding: { type: [Number], default: undefined, select: false }, embeddingProvider: { type: String, default: null, maxlength: 40 }, embeddingModel: { type: String, default: null, maxlength: 100 }, embeddingDimensions: { type: Number, default: null, min: 1 }, embeddedAt: { type: Date, default: null }, status: { type: String, enum: ["draft", "approved", "published", "archived"], default: "draft", index: true }, version: { type: Number, default: 1 }, history: { type: [Schema.Types.Mixed], default: [] }, createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true }, updatedBy: { type: Schema.Types.ObjectId, ref: "User", required: true } }, { timestamps: true })
+export const AiLearningExample = model("AiLearningExample", AiLearningExampleSchema)
+
+export type AiLearningFeedbackDoc = InferSchemaType<typeof AiLearningFeedbackSchema> & { _id: Types.ObjectId }

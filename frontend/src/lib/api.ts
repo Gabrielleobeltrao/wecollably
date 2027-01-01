@@ -3148,6 +3148,7 @@ export type AdminUserDetail = {
   }
   user: AdminUserRow & {
     managerChatEnabledByAdmin: boolean
+    aiStudioAccess?: { usePlanDefaults: boolean; collabIds: string[]; pitchWriterPilot: boolean }
     platformEmailAliases?: string[]
     platformEmailChangeCount?: number
     phone: string
@@ -3336,6 +3337,33 @@ export async function getAdminUser(id: string): Promise<AdminUserDetail> {
   return await res.json() as AdminUserDetail
 }
 
+export async function updateAdminUserAiStudioAccess(userId: string, input: { usePlanDefaults: boolean; collabIds: string[]; pitchWriterPilot: boolean }) {
+  const res = await apiFetch(`${BASE_URL}/admin/users/${encodeURIComponent(userId)}/ai-studio-access`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), globalLoading: false })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || "Could not update AI Studio access")
+  return data.user
+}
+
+export type LearningPolicy = { agentId: string; enabled: boolean; creatorWeight: number; professionalWeight: number; adminWeight: number; maxExamples: number; maxContextTokens: number; minEvidence: number; minDistinctEvaluators: number; policyVersion: number; policyHistory?: any[] }
+export type LearningFeedbackRow = { id: string; creatorId: string; creator: string; evaluatorId: string; evaluator: string; agentId: string; outcome: string; kind: string; weight: number; evaluatorRole: string; pitchHash: string | null; policyVersion: number; active: boolean; reviewNote: string; niche: string; language: string; model: string; createdAt: string }
+export type LearningExampleRow = { id: string; agentId: string; kind: string; content: string; niche: string; objective: string; language: string; explanation: string; status: string; version: number; sourceFeedbackId: string | null; anonymized: boolean; updatedAt: string }
+export type CreatorLearningConsent = { version: string; canAccessDraft: boolean; pilotParticipation: boolean; personalization: { authorized: boolean; version: string | null; grantedAt: string | null; revokedAt: string | null }; sharedLearning: { authorized: boolean; version: string | null; grantedAt: string | null; revokedAt: string | null } }
+async function creatorLearningConsentRequest(init?: RequestInit) { const response = await apiFetch(`${BASE_URL}/ai-team/learning/consent`, { ...init, headers: { "Content-Type": "application/json", ...(init?.headers || {}) }, globalLoading: false }); const data = await response.json().catch(() => ({})); if (!response.ok) throw new Error(data?.error || "Learning consent request failed"); return data }
+export const getCreatorLearningConsent = () => creatorLearningConsentRequest() as Promise<CreatorLearningConsent>
+export const updateCreatorLearningConsent = (input: { personalizationAuthorized?: boolean; sharedLearningAuthorized?: boolean }) => creatorLearningConsentRequest({ method: "PUT", body: JSON.stringify(input) }) as Promise<CreatorLearningConsent>
+async function learningAdminRequest(path: string, init?: RequestInit) { const response = await apiFetch(`${BASE_URL}/ai-team/admin/learning${path}`, { ...init, headers: { "Content-Type": "application/json", ...(init?.headers || {}) }, globalLoading: false }); const data = await response.json().catch(() => ({})); if (!response.ok) throw new Error(data?.error || "Learning Center request failed"); return data }
+export const getLearningOverview = (agentId?: string) => learningAdminRequest(`/overview${agentId ? `?agentId=${encodeURIComponent(agentId)}` : ""}`)
+export const getLearningAgents = () => learningAdminRequest("/agents")
+export const getLearningPolicy = (agentId: string) => learningAdminRequest(`/${encodeURIComponent(agentId)}/policy`)
+export const updateLearningPolicy = (agentId: string, input: Record<string, unknown>) => learningAdminRequest(`/${encodeURIComponent(agentId)}/policy`, { method: "PATCH", body: JSON.stringify(input) })
+export const getLearningFeedback = (query = "") => learningAdminRequest(`/feedback${query ? `?${query}` : ""}`)
+export const getLearningFeedbackDetail = (id: string) => learningAdminRequest(`/feedback/${encodeURIComponent(id)}`)
+export const reviewLearningFeedback = (id: string, reviewNote: string) => learningAdminRequest(`/feedback/${encodeURIComponent(id)}/review`, { method: "PATCH", body: JSON.stringify({ reviewNote }) })
+export const getLearningExamples = (query = "") => learningAdminRequest(`/examples${query ? `?${query}` : ""}`)
+export const createLearningExample = (input: Record<string, unknown>) => learningAdminRequest("/examples", { method: "POST", body: JSON.stringify(input) })
+export const updateLearningExample = (id: string, input: Record<string, unknown>) => learningAdminRequest(`/examples/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(input) })
+export const getLearningCreators = (search = "", agentId = "pitch-writer") => learningAdminRequest(`/creators?agentId=${encodeURIComponent(agentId)}${search ? `&search=${encodeURIComponent(search)}` : ""}`)
+
 export type AdminAiCreditResponse = {
   credits: AiCreditsStatus
   policy: Record<string, unknown> | null
@@ -3375,7 +3403,7 @@ export async function getAdminUserAiContext(id: string): Promise<AdminCreatorMem
   return await res.json() as AdminCreatorMemoryContext
 }
 
-export async function updateAdminCreatorMemory(userId: string, memoryId: string, body: { action: "forget" | "restore" | "update"; value?: string }) {
+export async function updateAdminCreatorMemory(userId: string, memoryId: string, body: { action: "forget" | "restore" | "update" | "disable" | "enable"; value?: string }) {
   const res = await apiFetch(`${BASE_URL}/admin/users/${encodeURIComponent(userId)}/ai-memory/${encodeURIComponent(memoryId)}`, {
     method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   })

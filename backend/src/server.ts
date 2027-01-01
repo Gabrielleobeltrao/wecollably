@@ -38,6 +38,8 @@ import { AiEmailAnalysis } from "./models/aiEmailAnalysis.js"
 import { AiInboxCategorizationJob } from "./models/aiInboxCategorizationJob.js"
 import { AiInboxWorkflowEvent } from "./models/aiInboxWorkflowEvent.js"
 import { AiCreditEvent } from "./models/aiCreditEvent.js"
+import { AiLearningExample, AiLearningFeedback, AiLearningSettings } from "./models/aiLearning.js"
+import { ensureAiCreatorMemoryIndexes } from "./models/aiCreatorMemory.js"
 import { runHunterRetention, scheduleHunterRetention } from "./scheduler/hunterRetention.js"
 import { scheduleHunterDiscoverCatalog } from "./scheduler/hunterDiscoverCatalog.js"
 // import {
@@ -64,6 +66,10 @@ import { scheduleHunterDiscoverCatalog } from "./scheduler/hunterDiscoverCatalog
       AiInboxCategorizationJob.createIndexes(),
       AiInboxWorkflowEvent.createIndexes(),
       AiCreditEvent.createIndexes(),
+      ensureAiCreatorMemoryIndexes(),
+      AiLearningSettings.createIndexes(),
+      AiLearningFeedback.createIndexes(),
+      AiLearningExample.createIndexes(),
     ])
 
     // Corrige os índices antigos de deduplicação antes dos schedulers ou de

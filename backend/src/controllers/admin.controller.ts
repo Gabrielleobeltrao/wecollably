@@ -1670,6 +1670,7 @@ export async function getUserDetail(req: Request, res: Response) {
         role:          user.role || "Creator",
         plan:          user.plan || "free",
         managerChatEnabledByAdmin: user.managerChatEnabledByAdmin !== false,
+        aiStudioAccess: user.aiStudioAccess || { usePlanDefaults: true, collabIds: [], pitchWriterPilot: false },
         planExpiresAt: user.planExpiresAt || null,
         planGrantedAt: user.planGrantedAt || null,
         emailVerified: !!user.emailVerified,
@@ -1861,6 +1862,19 @@ export async function getUserDetail(req: Request, res: Response) {
     console.error("[admin/users:detail] error:", err)
     return res.status(500).json({ error: "failed_to_load_user" })
   }
+}
+
+export async function updateAdminUserAiStudioAccess(req: Request, res: Response) {
+  if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "invalid_id" })
+  const body = req.body || {}
+  const ids = Array.isArray(body.collabIds) ? [...new Set(body.collabIds.map((v: unknown) => String(v)))].slice(0, 40) : []
+  const known = new Set(["creator-account-manager", "pitch-writer", "follow-up-writer", "profile-bio-writer", "template-content-writer", "email-signature-designer", "brand-enrichment-specialist", "pulse-specialist", "maven-specialist", "radar-specialist", "affiliate-specialist"])
+  if (ids.some((id: unknown) => !known.has(String(id)))) return res.status(400).json({ error: "collab_id_invalid" })
+  const access = { usePlanDefaults: body.usePlanDefaults !== false, collabIds: body.usePlanDefaults === false ? ids : [], pitchWriterPilot: body.pitchWriterPilot === true, updatedBy: new mongoose.Types.ObjectId(String((req.user as any)?._id || (req.user as any)?.id)), updatedAt: new Date() }
+  if (access.pitchWriterPilot && body.usePlanDefaults === false && !ids.includes("pitch-writer")) return res.status(400).json({ error: "pilot_requires_pitch_writer_access" })
+  const user = await User.findByIdAndUpdate(req.params.id, { $set: { aiStudioAccess: access } }, { new: true, projection: { _id: 1, aiStudioAccess: 1, plan: 1 } }).lean()
+  if (!user) return res.status(404).json({ error: "user_not_found" })
+  return res.json({ user })
 }
 
 /**

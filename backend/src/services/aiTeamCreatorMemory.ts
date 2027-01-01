@@ -1,7 +1,7 @@
 import mongoose from "mongoose"
 import { AiCreatorMemory, AiCreatorMemoryEvent } from "../models/aiCreatorMemory.js"
 
-export type CreatorMemoryProposal = { operation: "upsert" | "forget"; key: string; category: string; value: string; confidence: number }
+export type CreatorMemoryProposal = { operation: "upsert" | "forget"; key: string; category: string; value: string; confidence: number; sourceType?: "explicit" | "inferred" | "observed"; evidence?: string }
 
 const ALLOWED_CATEGORIES = new Set(["creator_preference", "representation", "communication", "business_rule", "goal", "other"])
 
@@ -21,10 +21,11 @@ function memoryTokens(value: unknown) {
     .split(/[^a-z0-9]+/).filter((token) => token.length >= 3))
 }
 
-export async function getCreatorMemoryContext(userId: string, limit = 20, relevanceQuery = "") {
+export async function getCreatorMemoryContext(userId: string, limit = 20, relevanceQuery = "", agentId = "general-manager") {
   if (!mongoose.isValidObjectId(userId)) return []
-  const rows: any[] = await AiCreatorMemory.find({ userId: new mongoose.Types.ObjectId(userId), status: "active" })
-    .sort({ updatedAt: -1 }).limit(100).select({ key: 1, category: 1, value: 1, confidence: 1, updatedAt: 1 }).lean()
+  const agentFilter = agentId === "general-manager" ? { $or: [{ agentId }, { agentId: { $exists: false } }] } : { agentId }
+  const rows: any[] = await AiCreatorMemory.find({ userId: new mongoose.Types.ObjectId(userId), status: "active", enabled: { $ne: false }, disabledAt: null, ...agentFilter })
+    .sort({ updatedAt: -1 }).limit(100).select({ key: 1, category: 1, value: 1, confidence: 1, sourceType: 1, evidenceCount: 1, updatedAt: 1 }).lean()
   const queryTokens = memoryTokens(relevanceQuery)
   const ranked = rows.map((row) => {
     const tokens = memoryTokens(`${row.key} ${row.category} ${row.value}`)
@@ -33,15 +34,16 @@ export async function getCreatorMemoryContext(userId: string, limit = 20, releva
     const updatedAt = new Date(row.updatedAt || 0).getTime()
     return { row, matches, updatedAt }
   }).sort((a, b) => b.matches - a.matches || b.updatedAt - a.updatedAt || Number(b.row.confidence || 0) - Number(a.row.confidence || 0))
-  return ranked.slice(0, Math.min(20, Math.max(1, limit))).map(({ row }) => ({ key: row.key, category: row.category, value: row.value, confidence: row.confidence }))
+  return ranked.slice(0, Math.min(20, Math.max(1, limit))).map(({ row }) => ({ id: String(row._id), key: row.key, category: row.category, value: row.value, confidence: row.confidence, sourceType: row.sourceType || "legacy", evidenceCount: row.evidenceCount || 0 }))
 }
 
 export async function applyCreatorMemoryProposals(input: {
-  userId: string; conversationId?: string | null; messageId?: string | null; proposals: CreatorMemoryProposal[]
+  userId: string; conversationId?: string | null; messageId?: string | null; agentId?: string; proposals: CreatorMemoryProposal[]
 }) {
   const { userId, proposals } = input
   if (!mongoose.isValidObjectId(userId) || !Array.isArray(proposals)) return
   const ownerId = new mongoose.Types.ObjectId(userId)
+  const agentId = String(input.agentId || "general-manager").slice(0, 80)
   for (const proposal of proposals.slice(0, 3)) {
     const key = memoryKey(proposal?.key)
     const operation = proposal?.operation
@@ -53,7 +55,7 @@ export async function applyCreatorMemoryProposals(input: {
       continue
     }
     try {
-      const existing: any = await AiCreatorMemory.findOne({ userId: ownerId, key })
+    const existing: any = await AiCreatorMemory.findOne({ userId: ownerId, agentId, key })
       if (operation === "forget") {
         if (!existing || existing.status === "forgotten") {
           await AiCreatorMemoryEvent.create({ userId: ownerId, action: "forget", key, status: "skipped", detail: "No active memory item matched this key.", conversationId: validObjectIdOrNull(input.conversationId), memoryId: existing?._id || null })
@@ -61,6 +63,8 @@ export async function applyCreatorMemoryProposals(input: {
         }
         existing.status = "forgotten"
         existing.forgottenAt = new Date()
+        existing.enabled = false
+        existing.disabledAt = new Date()
         await existing.save()
         await AiCreatorMemoryEvent.create({ userId: ownerId, action: "forget", key, status: "succeeded", detail: "Creator memory marked as forgotten.", conversationId: validObjectIdOrNull(input.conversationId), memoryId: existing._id })
         continue
@@ -73,6 +77,10 @@ export async function applyCreatorMemoryProposals(input: {
         existing.category = category
         existing.status = "active"
         existing.confidence = confidence
+        existing.sourceType = proposal.sourceType || "inferred"
+        existing.evidenceCount = Number(existing.evidenceCount || 0) + (proposal.evidence ? 1 : 0)
+        if (proposal.evidence) existing.evidence = [...(existing.evidence || []).slice(-9), { kind: proposal.sourceType || "inferred", sourceId: input.messageId || "", note: String(proposal.evidence).slice(0, 240), observedAt: new Date() }]
+        existing.enabled = true
         existing.sourceConversationId = validObjectIdOrNull(input.conversationId)
         existing.sourceMessageId = validObjectIdOrNull(input.messageId)
         existing.lastMentionedAt = new Date()
@@ -84,7 +92,7 @@ export async function applyCreatorMemoryProposals(input: {
           await AiCreatorMemoryEvent.create({ userId: ownerId, action: "upsert", key, status: "skipped", detail: "The 30 active-memory item limit was reached.", conversationId: validObjectIdOrNull(input.conversationId) })
           continue
         }
-        const created: any = await AiCreatorMemory.create({ userId: ownerId, key, category, value, confidence, sourceConversationId: validObjectIdOrNull(input.conversationId), sourceMessageId: validObjectIdOrNull(input.messageId), lastMentionedAt: new Date() })
+        const created: any = await AiCreatorMemory.create({ userId: ownerId, agentId, sourceType: proposal.sourceType || "inferred", evidenceCount: proposal.evidence ? 1 : 0, evidence: proposal.evidence ? [{ kind: proposal.sourceType || "inferred", sourceId: input.messageId || "", note: String(proposal.evidence).slice(0, 240) }] : [], key, category, value, confidence, sourceConversationId: validObjectIdOrNull(input.conversationId), sourceMessageId: validObjectIdOrNull(input.messageId), lastMentionedAt: new Date() })
         await AiCreatorMemoryEvent.create({ userId: ownerId, action: "upsert", key, status: "succeeded", detail: "Creator memory saved.", conversationId: validObjectIdOrNull(input.conversationId), memoryId: created._id })
         continue
       }

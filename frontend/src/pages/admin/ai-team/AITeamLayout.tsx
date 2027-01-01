@@ -1,4 +1,4 @@
-import { BrainCircuit, Activity, BarChart3, BookOpen, Bot, CircleAlert, LayoutDashboard, MessageCircle, Network, Workflow, Wrench } from "lucide-react"
+import { BrainCircuit, Activity, BarChart3, BookOpen, Bot, CircleAlert, LayoutDashboard, MessageCircle, Network, Workflow, Wrench, GraduationCap } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom"
 import { getRuntimeIdentity, type RuntimeIdentity } from "../../../lib/api"
@@ -6,7 +6,8 @@ import { getRuntimeIdentity, type RuntimeIdentity } from "../../../lib/api"
 const AI_TEAM_NAV = [
   { label: "Overview", path: "/adm/ai-team", icon: LayoutDashboard, match: (path: string) => path === "/adm/ai-team" },
   { label: "Organization", path: "/adm/ai-team/organization", icon: Network, match: (path: string) => path === "/adm/ai-team/organization" || path.startsWith("/adm/ai-team/organization/") },
-  { label: "Agents", path: "/adm/ai-team/agents", icon: Bot, match: (path: string) => path.includes("/agents") },
+  { label: "Agents", path: "/adm/ai-team/agents", icon: Bot, match: (path: string) => path === "/adm/ai-team/agents" || path.startsWith("/adm/ai-team/agents/") },
+  { label: "Learning", path: "/adm/ai-team/learning", icon: GraduationCap, match: (path: string) => path.includes("/learning") },
   { label: "Tools", path: "/adm/ai-team/tools", icon: Wrench, match: (path: string) => path.endsWith("/tools") },
   { label: "Automations", path: "/adm/ai-team/automations", icon: Workflow, match: (path: string) => path.includes("/automations") },
   { label: "Knowledge & Guides", path: "/adm/ai-team/knowledge", icon: BookOpen, match: (path: string) => path.includes("/knowledge") },
@@ -30,9 +31,9 @@ export default function AITeamLayout() {
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-xl font-extrabold tracking-tight sm:text-2xl">AI Studio</h1>
-                <span className="inline-flex items-center gap-1 rounded-full border border-[#e5dff0] bg-white px-2 py-1 text-[9px] font-extrabold uppercase tracking-wide text-[#6b5da5]"><CircleAlert size={11} /> Architecture read-only · guides editable</span>
+                <span className="inline-flex items-center gap-1 rounded-full border border-[#e5dff0] bg-white px-2 py-1 text-[9px] font-extrabold uppercase tracking-wide text-[#6b5da5]"><CircleAlert size={11} /> Learning pilot controls available</span>
               </div>
-              <p className="mt-0.5 text-xs text-[#77718f] sm:text-sm">AI Studio architecture, shared knowledge, runtime status, executions, and usage.</p>
+              <p className="mt-0.5 text-xs text-[#77718f] sm:text-sm">AI Studio agents, Learning pilot, shared knowledge, execution traces, and usage.</p>
             </div>
           </div>
           <div className="max-w-full rounded-xl border border-[#e9e3f3] bg-white px-3 py-2 text-[9px] font-semibold text-[#77718f] sm:text-right">

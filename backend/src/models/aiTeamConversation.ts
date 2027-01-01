@@ -165,6 +165,8 @@ const AiTeamPendingActionSchema = new Schema({
 }, { _id: false })
 
 const AiTeamConversationSchema = new Schema({
+  demoSeedId: { type: String, default: null, maxlength: 80 },
+  demoSeedKey: { type: String, default: null, maxlength: 120 },
   userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
   // A scoped Manager chat keeps a server-validated Collab boundary. General
   // conversations remain null for backward compatibility.

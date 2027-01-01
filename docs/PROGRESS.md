@@ -1,5 +1,52 @@
 # Progresso e checkpoints
 
+## Learning Engine V1 — validação final de publicação (2026-12-31)
+
+- A validação final em Node 22.12.0 aprovou a suíte backend completa (**292/292**), builds backend/frontend e `git diff --check`. O build frontend ainda informa import dinâmico misto e chunks maiores que 500 kB; a suíte imprime aviso Mongoose preexistente de índice duplicado em `relationshipId`.
+- A inicialização agora garante os índices Learning. A migração de memórias é idempotente: preenche `agentId=general-manager` em documentos legados e troca o índice único `{userId,key}` por `{userId,agentId,key}`. Exercitada somente no banco `wecollably_dev`: 17 memórias preservadas, nenhuma chave duplicada e índice legado removido.
+- O estado local contém cinco creators fictícios e registros relacionados no banco isolado `wecollably_dev`. A seed exige `NODE_ENV=development` e nome exato do banco; execução anterior confirmou exclusão de AI Credits, Learning Settings, relatórios operacionais e Context Engine para registros marcados.
+- Antes das alterações, `/health/runtime` e `/health` responderam `status=ok` no SHA `31dd818aeb23445ad43bd7b6a0e7f92a28d1b004`. O host de navegador continua indisponível; não há CLI/token Coolify acessível neste ambiente. GitHub e produção permanecem separados: a publicação/deploy de Learning V1 ainda não foi confirmada. Próximo passo operacional: preservar esse SHA como rollback, publicar `developer`/`main` e implantar no Coolify; só então confirmar o SHA novo em `/health/runtime`, saúde da API e frontend.
+- O piloto continua manual: apenas Draft tem Learning ativo por padrão; nenhum creator é incluído automaticamente. Iniciar pelo Admin Users Management (AI Studio Access e concessão individual do Draft/piloto) e concluir o consentimento compartilhado do creator no Draft antes de disponibilizar material para revisão ou exemplos compartilhados.
+
+## Seed visual de Learning Center (2026-12-31)
+
+- Criada `backend/scripts/seedLearningDemo.ts` com modos `--dry-run`, `--apply`, `--verify` e `--remove`, IDs/seed keys determinísticos e exclusão de registros apenas pelo marcador de demo. Exige `NODE_ENV=development` e banco `wecollably_dev`.
+- No banco local foram aplicados cinco creators fictícios, 25 gerações em 30 dias, 17 feedbacks, 17 memórias, sete exemplos e dois avaliadores fictícios. Há quatro pitches sem avaliação de conteúdo; 16 memórias aparecem com uso referenciado. Review endpoints confirmaram Draft como único agente ativo e Settings lidos sem alteração.
+- O Learning Overview separa totais da workspace do resumo demo (11 positivos, 5 negativos, 9 sem avaliação, 18.466 tokens e custo sintético de US$ 0,005153); dados de demonstração estão identificados. Execuções demo têm tokens/custo/credits zerados e não aparecem em AI Usage/Execution Logs. `AiLearningExample` e usuários demo são excluídos do Context Engine; não houve chamada a LLM, embedding, email ou ledger.
+- Validação: endpoints Overview/Agents/Creators/Feedback/Examples + Settings read-only verificados no DB isolado; teste dirigido Learning/acesso/consentimento **22/22**; builds backend/frontend e `git diff --check` passaram. Vite mantém avisos do ambiente Node inferior ao requisito e dos chunks/imports existentes. Seed confirmada idempotente por segunda aplicação.
+
+## Detalhe de preferências Learning por creator (2026-12-31)
+
+- Creators agora separa Profile Context (perfil existente, somente leitura), Core Preferences (catálogo extensível por agente, incluindo defaults existentes e memória individual) e Discovered Preferences (qualquer chave dinâmica presente em `AiCreatorMemory`).
+- Busca e filtros cobrem agente, categoria, origem e status. Registros exibem valor, categoria/agente, origem administrativa/explicit/inferred, confiança/evidências, criação/atualização, revisões, uso quando referenciado na telemetria, e ações de corrigir, desativar/restaurar e esquecer.
+- Endpoint retorna valores de memória só sob consentimento pessoal vigente e limita creators a contas com papel Creator no piloto. Perfil e defaults vêm dos campos reais existentes; não criam itens de memória. A memória mantém categorias enumeradas e key/value dinâmico.
+- Testes direcionados Learning + consentimento + acesso AI Studio **21/21**; builds backend/frontend e `git diff --check` passaram. Vite reporta Node 18.20.5 abaixo do requisito e os avisos existentes de chunks/import misto.
+
+## Learning Center: visão geral entre agentes (2026-12-31)
+
+- Overview agora agrega gerações, avaliações e exemplos do catálogo oficial de agentes e informa quantos agentes têm Learning ativo. O piloto atual continua restrito ao Draft / Pitch Writer; a página de um agente mostra os respectivos feedbacks, exemplos e policy.
+- A interface explica que creator piloto é uma conta habilitada pelo admin, separada da autorização individual; feedback é uma avaliação humana de conteúdo, separada de falha técnica; exemplos são pitches profissionais revisados e publicados explicitamente.
+- A contagem de autorização compartilhada é mostrada separadamente da habilitação administrativa.
+- Learning Agents expande um agente inline com overview por agente (gerações, feedback, exemplos publicados e versão da policy) e mantém link para os detalhes completos. A navegação superior considera `/learning/...` como Learning, sem ativar simultaneamente Agents.
+- Validação após o ajuste visual: suíte backend **290/290**, builds backend/frontend e `git diff --check` passaram; Vite mantém aviso de chunks grandes e o aviso de requisito de Node registrado acima.
+
+## Integração do Context Engine do Draft (2026-12-31)
+
+- As gerações unitárias e em lote do Pitch Writer passam pelo composer compartilhado com Learning consultivo; o escopo Draft direto do Hub também recebe contexto. Somente Draft consulta Learning. Preferências vêm da memória persistente do creator/agente; solicitações atuais prevalecem.
+- Contexto é limitado pelo policy efetivo a até três exemplos publicados e 600 tokens adicionais. Exemplos sanitizados/relevantes usam embeddings Voyage existentes quando compatíveis e ranking lexical como fallback. Negative examples derivados de feedback exigem mínimo de evidências e avaliadores configurados.
+- Acesso Draft, personalização individual e compartilhamento Learning estão separados. O creator autoriza/revoga na conversa Draft; consentimento guarda versão e datas. O feedback compartilhado requer autorização vigente; revogação remove exemplos derivados e desativa os respectivos feedbacks. Detalhes administrativos deixam de retornar conteúdo de pitches após revogação.
+- `AiTeamExecution` registra policy, referências, estimativa de tokens, fallback, latência, tokens/cache/custo; chamadas continuam usando reserva/liquidação de AI Credits existente. Não há chamada LLM adicional para persistência de feedback ou preferências.
+- Validação concluída: testes direcionados Learning/consentimento/acesso **20/20**, suíte backend **290/290**, build backend e build frontend passaram, `git diff --check` passou. Os testes de integração usam provider simulado e verificam o payload realmente enviado, isolamento entre creators, consentimento revogado e ausência de Learning nos demais agentes.
+- Limitação do ambiente de build: o frontend compilou, mas Vite avisou que esta sessão está em Node 18.20.5, abaixo do requisito do projeto (20.19+ ou 22.12+). Também aparecem os avisos preexistentes de import misto e chunks grandes. Nenhum benchmark pago, commit, merge ou deploy foi executado.
+
+## AI Studio Learning Center (2026-12-31)
+
+- Criado o Learning Center administrativo com Overview, catálogo oficial de Agents e páginas individuais, Creators, Feedback, Examples e Settings, conectado aos registros e serviços existentes.
+- Overview agrega participação no piloto, gerações Draft, feedback positivo/negativo, avaliações simples/ponderadas e histórico de feedback com tokens/créditos/custos quando disponíveis. Feedback tem filtros por campos persistidos, inspeção da solicitação e mensagem avaliadas, revisão administrativa e encaminhamento manual de exemplos.
+- Exemplos manuais ou derivados de avaliações começam como drafts; aprovação explícita precede publicação. Edições versionam o registro, publicação pode ser arquivada/restaurada e falhas técnicas ficam separadas de avaliações de conteúdo. Settings registra snapshots, pesos, thresholds e budgets globais/por agente; somente Draft pode ser habilitado.
+- Creators exibe feedback e preferências do piloto; correção, desativação e esquecimento chamam os controles administrativos existentes. Endpoints do Learning Center exigem autenticação e papel admin. A recuperação de contexto foi conectada na etapa seguinte, registrada acima.
+- Validação: testes direcionados Learning + acesso AI Studio **11/11** passaram; build backend passou; build frontend passou (Vite mantém os avisos existentes de import dinâmico misto e chunks grandes); `git diff --check` passou. A suíte completa backend **281/281** passou antes dos ajustes finais de documentação/UX; executar a validação consolidada novamente antes do fechamento.
+
 ## Preservação de respostas longas e Markdown (2026-12-30)
 
 - Removidos os cortes de 1.200 caracteres no normalizador e 6.000 no controller/schema de mensagens. Campos operacionais, argumentos, contexto e limites de tokens continuam delimitados.
