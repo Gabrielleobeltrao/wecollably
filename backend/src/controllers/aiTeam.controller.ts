@@ -71,6 +71,17 @@ const EMPTY_AUTO_CATEGORIZATION_EXECUTION = {
   creditsCharged: 0,
 }
 const REAL_AI_EXECUTIONS_FILTER = { demoSeedId: null, $nor: [EMPTY_AUTO_CATEGORIZATION_EXECUTION] }
+const CREATOR_SCOPE_ACCESS_PROJECTION = {
+  role: 1,
+  plan: 1,
+  stripe: 1,
+  planGrantedAt: 1,
+  planExpiresAt: 1,
+  affiliateEnabled: 1,
+  affiliateAccessSetByAdmin: 1,
+  aiStudioAccess: 1,
+  managerChatEnabledByAdmin: 1,
+} as const
 
 function uid(req: Request) { return String((req.user as any)?._id || "") }
 
@@ -857,7 +868,7 @@ export async function listCreatorManagerAssignments(req: Request, res: Response)
 
 /** Return the friendly, account-facing Collabs directory without admin runtime details. */
 export async function listCreatorManagerCollabs(req: Request, res: Response) {
-  const user: any = await User.findById(uid(req)).select({ role: 1, plan: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, affiliateEnabled: 1, affiliateAccessSetByAdmin: 1, aiStudioAccess: 1, managerChatEnabledByAdmin: 1 }).lean()
+  const user: any = await User.findById(uid(req)).select(CREATOR_SCOPE_ACCESS_PROJECTION).lean()
   if (!user || !["Creator", "Adm"].includes(String(user.role || ""))) return res.status(403).json({ error: "creator_manager_only" })
   if (!isActiveMaxInboxPlan(user) && user.aiStudioAccess?.pitchWriterPilot !== true) return res.status(403).json({ error: "ai_max_plan_required", requiredPlan: "max" })
   if (user.managerChatEnabledByAdmin === false) return res.status(403).json({ error: "manager_chat_disabled_for_account" })
@@ -1101,7 +1112,7 @@ export async function updateCreatorManagerAssignment(req: Request, res: Response
 }
 
 export async function listCreatorManagerConversations(req: Request, res: Response) {
-  const user: any = await User.findById(uid(req)).select({ role: 1, plan: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, affiliateEnabled: 1, affiliateAccessSetByAdmin: 1, aiStudioAccess: 1 }).lean()
+  const user: any = await User.findById(uid(req)).select(CREATOR_SCOPE_ACCESS_PROJECTION).lean()
   if (!user || !["Creator", "Adm"].includes(String(user.role || ""))) return res.status(403).json({ error: "creator_manager_only" })
   if (!isActiveMaxInboxPlan(user) && user.aiStudioAccess?.pitchWriterPilot !== true) return res.status(403).json({ error: "ai_max_plan_required", requiredPlan: "max" })
   const limit = Math.min(80, Math.max(1, Math.floor(Number(req.query.limit) || 50)))
@@ -1115,7 +1126,7 @@ export async function createCreatorManagerConversation(req: Request, res: Respon
   const userId = uid(req)
   const requestedCollabId = req.body?.collabId == null || req.body?.collabId === "" ? null : String(req.body.collabId)
   if (requestedCollabId && !isAiTeamChatScopeId(requestedCollabId)) return res.status(400).json({ error: "manager_chat_scope_invalid" })
-  const user: any = await User.findById(userId).select({ affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean()
+  const user: any = await User.findById(userId).select(CREATOR_SCOPE_ACCESS_PROJECTION).lean()
   if (!scopeAvailableForUser(requestedCollabId, user)) return res.status(403).json({ error: "manager_chat_scope_unavailable" })
   if (requestedCollabId) {
     const count = await AiTeamConversation.countDocuments({ userId })
@@ -1138,7 +1149,7 @@ export async function getCreatorManagerConversation(req: Request, res: Response)
     { new: true },
   )
   if (!conversation) return res.status(404).json({ error: "manager_conversation_not_found" })
-  const user: any = await User.findById(uid(req)).select({ affiliateEnabled: 1, affiliateAccessSetByAdmin: 1, aiStudioAccess: 1, plan: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1 }).lean()
+  const user: any = await User.findById(uid(req)).select(CREATOR_SCOPE_ACCESS_PROJECTION).lean()
   if (!scopeAvailableForUser(conversation.collabId, user)) return res.status(403).json({ error: "manager_chat_scope_unavailable" })
   const executionIds = [...new Set((conversation.messages || []).map((message: any) => String(message.executionId || "")).filter(Boolean))]
   const executions: any[] = executionIds.length
@@ -1153,7 +1164,7 @@ export async function renameCreatorManagerConversation(req: Request, res: Respon
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "manager_conversation_id_invalid" })
   const title = String(req.body?.title || "").trim().replace(/\s+/g, " ")
   if (!title || title.length > 80) return res.status(400).json({ error: "manager_conversation_title_invalid" })
-  const accessUser: any = await User.findById(uid(req)).select({ plan: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, aiStudioAccess: 1, affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean()
+  const accessUser: any = await User.findById(uid(req)).select(CREATOR_SCOPE_ACCESS_PROJECTION).lean()
   const existing: any = await AiTeamConversation.findOne({ _id: req.params.id, userId: new mongoose.Types.ObjectId(uid(req)) }).select({ collabId: 1 }).lean()
   if (!existing) return res.status(404).json({ error: "manager_conversation_not_found" })
   if (!scopeAvailableForUser(existing.collabId, accessUser)) return res.status(403).json({ error: "manager_chat_scope_unavailable" })
@@ -1168,7 +1179,7 @@ export async function renameCreatorManagerConversation(req: Request, res: Respon
 export async function deleteCreatorManagerConversation(req: Request, res: Response) {
   if (!(await guardCreatorManager(req, res, true))) return
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "manager_conversation_id_invalid" })
-  const accessUser: any = await User.findById(uid(req)).select({ plan: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, aiStudioAccess: 1, affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean()
+  const accessUser: any = await User.findById(uid(req)).select(CREATOR_SCOPE_ACCESS_PROJECTION).lean()
   const existing: any = await AiTeamConversation.findOne({ _id: req.params.id, userId: new mongoose.Types.ObjectId(uid(req)) }).select({ collabId: 1 }).lean()
   if (!existing) return res.status(404).json({ error: "manager_conversation_not_found" })
   if (!scopeAvailableForUser(existing.collabId, accessUser)) return res.status(403).json({ error: "manager_chat_scope_unavailable" })
@@ -2019,7 +2030,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
 }
 
 export async function getCreatorAiLearningConsent(req: Request, res: Response) {
-  const user: any = await User.findById(uid(req)).select({ aiStudioAccess: 1, aiLearningConsent: 1 }).lean()
+  const user: any = await User.findById(uid(req)).select({ ...CREATOR_SCOPE_ACCESS_PROJECTION, aiLearningConsent: 1 }).lean()
   if (!user) return res.status(404).json({ error: "user_not_found" })
   const canAccessDraft = canAccessCreatorCollabScope(user, "specialist:pitch-writer", isActiveMaxInboxPlan(user))
   const consent = user.aiLearningConsent || {}
