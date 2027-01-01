@@ -417,11 +417,11 @@ export function summarizeCapabilityArguments(args: Record<string, unknown>): Rec
   if (Object.prototype.hasOwnProperty.call(args, "sourceResultSelection")) {
     fieldTypes.sourceResultSelection = typeof args.sourceResultSelection
     const selection = String(args.sourceResultSelection || "")
-    summary.sourceResultSelection = ["result", "all", "indexes", "ids"].includes(selection) ? selection : "[invalid]"
+    summary.sourceResultSelection = ["", "result", "all", "indexes", "ids"].includes(selection) ? selection : "[invalid]"
   }
   if (Object.prototype.hasOwnProperty.call(args, "sourceResultCollection")) {
     fieldTypes.sourceResultCollection = typeof args.sourceResultCollection
-    const collection = String(args.sourceResultCollection || "")
+    const collection = args.sourceResultCollection == null ? "" : typeof args.sourceResultCollection === "string" ? args.sourceResultCollection : "[invalid]"
     summary.sourceResultCollection = /^[A-Za-z][A-Za-z0-9_]{0,79}$/.test(collection) ? collection : "[invalid]"
   }
   if (Array.isArray(args.sourceResultIndexes)) summary.sourceResultIndexCount = args.sourceResultIndexes.length
@@ -443,16 +443,16 @@ export function summarizeCapabilityArguments(args: Record<string, unknown>): Rec
     || (["excludePreviouslyContacted", "usePreviousBrandResults"].includes(key) && type !== "boolean"),
   ).map(([key]) => key)
   for (const key of ["sourceResultReference", "sourceResultSelection", "sourceResultCollection"]) {
-    if (Object.prototype.hasOwnProperty.call(args, key) && typeof args[key] !== "string") invalidFields.push(key)
+    if (args[key] != null && typeof args[key] !== "string") invalidFields.push(key)
   }
-  if (typeof args.sourceResultReference === "string" && (!args.sourceResultReference.trim() || args.sourceResultReference.length > 80 || !/^[A-Za-z0-9_.:-]+$/.test(args.sourceResultReference))) invalidFields.push("sourceResultReference")
-  if (Object.prototype.hasOwnProperty.call(args, "sourceResultSelection") && summary.sourceResultSelection === "[invalid]") invalidFields.push("sourceResultSelection")
-  if (Object.prototype.hasOwnProperty.call(args, "sourceResultCollection") && summary.sourceResultCollection === "[invalid]") invalidFields.push("sourceResultCollection")
+  if (typeof args.sourceResultReference === "string" && args.sourceResultReference.trim() && (args.sourceResultReference.length > 80 || !/^[A-Za-z0-9_.:-]+$/.test(args.sourceResultReference))) invalidFields.push("sourceResultReference")
+  if (args.sourceResultSelection != null && summary.sourceResultSelection === "[invalid]") invalidFields.push("sourceResultSelection")
+  if (args.sourceResultCollection != null && args.sourceResultCollection !== "" && summary.sourceResultCollection === "[invalid]") invalidFields.push("sourceResultCollection")
   for (const key of ["sourceResultIndexes", "sourceResultItemIds"]) {
-    if (Object.prototype.hasOwnProperty.call(args, key) && !Array.isArray(args[key])) invalidFields.push(key)
+    if (args[key] != null && !Array.isArray(args[key])) invalidFields.push(key)
   }
-  if (Array.isArray(args.sourceResultIndexes) && args.sourceResultIndexes.some((item) => !Number.isInteger(item) || Number(item) < 0)) invalidFields.push("sourceResultIndexes")
-  if (Array.isArray(args.sourceResultItemIds) && args.sourceResultItemIds.some((item) => typeof item !== "string" || !String(item).trim())) invalidFields.push("sourceResultItemIds")
+  if (Array.isArray(args.sourceResultIndexes) && (args.sourceResultIndexes.length > 30 || args.sourceResultIndexes.some((item) => !Number.isInteger(item) || Number(item) < 0))) invalidFields.push("sourceResultIndexes")
+  if (Array.isArray(args.sourceResultItemIds) && (args.sourceResultItemIds.length > 30 || args.sourceResultItemIds.some((item) => typeof item !== "string" || !String(item).trim() || String(item).length > 120))) invalidFields.push("sourceResultItemIds")
   if (invalidFields.length) summary.invalidFields = [...new Set(invalidFields)]
   return summary
 }

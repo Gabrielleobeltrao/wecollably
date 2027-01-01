@@ -11,7 +11,7 @@
 export type HubTurnIntent = "conversation" | "query" | "execute" | "pending_reply"
 export type HubConversationAction =
   | "answer" | "clarify" | "find_brands" | "recommend_brands" | "search_inbox"
-  | "inbox_request" | "draft_brand_pitch" | "send_brand_email" | "account_request"
+  | "inbox_request" | "draft_brand_pitch" | "pitch_writer_request" | "send_brand_email" | "account_request"
   | "template_request" | "signature_request" | "workflow_request" | "workflow_handoff" | "unsupported"
 
 export type HubConversationalPlan = {

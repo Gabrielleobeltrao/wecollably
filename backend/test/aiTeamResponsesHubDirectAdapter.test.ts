@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { buildLlmFirstHubContext, buildSemanticBrandSearchTerms, confirmedPreparedBrandRecipients, createLlmFirstResponsesHubTools, createPersistedConversationResultTool, HUB_SYSTEM_PROMPT, HUB_SYSTEM_PROMPT_VERSION, isExplicitChatSendRequest, matchesDirectoryEntityName, previousBrandResultIds, tokenize, toolPayloadForMetrics } from "../src/services/aiTeamManager.js"
+import { buildLlmFirstHubContext, buildSemanticBrandSearchTerms, canUseDraftPilotScope, confirmedPreparedBrandRecipients, createLlmFirstResponsesHubTools, createPersistedConversationResultTool, HUB_SYSTEM_PROMPT, HUB_SYSTEM_PROMPT_VERSION, isExplicitChatSendRequest, matchesDirectoryEntityName, normalizeSourceResultSelection, previousBrandResultIds, tokenize, toolPayloadForMetrics } from "../src/services/aiTeamManager.js"
 
 test("one confirmation reuses the exact recipient set saved on a prepared pending action", () => {
   const eligibleContactEmails = ["One@Example.test", "two@example.test", "one@example.test"]
@@ -47,7 +47,47 @@ test("template capability remains available to the LLM-first Hub when permission
   const tools = createLlmFirstResponsesHubTools({
     settings: {}, conversation: { messages: [], pendingActions: [], workflowTasks: [] },
   })
-  assert.ok(tools.some((item) => item.name === "hub_capability_template_request" && item.workflowId === "creator.templates"))
+  const template = tools.find((item) => item.name === "hub_capability_template_request" && item.workflowId === "creator.templates")
+  assert.ok(template)
+  assert.deepEqual((template.parameters.properties as any).sourceResultCollection.enum, ["", "templates", "drafts"])
+})
+
+test("professional pitch requests discover Draft through the registered Hub capability", async () => {
+  let dispatched: any = null
+  const tools = createLlmFirstResponsesHubTools({
+    settings: { brandPitchDraftEnabled: true }, conversation: { messages: [], pendingActions: [], workflowTasks: [] },
+    executeRoute: async (action, args, workflowId) => { dispatched = { action, args, workflowId }; return { ok: true } },
+  })
+  const pitch = tools.find((item) => item.name === "hub_capability_pitch_writer_request")
+  assert.ok(pitch)
+  assert.equal(pitch.workflowId, "creator.pitch.compose")
+  await pitch.execute({ objective: "translate and shorten", requestedContentLanguage: "French", responseLanguage: "en" })
+  assert.equal(dispatched.action, "pitch_writer_request")
+  assert.equal(dispatched.workflowId, "creator.pitch.compose")
+  assert.equal(dispatched.args.objective, "translate and shorten")
+  assert.equal(tools.some((item) => item.routeAction === "pitch_writer_request"), true)
+  assert.match(HUB_SYSTEM_PROMPT, /Use the registered Pitch Writer/i)
+})
+
+test("Draft pilot authorization is restricted to the individually permitted Draft chat", () => {
+  const freePilot = { plan: "free", aiStudioAccess: { usePlanDefaults: false, collabIds: ["pitch-writer"], pitchWriterPilot: true } }
+  assert.equal(canUseDraftPilotScope(freePilot, "specialist:pitch-writer"), true)
+  assert.equal(canUseDraftPilotScope(freePilot, "specialist:profile-bio-writer"), false)
+  assert.equal(canUseDraftPilotScope(freePilot, null), false)
+  assert.equal(canUseDraftPilotScope({ ...freePilot, aiStudioAccess: { ...freePilot.aiStudioAccess, collabIds: [] } }, "specialist:pitch-writer"), false)
+  assert.equal(canUseDraftPilotScope({ ...freePilot, aiStudioAccess: { ...freePilot.aiStudioAccess, pitchWriterPilot: false } }, "specialist:pitch-writer"), false)
+})
+
+test("source result selectors share discovery validation and reject coercion or conflicting selectors", () => {
+  assert.deepEqual(normalizeSourceResultSelection({ sourceResultReference: "pitch-1", sourceResultSelection: "result" }, "template_request"), {
+    ok: true, selection: { reference: "pitch-1", mode: "result", indexes: [], ids: [] },
+  })
+  assert.equal(normalizeSourceResultSelection({ sourceResultReference: "pitch-1", sourceResultSelection: "indexes", sourceResultCollection: "templates", sourceResultIndexes: [0] }, "template_request").ok, true)
+  assert.deepEqual(normalizeSourceResultSelection({ sourceResultReference: 7 }, "template_request"), { ok: false, error: "result_selection_invalid" })
+  assert.deepEqual(normalizeSourceResultSelection({ sourceResultReference: "pitch-1", sourceResultSelection: "indexes", sourceResultCollection: "templates", sourceResultIndexes: [0], sourceResultItemIds: ["id"] }, "template_request"), { ok: false, error: "result_selection_invalid" })
+  assert.deepEqual(normalizeSourceResultSelection({ sourceResultReference: "pitch-1", sourceResultCollection: "unregistered" }, "template_request"), { ok: false, error: "result_selection_invalid" })
+  assert.equal(normalizeSourceResultSelection({ sourceResultReference: "answer-1", sourceResultSelection: "all", sourceResultCollection: "brands" }, "answer").ok, true,
+    "generic answer accepts a selector shape, then the persisted-result resolver checks the actual collection")
 })
 
 test("inbox organization and follow-up operations are discovered by the Hub under existing permissions", () => {

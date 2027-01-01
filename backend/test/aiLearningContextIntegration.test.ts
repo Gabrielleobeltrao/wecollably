@@ -6,7 +6,8 @@ import { AiTeamExecution } from "../src/models/aiTeamExecution.js"
 import { applyCreatorMemoryProposals } from "../src/services/aiTeamCreatorMemory.js"
 import { User } from "../src/models/user.js"
 import { canRecordSharedLearningFeedback, hasSufficientNegativeLearningEvidence, isLearningPreferenceRelevant, learningContext, LEARNING_CONSENT_VERSION, LEARNING_DEMO_SEED_ID, saveLearningFeedback, validateLearningExampleTransition } from "../src/services/aiLearning.js"
-import { callJsonModel, buildLlmFirstHubContext } from "../src/services/aiTeamManager.js"
+import { callJsonModel, buildLlmFirstHubContext, createResponsesHubTurn, generateCreatorPitchDraft } from "../src/services/aiTeamManager.js"
+import { getQuotaPeriodKey } from "../src/lib/quotaPeriod.js"
 import { listLearningCreators, listLearningFeedback, updateLearningExample } from "../src/controllers/aiLearningAdmin.controller.js"
 
 const CREATOR_ID = "507f1f77bcf86cd799439011"
@@ -85,6 +86,23 @@ test("Draft Pitch Writer sends authorized personalized and published learning co
   assert.ok(result.learning.estimatedAdditionalTokens <= 600)
   assert.ok(execution.traceEvents.some((event: any) => event.component === "learning_context" && event.stage === "provider_usage" && event.cachedInputTokens === 80))
 
+  // The internal Hub -> Draft specialist path uses this same production
+  // composer. Capture the provider payload so this verifies consumed context,
+  // not only capability discovery or an execution receipt.
+  const internalDraft: any = await generateCreatorPitchDraft({
+    user: creator, profile: creator, prompt: "Translate my prior pitch to French, keep it short and do not use emojis.",
+    priorSubject: "Skincare collaboration", priorBody: "Hello {{companyName}}, I create practical skincare videos and would love to discuss a paid tutorial partnership.",
+    requestedContentLanguage: "French", execution: { traceEvents: [] }, chargeUserCredits: false, providerFetch,
+  })
+  assert.equal(internalDraft.value.subject, "Skincare collaboration")
+  const internalLearningMessage = sent.messages.find((message: any) => message.role === "user" && String(message.content).includes("pitch_writer_learning_context"))
+  assert.ok(internalLearningMessage, "Hub-invoked Draft must send authorized Learning context to the provider")
+  assert.match(JSON.parse(internalLearningMessage.content).context, /Warm, concise English, no emojis/)
+  const internalRequestMessage = sent.messages.find((message: any) => message.role === "user" && String(message.content).includes("priorPitch"))
+  assert.match(internalRequestMessage.content, /Translate my prior pitch to French/)
+  assert.match(internalRequestMessage.content, /French/)
+  assert.match(internalRequestMessage.content, /current request overrides older pitch text and preferences/i)
+
   const hubPrompt = JSON.parse(buildLlmFirstHubContext({
     prompt: "Write my Northstar pitch", conversation: { collabId: "specialist:pitch-writer", messages: [] }, creatorMemory: [], platformKnowledge: [], scopeGuardReason: "",
     pitchWriterLearning: { text: learningPayload.context, estimatedAdditionalTokens: result.learning.estimatedAdditionalTokens, policyVersion: 8 },
@@ -108,6 +126,35 @@ test("revoked shared consent prevents retrieval and another creator never receiv
   assert.equal(context.fallback, "consent_not_granted")
   assert.equal(context.exampleReferences.length, 0)
   assert.doesNotMatch(context.text, /Warm, concise English/)
+})
+
+test("Draft pilot direct chat passes its scoped credit precheck while unscoped Hub does not", async (t) => {
+  const oldApiKey = process.env.OPENAI_API_KEY
+  process.env.OPENAI_API_KEY = "test-key"
+  t.after(() => { if (oldApiKey === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = oldApiKey })
+  const user = {
+    _id: CREATOR_ID, role: "Creator", plan: "free", stripe: { status: "active" },
+    aiStudioAccess: { usePlanDefaults: false, collabIds: ["pitch-writer"], pitchWriterPilot: true },
+    aiCreditsUsage: { schemeVersion: 2, monthKey: getQuotaPeriodKey({ _id: CREATOR_ID }), bonusCredits: 20, used: 0, reservedMicroUsd: 0 },
+    aiLearningConsent: { personalization: { authorized: false }, sharedLearning: { authorized: false } },
+  }
+  t.mock.method(User, "findById", () => query(user) as any)
+  t.mock.method(AiLearningSettings, "findOne", () => query({ agentId: "pitch-writer", enabled: true, policyVersion: 1, maxExamples: 3, maxContextTokens: 600 }) as any)
+  t.mock.method(AiCreatorMemory, "find", () => query([]) as any)
+  t.mock.method(AiLearningExample, "find", () => query([]) as any)
+  let calls = 0
+  const responsesFetch: typeof fetch = async () => {
+    calls += 1
+    return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "I can help you with your pitch." }] }], usage: { input_tokens: 12, output_tokens: 8 } }), { status: 200 })
+  }
+  const direct = await createResponsesHubTurn(user, "Help me improve my pitch", { collabId: "specialist:pitch-writer", messages: [], workflowTasks: [], pendingActions: [] }, {}, false, false, false, [], "", { responsesFetch, skipResponsesUsageCharge: true })
+  assert.equal(calls, 1)
+  assert.match(direct.value.response, /pitch/i)
+  await assert.rejects(
+    () => createResponsesHubTurn(user, "Help me", { collabId: null, messages: [], workflowTasks: [], pendingActions: [] }, {}, false, false, false, [], "", { responsesFetch, skipResponsesUsageCharge: true }),
+    (error: any) => error?.code === "ai_plan_required",
+  )
+  assert.equal(calls, 1, "unscoped Hub must fail before calling a provider for a non-Max pilot user")
 })
 
 test("learning feedback saved with consent appears in the real Learning Center list and a single negative rating cannot publish", async (t) => {

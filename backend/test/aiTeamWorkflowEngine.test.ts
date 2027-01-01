@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { buildAiTeamRegisteredChecklist, resolveAiTeamRegisteredOutcome, runAiTeamRegisteredDomainHandler, runAiTeamRegisteredWorkflow } from "../src/services/aiTeamWorkflowEngine.js"
-import { mergeRegisteredCapabilityReceipts } from "../src/services/aiTeamManager.js"
+import { creatorTemplateCreateDisposition, creatorTemplateCreateMatches, mergeRegisteredCapabilityReceipts } from "../src/services/aiTeamManager.js"
 import { getAiTeamWorkflowDefinition, getAiTeamWorkflowForManagerAction, listAiTeamCapabilityDefinitions, listAiTeamWorkflowDefinitions, validateAiTeamWorkflowRegistry } from "../src/services/aiTeamWorkflowRegistry.js"
 import type { AiTeamToolResult, AiTeamTypedTool } from "../src/services/aiTeamAgentLoop.js"
 
@@ -21,13 +21,14 @@ test("creator capability inventory is complete, classified, and cannot expose ma
   assert.deepEqual(validateAiTeamWorkflowRegistry(), [])
   const capabilities = listAiTeamCapabilityDefinitions()
   const byId = new Map(capabilities.map((item) => [item.id, item]))
-  assert.equal(capabilities.length, 103, "the registry includes the six currently registered Pulse, Maven, and Radar capabilities")
+  assert.equal(capabilities.length, 104, "the registry includes the six currently registered Pulse, Maven, and Radar capabilities plus Draft compose")
   for (const id of [
     "creator.brand.search", "creator.brand.recommendations", "creator.brand.campaign_application",
     "creator.email.attachments", "creator.followup.schedule", "creator.inbox.delete",
     "creator.opportunity.negotiate", "creator.signature.insert", "creator.profile.photo",
     "creator.social.connect", "creator.portfolio.reorder", "creator.affiliate.payout",
     "creator.billing.portal", "creator.workflow.handoff", "creator.task.cancel",
+    "creator.pitch_writer.compose",
   ]) assert.ok(byId.has(id), `missing capability ${id}`)
   for (const item of capabilities) {
     assert.ok(item.permission.length > 0, `${item.id} must name its permission contract`)
@@ -41,6 +42,56 @@ test("creator capability inventory is complete, classified, and cannot expose ma
       assert.notEqual(item.confirmation, "none", `${item.id} must state why it is manual/pending`)
     }
   }
+})
+
+test("template create and update receipts satisfy their exact registered completion contracts", () => {
+  for (const [toolName, operation, templateType] of [
+    ["create_creator_template", "create", "initial"],
+    ["update_creator_template", "update", "opened_noreply"],
+    ["create_creator_signature", "create", "signature"],
+    ["update_creator_signature", "update", "signature"],
+  ]) {
+    const outcome = resolveAiTeamRegisteredOutcome({
+      workflowId: "creator.templates", executionStatus: "succeeded",
+      metadata: { kind: "creator_template_detail", operation, templateType },
+      steps: [{ kind: "tool", status: "succeeded", toolName }],
+    })
+    assert.deepEqual(outcome, { disposition: "completed" }, `${toolName} receipt must complete the template workflow`)
+  }
+  assert.equal(resolveAiTeamRegisteredOutcome({
+    workflowId: "creator.templates", executionStatus: "succeeded",
+    metadata: { kind: "creator_template_detail", operation: "create" },
+    steps: [{ kind: "tool", status: "succeeded", toolName: "update_creator_template" }],
+  }).disposition, "failed", "a mismatched write receipt must not claim completion")
+  assert.equal(resolveAiTeamRegisteredOutcome({
+    workflowId: "creator.templates", executionStatus: "succeeded",
+    metadata: { kind: "manager_action_clarification", field: "templateName" },
+    steps: [{ kind: "tool", status: "succeeded", toolName: "dispatch_registered_route" }],
+  }).disposition, "awaiting_input", "same-name conflicts and missing template fields remain actionable guidance")
+})
+
+test("Hub to Draft compose uses a registered handler and requires its Pitch Writer receipt", async () => {
+  const workflow = getAiTeamWorkflowDefinition("creator.pitch.compose")
+  assert.equal(workflow.steps[0]?.id, "creator_pitch_writer_workflow")
+  assert.equal(workflow.steps[0]?.permission, "creator.pitch_writer")
+  assert.equal(workflow.steps[0]?.kind, "handler")
+  const result: any = await runAiTeamRegisteredDomainHandler({
+    workflowId: workflow.id, name: workflow.steps[0].id, permission: "creator.pitch_writer", action: "pitch_writer_request",
+    execute: async () => ({ text: "Pitch draft", execution: { status: "succeeded", steps: [{ kind: "tool", toolName: "compose_creator_pitch", status: "succeeded" }] }, metadata: { kind: "creator_pitch_draft", subject: "Hello", body: "Validated pitch" } } as any),
+  })
+  assert.equal(result.metadata.workflowDisposition, "completed")
+  assert.equal(result.metadata.workflowId, "creator.pitch.compose")
+})
+
+test("creator template create retry is idempotent and name conflicts never overwrite", () => {
+  const draft = { name: "Beauty intro", type: "initial", title: "Let's collaborate", body: "<p>Hello {{companyName}}, I create beauty content and would love to talk.</p>" }
+  assert.equal(creatorTemplateCreateMatches({ ...draft, name: "  Beauty  intro " }, draft), true)
+  assert.equal(creatorTemplateCreateMatches({ ...draft, body: "<p>A different pitch body.</p>" }, draft), false)
+  assert.equal(creatorTemplateCreateMatches({ ...draft, type: "followup" }, draft), false)
+  assert.equal(creatorTemplateCreateDisposition([], draft), "new")
+  assert.equal(creatorTemplateCreateDisposition([{ ...draft, name: "Beauty intro" }], draft), "replay")
+  assert.equal(creatorTemplateCreateDisposition([{ ...draft, body: "<p>Other copy.</p>" }], draft), "conflict")
+  assert.equal(creatorTemplateCreateDisposition([{ ...draft }, { ...draft }], draft), "conflict")
 })
 
 test("registered engine rejects an intermediate success that does not satisfy workflow completion", async () => {

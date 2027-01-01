@@ -63,6 +63,7 @@ export function normalizeEmailPlaceholderSyntax(content: string, supportedKeys?:
     if (!allowed.has(variable.key)) continue
     aliases.set(normalizeVariableLabel(variable.key), variable.key)
     aliases.set(normalizeVariableLabel(variable.label), variable.key)
+    for (const alias of variable.aliases || []) aliases.set(normalizeVariableLabel(alias), variable.key)
   }
   return String(content || "").replace(/\[\s*([^\[\]]{1,80}?)\s*\]/g, (token, label: string) => {
     const key = aliases.get(normalizeVariableLabel(label))
@@ -85,7 +86,9 @@ export function findInvalidEmailPlaceholders(content: string, supportedKeys: str
   for (const match of text.matchAll(/\[\s*([A-Za-z][A-Za-z0-9 _-]{0,78})\s*\]/g)) {
     const raw = String(match[1] || "").trim()
     const normalized = normalizeVariableLabel(raw)
-    const knownAlias = TALENT_TEMPLATE_VARIABLES.some((item) => normalizeVariableLabel(item.key) === normalized || normalizeVariableLabel(item.label) === normalized)
+    const knownAlias = TALENT_TEMPLATE_VARIABLES.some((item) => normalizeVariableLabel(item.key) === normalized
+      || normalizeVariableLabel(item.label) === normalized
+      || (item.aliases || []).some((alias) => normalizeVariableLabel(alias) === normalized))
     const placeholderShape = /(?:first|last|full|company|brand|creator|contact|email|handle|username|followers|views|engagement|metrics|social|location|language|profile|niche|bio|reach|link|url|rate|signature)/i.test(raw)
       || /^[a-z][A-Za-z0-9_]*$/.test(raw) && /[A-Z_]/.test(raw.slice(1))
     if (knownAlias || placeholderShape) invalid.add(`[${raw}]`)

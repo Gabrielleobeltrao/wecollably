@@ -117,7 +117,7 @@ export const AI_TEAM_CHAT_SCOPES: Record<string, AiTeamChatScopeDefinition> = {
     title: "Pitch Writer",
     description: "Writes tailored, unsent brand pitches and can turn an approved pitch into a reusable initial-contact template.",
     answerBoundary: "Answer requests about writing, reviewing, or improving creator-to-brand pitches and reusable initial-contact templates. You may find a brand when needed. Template access is limited to list, read, create, and update of initial-contact templates. Do not access follow-up templates, signatures, inbox, affiliate, profile settings, delete templates, or send email.",
-    actions: ["answer", "clarify", "find_brands", "draft_brand_pitch", "template_request", "account_request", "unsupported"],
+    actions: ["answer", "clarify", "find_brands", "draft_brand_pitch", "pitch_writer_request", "template_request", "account_request", "unsupported"],
     creatorVisible: true,
     creatorKind: "specialist",
     agentId: "pitch-writer",

@@ -39,6 +39,16 @@ test("native tool search loads a deferred tool before its function call", async 
   assert.equal(requests[1].input.at(-1).type, "function_call_output")
 })
 
+test("optional source result selector nulls are accepted and malformed types remain visible", () => {
+  const optional = summarizeCapabilityArguments({
+    sourceResultReference: null, sourceResultSelection: null, sourceResultCollection: null,
+    sourceResultIndexes: null, sourceResultItemIds: null,
+  })
+  assert.equal(optional.invalidFields, undefined)
+  const invalid = summarizeCapabilityArguments({ sourceResultReference: {}, sourceResultCollection: [], sourceResultIndexes: "0", sourceResultItemIds: [" "] })
+  assert.deepEqual((invalid.invalidFields as string[]).sort(), ["sourceResultCollection", "sourceResultIndexes", "sourceResultItemIds", "sourceResultReference"])
+})
+
 test("strict function schemas preserve optional arguments as required nullable fields", async () => {
   let request: any
   await runResponsesHub({
