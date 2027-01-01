@@ -1,5 +1,11 @@
 # Progresso e checkpoints
 
+## Projeções de autorização AI Studio Access (2026-12-31)
+
+- `createCreatorManagerConversation` buscava somente campos de afiliado antes de chamar `scopeAvailableForUser`, que depende também de plano/estado Stripe, validade do plano e `aiStudioAccess`. Uma projeção compartilhada agora é usada nos endpoints da lista de Collabs, lista/criação/abertura/renomeação/exclusão e no status de consentimento Learning; o caminho de execução continua carregando também créditos e timezone.
+- O status de consentimento do Draft agora busca os dados necessários ao validador do entitlement, inclusive plano e Stripe. Não há bypass: a autorização customizada continua restringindo Max aos Collabs escolhidos; o piloto Plus/Pro/Free segue exclusivo ao Draft e o ledger mantém seu precheck.
+- Regressões: Max defaults/customizado, Plus/Pro/Free + AI Credits, acesso negado a outros Collabs, lista frontend/backend, ciclo de conversas e revogação. Testes direcionados **15/15**, suíte completa **299/299**, builds backend/frontend e `git diff --check` passaram com Node 22.12.0. Continuação autorizada foi testada até a leitura da conversa sem invocar provider; continuação após revogação é bloqueada antes do provider. Nenhuma chamada paga, commit, merge ou deploy.
+
 ## Learning Engine V1 — validação final de publicação (2026-12-31)
 
 - A validação final em Node 22.12.0 aprovou a suíte backend completa (**292/292**), builds backend/frontend e `git diff --check`. O build frontend ainda informa import dinâmico misto e chunks maiores que 500 kB; a suíte imprime aviso Mongoose preexistente de índice duplicado em `relationshipId`.
