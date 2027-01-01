@@ -25,6 +25,10 @@ import {
   submitCreatorManagerExecutionFeedback,
   transcribeCreatorManagerAudio,
   updateAdminAiTeamPlatformControl,
+  getAdminAiLearningPolicy,
+  updateAdminAiLearningPolicy,
+  getCreatorAiLearningConsent,
+  updateCreatorAiLearningConsent,
   updateCreatorManagerSettings,
   updateCreatorManagerPresencePreference,
   updateCreatorManagerAssignment,
@@ -37,6 +41,7 @@ import {
   unpublishAdminAiKnowledge,
   updateAdminAiKnowledge,
 } from "../controllers/aiKnowledge.controller.js"
+import { createLearningExample, getLearningAgents, getLearningFeedbackDetail, getLearningOverview, listLearningCreators, listLearningExamples, listLearningFeedback, reviewLearningFeedback, updateLearningExample } from "../controllers/aiLearningAdmin.controller.js"
 
 const router = Router()
 export const managerWriteLimiter = rateLimit({
@@ -97,6 +102,8 @@ router.delete("/manager/conversations/:id", requireAuth, managerWriteLimiter, de
 router.post("/manager/conversations/:id/actions/:actionId", requireAuth, managerWriteLimiter, decideCreatorManagerAction)
 router.post("/manager/conversations/:id/messages", requireAuth, managerWriteLimiter, sendCreatorManagerMessage)
 router.put("/manager/executions/:executionId/feedback", requireAuth, managerFeedbackLimiter, submitCreatorManagerExecutionFeedback)
+router.get("/learning/consent", requireAuth, getCreatorAiLearningConsent)
+router.put("/learning/consent", requireAuth, managerWriteLimiter, updateCreatorAiLearningConsent)
 router.post("/manager/transcribe", requireAuth, managerTranscriptionLimiter, handleManagerAudioUpload, transcribeCreatorManagerAudio)
 
 router.get("/admin/catalog", requireAuth, requireAdm, getAdminAiTeamCatalog)
@@ -112,5 +119,16 @@ router.get("/admin/executions/:id", requireAuth, requireAdm, getAdminAiTeamExecu
 router.get("/admin/usage", requireAuth, requireAdm, getAdminAiTeamUsage)
 router.get("/admin/platform-control", requireAuth, requireAdm, getAdminAiTeamPlatformControl)
 router.patch("/admin/platform-control", requireAuth, requireAdm, managerWriteLimiter, updateAdminAiTeamPlatformControl)
+router.get("/admin/learning/:agentId/policy", requireAuth, requireAdm, getAdminAiLearningPolicy)
+router.patch("/admin/learning/:agentId/policy", requireAuth, requireAdm, managerWriteLimiter, updateAdminAiLearningPolicy)
+router.get("/admin/learning/overview", requireAuth, requireAdm, getLearningOverview)
+router.get("/admin/learning/agents", requireAuth, requireAdm, getLearningAgents)
+router.get("/admin/learning/feedback", requireAuth, requireAdm, listLearningFeedback)
+router.get("/admin/learning/feedback/:id", requireAuth, requireAdm, getLearningFeedbackDetail)
+router.patch("/admin/learning/feedback/:id/review", requireAuth, requireAdm, managerWriteLimiter, reviewLearningFeedback)
+router.get("/admin/learning/examples", requireAuth, requireAdm, listLearningExamples)
+router.post("/admin/learning/examples", requireAuth, requireAdm, managerWriteLimiter, createLearningExample)
+router.patch("/admin/learning/examples/:id", requireAuth, requireAdm, managerWriteLimiter, updateLearningExample)
+router.get("/admin/learning/creators", requireAuth, requireAdm, listLearningCreators)
 
 export default router

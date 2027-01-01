@@ -1,9 +1,13 @@
 import { Request, Response } from "express"
 import mongoose from "mongoose"
+import { createHash } from "node:crypto"
 import { adminWindowStart } from "../lib/adminDateRange.js"
 import { User, hasFollowups, hasOpenedNoReply } from "../models/user.js"
 import { AiTeamConversation } from "../models/aiTeamConversation.js"
 import { AiTeamExecution } from "../models/aiTeamExecution.js"
+import { TalentRelationship } from "../models/talentRelationship.js"
+import { AiLearningExample, AiLearningFeedback, AiLearningSettings } from "../models/aiLearning.js"
+import { canRecordSharedLearningFeedback, classifyPitchFeedback, learningFeedbackWeight, LEARNING_AGENTS, LEARNING_CONSENT_VERSION, learningSettings, saveLearningFeedback } from "../services/aiLearning.js"
 import { AiTeamActivityEvent } from "../models/aiTeamActivityEvent.js"
 import { AiTeamAssignment } from "../models/aiTeamAssignment.js"
 import { AiTeamSettings } from "../models/aiTeamSettings.js"
@@ -34,7 +38,7 @@ import { sendCustomEmailHandler } from "./outreach.controller.js"
 import { getAiTeamPlatformControl } from "../services/aiTeamPlatformControl.js"
 import { isCreatorVisibleAssignment, serializeAiTeamAssignment, syncAiTeamAssignmentsFromSettings } from "../services/aiTeamAssignments.js"
 import { makeAiTeamActivityHistoryEventId, parseAiTeamActivityCursor, recordAiTeamEntityActivity, serializeAiTeamActivityEvent, trackAiTeamExecutionActivity } from "../services/aiTeamActivity.js"
-import { aiTeamChatScopeAllowsInboxOperation, aiTeamChatScopeAllowsPendingAction, getAiTeamChatCollabIdentity, getAiTeamChatScope, getAiTeamCreatorCollabs, isAiTeamChatScopeId } from "../services/aiTeamChatScopes.js"
+import { aiTeamChatScopeAllowsInboxOperation, aiTeamChatScopeAllowsPendingAction, canAccessCreatorCollabScope, getAiTeamChatCollabIdentity, getAiTeamChatScope, getAiTeamCreatorCollabs, isAiTeamChatScopeId } from "../services/aiTeamChatScopes.js"
 import { recoverAiInboxCategorizationQueue, wakeAiInboxCategorizationQueue } from "../services/aiInboxCategorizationQueue.js"
 import { processDueInboxFollowupReminders, recoverFailedInboxWorkflowEvents } from "../services/aiInboxWorkflowRouter.js"
 import { isAffiliateAccessEnabled } from "../services/affiliateAccess.js"
@@ -66,7 +70,7 @@ const EMPTY_AUTO_CATEGORIZATION_EXECUTION = {
   outputTokens: 0,
   creditsCharged: 0,
 }
-const REAL_AI_EXECUTIONS_FILTER = { $nor: [EMPTY_AUTO_CATEGORIZATION_EXECUTION] }
+const REAL_AI_EXECUTIONS_FILTER = { demoSeedId: null, $nor: [EMPTY_AUTO_CATEGORIZATION_EXECUTION] }
 
 function uid(req: Request) { return String((req.user as any)?._id || "") }
 
@@ -115,21 +119,25 @@ function recordControllerModelCall(execution: any, event: {
 
 function scopeAvailableForUser(scopeId: string | null | undefined, user: any) {
   const scope = getAiTeamChatScope(scopeId)
-  if (scopeId && (!scope || scope.creatorVisible !== true)) return false
+  if (!canAccessCreatorCollabScope(user, scopeId, isActiveMaxInboxPlan(user))) return false
   return !scope?.requiredEntitlement || (scope.requiredEntitlement === "affiliate" && isAffiliateAccessEnabled(user))
 }
 
 // The conversational Manager and its settings are a Max entitlement. Admin
 // users in the Creator workspace still use their own account's plan and data.
-async function guardCreatorManager(req: Request, res: Response) {
+async function guardCreatorManager(req: Request, res: Response, allowConversationDraftPilot = false) {
   if (!["Creator", "Adm"].includes(String((req.user as any)?.role || ""))) {
     res.status(403).json({ error: "creator_manager_only" })
     return false
   }
-  if (!isActiveMaxInboxPlan(req.user)) {
+  const requestedScope = String(req.params?.scopeId || req.body?.collabId || req.body?.scopeId || req.query?.collabId || req.query?.scopeId || "")
+  const draftPilot = (["pitch-writer", "specialist:pitch-writer"].includes(requestedScope) || (allowConversationDraftPilot && Boolean(req.params?.id)))
+    && (req.user as any)?.aiStudioAccess?.pitchWriterPilot === true
+  if (!isActiveMaxInboxPlan(req.user) && !draftPilot) {
     res.status(403).json({ error: "ai_max_plan_required", requiredPlan: "max" })
     return false
   }
+  if (requestedScope && !canAccessCreatorCollabScope(req.user, requestedScope, isActiveMaxInboxPlan(req.user))) { res.status(403).json({ error: "collab_access_not_granted" }); return false }
   if ((req.user as any)?.managerChatEnabledByAdmin === false) {
     res.status(403).json({ error: "manager_chat_disabled_for_account" })
     return false
@@ -577,7 +585,7 @@ export async function transcribeCreatorManagerAudio(req: Request, res: Response)
 export async function updateCreatorManagerSettings(req: Request, res: Response) {
   if (!(await guardCreatorManager(req, res))) return
   const userId = uid(req)
-  const user = await User.findById(userId).select({ role: 1, plan: 1, timezone: 1, aiCreditsUsage: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1 }).lean() as any
+  const user = await User.findById(userId).select({ role: 1, plan: 1, timezone: 1, aiCreditsUsage: 1, aiCreditsPolicy: 1, aiStudioAccess: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1 }).lean() as any
   if (!user) return res.status(404).json({ error: "user_not_found" })
   const body = req.body || {}
   const isCreatorAccount = isCreatorWorkspaceAccount(user)
@@ -849,8 +857,12 @@ export async function listCreatorManagerAssignments(req: Request, res: Response)
 
 /** Return the friendly, account-facing Collabs directory without admin runtime details. */
 export async function listCreatorManagerCollabs(req: Request, res: Response) {
-  if (!(await guardCreatorManager(req, res))) return
-  const user: any = await User.findById(uid(req)).select({ affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean()
+  const user: any = await User.findById(uid(req)).select({ role: 1, plan: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, affiliateEnabled: 1, affiliateAccessSetByAdmin: 1, aiStudioAccess: 1, managerChatEnabledByAdmin: 1 }).lean()
+  if (!user || !["Creator", "Adm"].includes(String(user.role || ""))) return res.status(403).json({ error: "creator_manager_only" })
+  if (!isActiveMaxInboxPlan(user) && user.aiStudioAccess?.pitchWriterPilot !== true) return res.status(403).json({ error: "ai_max_plan_required", requiredPlan: "max" })
+  if (user.managerChatEnabledByAdmin === false) return res.status(403).json({ error: "manager_chat_disabled_for_account" })
+  const platformControl = await getAiTeamPlatformControl()
+  if (platformControl?.managerChatEnabled === false) return res.status(503).json({ error: "manager_chat_temporarily_unavailable" })
   const manager = getAiTeamCollabIdentity("general-manager")
   const collabs = getAiTeamCreatorCollabs().filter((collab) => scopeAvailableForUser(collab.id, user))
   const managers = collabs
@@ -1089,8 +1101,9 @@ export async function updateCreatorManagerAssignment(req: Request, res: Response
 }
 
 export async function listCreatorManagerConversations(req: Request, res: Response) {
-  if (!(await guardCreatorManager(req, res))) return
-  const user: any = await User.findById(uid(req)).select({ affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean()
+  const user: any = await User.findById(uid(req)).select({ role: 1, plan: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, affiliateEnabled: 1, affiliateAccessSetByAdmin: 1, aiStudioAccess: 1 }).lean()
+  if (!user || !["Creator", "Adm"].includes(String(user.role || ""))) return res.status(403).json({ error: "creator_manager_only" })
+  if (!isActiveMaxInboxPlan(user) && user.aiStudioAccess?.pitchWriterPilot !== true) return res.status(403).json({ error: "ai_max_plan_required", requiredPlan: "max" })
   const limit = Math.min(80, Math.max(1, Math.floor(Number(req.query.limit) || 50)))
   const rows: any[] = await AiTeamConversation.find({ userId: new mongoose.Types.ObjectId(uid(req)) })
     .sort({ updatedAt: -1, _id: -1 }).limit(limit).lean()
@@ -1117,7 +1130,7 @@ export async function createCreatorManagerConversation(req: Request, res: Respon
 }
 
 export async function getCreatorManagerConversation(req: Request, res: Response) {
-  if (!(await guardCreatorManager(req, res))) return
+  if (!(await guardCreatorManager(req, res, true))) return
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "manager_conversation_id_invalid" })
   const conversation: any = await AiTeamConversation.findOneAndUpdate(
     { _id: req.params.id, userId: new mongoose.Types.ObjectId(uid(req)) },
@@ -1125,7 +1138,7 @@ export async function getCreatorManagerConversation(req: Request, res: Response)
     { new: true },
   )
   if (!conversation) return res.status(404).json({ error: "manager_conversation_not_found" })
-  const user: any = await User.findById(uid(req)).select({ affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean()
+  const user: any = await User.findById(uid(req)).select({ affiliateEnabled: 1, affiliateAccessSetByAdmin: 1, aiStudioAccess: 1, plan: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1 }).lean()
   if (!scopeAvailableForUser(conversation.collabId, user)) return res.status(403).json({ error: "manager_chat_scope_unavailable" })
   const executionIds = [...new Set((conversation.messages || []).map((message: any) => String(message.executionId || "")).filter(Boolean))]
   const executions: any[] = executionIds.length
@@ -1136,10 +1149,14 @@ export async function getCreatorManagerConversation(req: Request, res: Response)
 }
 
 export async function renameCreatorManagerConversation(req: Request, res: Response) {
-  if (!(await guardCreatorManager(req, res))) return
+  if (!(await guardCreatorManager(req, res, true))) return
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "manager_conversation_id_invalid" })
   const title = String(req.body?.title || "").trim().replace(/\s+/g, " ")
   if (!title || title.length > 80) return res.status(400).json({ error: "manager_conversation_title_invalid" })
+  const accessUser: any = await User.findById(uid(req)).select({ plan: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, aiStudioAccess: 1, affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean()
+  const existing: any = await AiTeamConversation.findOne({ _id: req.params.id, userId: new mongoose.Types.ObjectId(uid(req)) }).select({ collabId: 1 }).lean()
+  if (!existing) return res.status(404).json({ error: "manager_conversation_not_found" })
+  if (!scopeAvailableForUser(existing.collabId, accessUser)) return res.status(403).json({ error: "manager_chat_scope_unavailable" })
   const conversation = await AiTeamConversation.findOneAndUpdate(
     { _id: req.params.id, userId: new mongoose.Types.ObjectId(uid(req)) },
     { $set: { title } }, { new: true },
@@ -1149,8 +1166,12 @@ export async function renameCreatorManagerConversation(req: Request, res: Respon
 }
 
 export async function deleteCreatorManagerConversation(req: Request, res: Response) {
-  if (!(await guardCreatorManager(req, res))) return
+  if (!(await guardCreatorManager(req, res, true))) return
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "manager_conversation_id_invalid" })
+  const accessUser: any = await User.findById(uid(req)).select({ plan: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, aiStudioAccess: 1, affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean()
+  const existing: any = await AiTeamConversation.findOne({ _id: req.params.id, userId: new mongoose.Types.ObjectId(uid(req)) }).select({ collabId: 1 }).lean()
+  if (!existing) return res.status(404).json({ error: "manager_conversation_not_found" })
+  if (!scopeAvailableForUser(existing.collabId, accessUser)) return res.status(403).json({ error: "manager_chat_scope_unavailable" })
   const removed = await AiTeamConversation.findOneAndDelete({ _id: req.params.id, userId: new mongoose.Types.ObjectId(uid(req)) })
   if (!removed) return res.status(404).json({ error: "manager_conversation_not_found" })
   return res.json({ ok: true })
@@ -1415,7 +1436,7 @@ export async function decideCreatorManagerAction(req: Request, res: Response) {
 }
 
 export async function sendCreatorManagerMessage(req: Request, res: Response) {
-  if (!(await guardCreatorManager(req, res))) return
+  if (!(await guardCreatorManager(req, res, true))) return
   const userId = uid(req)
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ error: "manager_conversation_id_invalid" })
   const content = String(req.body?.content || "").trim()
@@ -1486,7 +1507,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   const requestId = suppliedRequestId || new mongoose.Types.ObjectId().toString()
   const executionId = new mongoose.Types.ObjectId()
   const traceId = executionId.toString()
-  const user = await User.findById(userId).select({ role: 1, plan: 1, aiCreditsUsage: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, timezone: 1, affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean() as any
+  const user = await User.findById(userId).select({ role: 1, plan: 1, aiCreditsUsage: 1, aiCreditsPolicy: 1, aiStudioAccess: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, timezone: 1, affiliateEnabled: 1, affiliateAccessSetByAdmin: 1 }).lean() as any
   if (!user) return res.status(404).json({ error: "user_not_found" })
   const conversation: any = await AiTeamConversation.findOne({ _id: req.params.id, userId: new mongoose.Types.ObjectId(userId) })
   if (!conversation) return res.status(404).json({ error: "manager_conversation_not_found" })
@@ -1997,19 +2018,126 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
   })
 }
 
+export async function getCreatorAiLearningConsent(req: Request, res: Response) {
+  const user: any = await User.findById(uid(req)).select({ aiStudioAccess: 1, aiLearningConsent: 1 }).lean()
+  if (!user) return res.status(404).json({ error: "user_not_found" })
+  const canAccessDraft = canAccessCreatorCollabScope(user, "specialist:pitch-writer", isActiveMaxInboxPlan(user))
+  const consent = user.aiLearningConsent || {}
+  return res.json({
+    version: LEARNING_CONSENT_VERSION,
+    canAccessDraft,
+    pilotParticipation: user.aiStudioAccess?.pitchWriterPilot === true,
+    personalization: { authorized: consent.personalization?.authorized === true && consent.personalization?.version === LEARNING_CONSENT_VERSION, version: consent.personalization?.version || null, grantedAt: consent.personalization?.grantedAt || null, revokedAt: consent.personalization?.revokedAt || null },
+    sharedLearning: { authorized: consent.sharedLearning?.authorized === true && consent.sharedLearning?.version === LEARNING_CONSENT_VERSION, version: consent.sharedLearning?.version || null, grantedAt: consent.sharedLearning?.grantedAt || null, revokedAt: consent.sharedLearning?.revokedAt || null },
+  })
+}
+
+export async function updateCreatorAiLearningConsent(req: Request, res: Response) {
+  const body = req.body || {}
+  if ((body.personalizationAuthorized !== undefined && typeof body.personalizationAuthorized !== "boolean") || (body.sharedLearningAuthorized !== undefined && typeof body.sharedLearningAuthorized !== "boolean")) return res.status(400).json({ error: "learning_consent_invalid" })
+  if (body.personalizationAuthorized === undefined && body.sharedLearningAuthorized === undefined) return res.status(400).json({ error: "learning_consent_missing" })
+  const user: any = await User.findById(uid(req))
+  if (!user) return res.status(404).json({ error: "user_not_found" })
+  if (!canAccessCreatorCollabScope(user, "specialist:pitch-writer", isActiveMaxInboxPlan(user))) return res.status(403).json({ error: "draft_access_required" })
+  if (body.sharedLearningAuthorized === true && user.aiStudioAccess?.pitchWriterPilot !== true) return res.status(403).json({ error: "learning_pilot_participation_required" })
+  const now = new Date()
+  const consent: any = user.aiLearningConsent || {}
+  for (const [key, requested] of [["personalization", body.personalizationAuthorized], ["sharedLearning", body.sharedLearningAuthorized]] as const) {
+    if (requested === undefined) continue
+    const current: any = consent[key] || {}
+    consent[key] = { authorized: requested, version: LEARNING_CONSENT_VERSION, grantedAt: requested ? current.grantedAt || now : current.grantedAt || null, revokedAt: requested ? null : now }
+  }
+  user.aiLearningConsent = consent
+  await user.save()
+  if (body.sharedLearningAuthorized === false) {
+    const creatorId = user._id
+    await AiLearningExample.deleteMany({ sourceCreatorId: creatorId })
+    const sharedFeedback: any[] = await AiLearningFeedback.find({ creatorId, agentId: "pitch-writer", active: true })
+    for (const feedback of sharedFeedback) {
+      feedback.history = [...(feedback.history || []).slice(-49), { action: "shared_learning_consent_revoked", at: now }]
+      feedback.active = false
+      await feedback.save()
+    }
+  }
+  return getCreatorAiLearningConsent(req, res)
+}
+
 export async function submitCreatorManagerExecutionFeedback(req: Request, res: Response) {
   const userId = uid(req)
   const executionId = String(req.params.executionId || "")
   const outcome = req.body?.outcome
   if (!mongoose.isValidObjectId(executionId)) return res.status(400).json({ error: "ai_execution_id_invalid" })
-  if (!["helpful", "needs_improvement"].includes(outcome)) return res.status(400).json({ error: "ai_execution_feedback_invalid" })
-  const execution: any = await AiTeamExecution.findOneAndUpdate(
-    { _id: new mongoose.Types.ObjectId(executionId), userId: new mongoose.Types.ObjectId(userId), trigger: "chat", status: { $ne: "running" } },
-    { $set: { userOutcome: outcome, userOutcomeAt: new Date() } },
-    { new: true, projection: { _id: 1, userOutcome: 1, userOutcomeAt: 1 } },
-  ).lean()
+  const remove = req.body?.action === "remove"
+  if (!remove && !["helpful", "needs_improvement"].includes(outcome)) return res.status(400).json({ error: "ai_execution_feedback_invalid" })
+  const execution: any = await AiTeamExecution.findOne({ _id: new mongoose.Types.ObjectId(executionId), trigger: "chat", status: { $ne: "running" } })
   if (!execution) return res.status(404).json({ error: "ai_execution_not_found" })
+  const evaluatorId = new mongoose.Types.ObjectId(userId)
+  const creatorId = new mongoose.Types.ObjectId(String(execution.userId))
+  let evaluatorRole: "creator" | "talent_manager" | "admin" = "creator"
+  if (String(execution.userId) !== userId) {
+    const evaluator: any = await User.findById(userId).select({ role: 1 }).lean()
+    if (evaluator?.role === "Adm") evaluatorRole = "admin"
+    else {
+      const relationship: any = await TalentRelationship.findOne({ creatorUserId: creatorId, managerUserId: evaluatorId, status: "active" }).select({ _id: 1 }).lean()
+      if (!relationship) return res.status(404).json({ error: "ai_execution_not_found" })
+      evaluatorRole = "talent_manager"
+    }
+  }
+  const existing: any = await AiLearningFeedback.findOne({ executionId: execution._id, evaluatorId })
+  if (remove) {
+    if (!existing) return res.status(404).json({ error: "ai_execution_feedback_not_found" })
+    existing.history = [...(existing.history || []).slice(-49), { outcome: existing.outcome, kind: existing.kind, active: existing.active, at: new Date(), action: "remove" }]
+    existing.active = false
+    await existing.save()
+    if (String(execution.userId) === userId) { execution.userOutcome = null; execution.userOutcomeAt = null; await execution.save() }
+    return res.json({ executionId, removed: true })
+  }
+  const hasPitchStep = (execution.steps || []).some((step: any) => canonicalAiAgentId(String(step.agentId)) === "pitch-writer")
+  const succeededPitch = (execution.steps || []).some((step: any) => canonicalAiAgentId(String(step.agentId)) === "pitch-writer" && step.status === "succeeded")
+  let pitchMessage: any = null
+  if (execution.conversationId) {
+    const conversation: any = await AiTeamConversation.findOne({ _id: execution.conversationId, userId: creatorId }).select({ messages: 1 }).lean()
+    pitchMessage = (conversation?.messages || []).find((message: any) => String(message.executionId || "") === executionId && message.role === "assistant") || null
+  }
+  const content = String(pitchMessage?.content || "").trim()
+  const failed = ["failed", "blocked", "skipped"].includes(String(execution.status)) || Boolean(execution.errorCode)
+  const kind = classifyPitchFeedback({ succeededPitch, responseText: content, failed })
+  const settings: any = await learningSettings("pitch-writer")
+  const weight = learningFeedbackWeight(evaluatorRole, settings)
+  if (evaluatorRole === "creator") { execution.userOutcome = outcome; execution.userOutcomeAt = new Date(); await execution.save() }
+  if (hasPitchStep && settings.enabled) {
+    const creator: any = await User.findById(creatorId).select({ aiStudioAccess: 1, aiLearningConsent: 1, creatorProfile: 1 }).lean()
+    if (canRecordSharedLearningFeedback(creator)) await saveLearningFeedback({ executionId: execution._id, conversationId: execution.conversationId, messageId: pitchMessage?._id || null, creatorId, evaluatorId, agentId: "pitch-writer", outcome: outcome === "helpful" ? "positive" : "negative", kind, weight, evaluatorRole, pitchHash: content ? createHash("sha256").update(content).digest("hex") : null, policyVersion: settings.policyVersion, policySnapshot: { creatorWeight: settings.creatorWeight, professionalWeight: settings.professionalWeight, adminWeight: settings.adminWeight }, metadata: { model: execution.model, language: execution.responseLanguage || "", niche: creator.creatorProfile?.niche || "", objective: execution.requestSummary || "", reasoning: (execution.modelCalls || []).map((call: any) => call.reasoningEffort || call.reasoning_effort || null).filter(Boolean), contextVersion: execution.architectureVersion || "wecollably-agent-context-v1.1.0", learningVersion: "learning-v1", inputTokens: execution.inputTokens, outputTokens: execution.outputTokens, credits: execution.creditsCharged, costUsd: execution.estimatedCostUsd } })
+  }
   return res.json({ executionId: String(execution._id), outcome: execution.userOutcome, updatedAt: execution.userOutcomeAt })
+}
+
+export async function getAdminAiLearningPolicy(req: Request, res: Response) {
+  const agentId = String(req.params.agentId || "pitch-writer")
+  if (agentId !== "global" && !LEARNING_AGENTS.includes(agentId)) return res.status(404).json({ error: "learning_agent_not_found" })
+  return res.json({ policy: await learningSettings(agentId) })
+}
+
+export async function updateAdminAiLearningPolicy(req: Request, res: Response) {
+  const agentId = String(req.params.agentId || "pitch-writer")
+  if (agentId !== "global" && !LEARNING_AGENTS.includes(agentId)) return res.status(404).json({ error: "learning_agent_not_found" })
+  const body = req.body || {}
+  const current: any = await learningSettings(agentId)
+  const fields = ["creatorWeight", "professionalWeight", "adminWeight", "minEvidence", "minDistinctEvaluators", "maxExamples", "maxContextTokens"] as const
+  for (const field of fields) if (body[field] !== undefined && (!Number.isFinite(Number(body[field])) || Number(body[field]) < 0 || Number(body[field]) > 20)) return res.status(400).json({ error: "learning_weight_invalid", field })
+  if (body.enabled !== undefined && typeof body.enabled !== "boolean") return res.status(400).json({ error: "learning_enabled_invalid" })
+  const snapshot = { version: Number(current.policyVersion || 1), creatorWeight: current.creatorWeight, professionalWeight: current.professionalWeight, adminWeight: current.adminWeight, enabled: current.enabled, changedBy: uid(req), changedAt: new Date() }
+  const set: any = { updatedBy: new mongoose.Types.ObjectId(uid(req)), policyVersion: Number(current.policyVersion || 1) + 1, policyHistory: [...(current.policyHistory || []).slice(-49), snapshot] }
+  const overrides: any = { ...(current.overrides || {}) }
+  for (const field of fields) if (body[field] !== undefined) {
+    const value = Number(body[field])
+    if (!Number.isInteger(value) || value < 0 || value > (field === "maxContextTokens" ? 600 : field.includes("Weight") ? 20 : 100)) return res.status(400).json({ error: "learning_policy_value_invalid", field })
+    if (agentId === "global") set[field] = value; else overrides[field] = value
+  }
+  if (agentId !== "global") set.overrides = overrides
+  if (agentId !== "global") set.enabled = body.enabled === undefined ? current.enabled === true : agentId === "pitch-writer" && body.enabled
+  const policy = await AiLearningSettings.findOneAndUpdate({ agentId }, { $set: set, $setOnInsert: { agentId } }, { upsert: true, new: true, runValidators: true }).lean()
+  return res.json({ policy })
 }
 
 function serializeExecution(row: any, user?: any, includeTrace = false) {
@@ -2178,7 +2306,7 @@ export async function listAdminAiTeamExecutions(req: Request, res: Response) {
 }
 
 export function buildAdminAiTeamExecutionFilter(query: Request["query"]) {
-  const filter: any = {}
+  const filter: any = { demoSeedId: null }
   const disjunctions: any[] = []
   const stepCriteria: any = {}
   const status = String(query.status || "")
@@ -2240,6 +2368,7 @@ export async function getAdminAiTeamUsage(req: Request, res: Response) {
   const windowStart = window ? adminWindowStart(window) : null
   const days = window === "24h" ? 1 : window === "7d" ? 7 : window === "30d" ? 30 : window === "all" ? 0 : legacyDays
   const match: any = {
+    demoSeedId: null,
     ...(window === "all" ? {} : { createdAt: { $gte: windowStart || new Date(Date.now() - days * 24 * 60 * MINUTE) } }),
     $nor: [EMPTY_AUTO_CATEGORIZATION_EXECUTION],
   }

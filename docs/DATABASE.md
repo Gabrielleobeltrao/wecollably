@@ -4,6 +4,8 @@ MongoDB via Mongoose 8; conexão em `backend/src/bd.ts`. Há 56 arquivos de mode
 
 Modelos importantes incluem User, Brand, Conversation/Message, BusinessWorkspace/Membership/Invitation, e famílias `aiTeam*`, `aiInbox*`, marketing, afiliados e billing. Índices e preparação de índices ocorrem em modelos e no bootstrap `server.ts`; migrations/backfills ficam em `backend/src/scripts/` e `backend/scripts/`. Consulte o schema do modelo diretamente para campos e relações: este documento não replica campos sujeitos a mudança.
 
+O bootstrap do Learning Engine normaliza memórias antigas sem `agentId` para `general-manager`, cria a unicidade `{ userId, agentId, key }` e remove apenas o índice único legado exato `{ userId, key }`. Isso preserva os documentos existentes e permite a mesma chave de preferência em agentes diferentes.
+
 ## AI Credits e migração
 
 - `User.aiCreditsUsage` guarda período ativo, versão do esquema, créditos v2 usados, reservas em micro-USD e IDs idempotentes de reservas/liquidações. `User.aiCreditsPolicy` guarda limite/expiração/suspensão administrativa, responsável e motivo; ambos os subdocumentos internos são omitidos do JSON público.

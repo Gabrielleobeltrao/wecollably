@@ -12,7 +12,9 @@ import {
   API_ORIGIN, deleteMyCreatorProfilePhoto, fetchCurrentUser, getBrand, getCreatorManagerConversation, getCreatorManagerSettings,
   listCreatorManagerConversations, listEmailDrafts, renameCreatorManagerConversation,
   saveProfile, sendCreatorManagerMessage, submitCreatorManagerExecutionFeedback, transcribeCreatorManagerAudio, updateCreatorManagerSettings, uploadMyCreatorProfilePhoto,
+  getCreatorLearningConsent, updateCreatorLearningConsent,
   type AiTeamChatConversation, type AiTeamChatMessage, type AiTeamCollabIdentity, type AiTeamSettings, type Brand as ApiBrand, type EmailDraft, type ReplyAttachment,
+  type CreatorLearningConsent,
 } from "../lib/api"
 import { aiAgentAvatar, aiAgentDisplayName, aiAgentFunction, aiAgentType, AI_AGENT_DISPLAY_IDENTITIES, aiCollabRoleLabel } from "../lib/aiAgentDisplay"
 import CollabMascot from "./CollabMascot"
@@ -247,6 +249,9 @@ export default function CreatorManagerChat() {
   const [error, setError] = useState("")
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settings, setSettings] = useState<AiTeamSettings>(DEFAULT_SETTINGS)
+  const [learningConsent, setLearningConsent] = useState<CreatorLearningConsent | null>(null)
+  const [learningConsentBusy, setLearningConsentBusy] = useState(false)
+  const [learningConsentError, setLearningConsentError] = useState("")
   const [canUseAI, setCanUseAI] = useState(false)
   const [canAutoIndexInbox, setCanAutoIndexInbox] = useState(false)
   const [voyageConfigured, setVoyageConfigured] = useState(false)
@@ -303,6 +308,7 @@ export default function CreatorManagerChat() {
   }, [])
   const hubVisualAgentId = settings.hubVisualAgentId || "general-manager"
   const selectedConversation = conversations.find((conversation) => conversation.id === selectedId) || null
+  const selectedDraftScope = selectedConversation?.collabId === "specialist:pitch-writer" || selectedConversation?.collabId === "pitch-writer"
   const selectedConversationIdentity = managerConversationIdentity(selectedConversation, hubVisualAgentId) || (openingCollabIdentity ? {
     name: openingCollabIdentity.name,
     label: `${openingCollabIdentity.name} - ${openingCollabIdentity.role === "LEAD" ? "General Manager" : openingCollabIdentity.title || openingCollabIdentity.specialty}`,
@@ -315,6 +321,21 @@ export default function CreatorManagerChat() {
     .map((message) => String(message.metadata?.sourceMessageId || "")))
 
   useEffect(() => setMounted(true), [])
+
+  useEffect(() => {
+    if (!selectedDraftScope) { setLearningConsent(null); setLearningConsentError(""); return }
+    let active = true
+    setLearningConsent(null); setLearningConsentError("")
+    void getCreatorLearningConsent().then((value) => { if (active) setLearningConsent(value) }).catch((cause: any) => { if (active) setLearningConsentError(cause?.message || "Learning permissions could not be loaded.") })
+    return () => { active = false }
+  }, [selectedId, selectedDraftScope])
+
+  async function setLearningAuthorization(key: "personalizationAuthorized" | "sharedLearningAuthorized", value: boolean) {
+    setLearningConsentBusy(true); setLearningConsentError("")
+    try { setLearningConsent(await updateCreatorLearningConsent({ [key]: value })) }
+    catch (cause: any) { setLearningConsentError(cause?.message || "Learning permission could not be updated.") }
+    finally { setLearningConsentBusy(false) }
+  }
 
   useEffect(() => {
     if (!canOpenManager) return
@@ -1454,6 +1475,16 @@ export default function CreatorManagerChat() {
             </div>
             <button type="button" onClick={minimizeManagerChat} aria-label="Close Manager chat" title="Close chat" className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-[#e8e2ef] bg-white text-[#766f86] transition hover:border-[#d7cce5] hover:bg-[#f4eff9] hover:text-[#514a66]"><X size={15} /></button>
           </div>
+
+          {selectedDraftScope && <section aria-label="Draft Learning permissions" className="shrink-0 border-b border-violet-100 bg-violet-50/60 px-4 py-3 text-[10px] text-[#50476c]">
+            <div className="mb-2"><strong className="text-[11px]">Your Draft Learning choices</strong><p className="mt-0.5 leading-4">Draft access is separate from Learning. You can change either permission at any time. Consent version: {learningConsent?.version || "loading"}.</p></div>
+            {learningConsentError && <p role="alert" className="mb-2 text-rose-700">{learningConsentError}</p>}
+            {learningConsent ? <div className="grid gap-2 sm:grid-cols-2">
+              <label className="flex items-start gap-2 rounded-xl border border-violet-100 bg-white p-2.5"><input className="mt-0.5" type="checkbox" disabled={learningConsentBusy || !learningConsent.canAccessDraft} checked={learningConsent.personalization.authorized} onChange={(event) => void setLearningAuthorization("personalizationAuthorized", event.target.checked)} /><span><strong className="block">Use my personal preferences</strong><span className="mt-0.5 block leading-4">Allows Draft to use your saved individual preferences for tone, language, length, style, emojis, and commercial goals. These stay private to your account.</span><span className="mt-1 block text-[8px] text-[#89839a]">{learningConsent.personalization.authorized ? `Authorized ${learningConsent.personalization.grantedAt ? new Date(learningConsent.personalization.grantedAt).toLocaleDateString() : ""}` : learningConsent.personalization.revokedAt ? `Revoked ${new Date(learningConsent.personalization.revokedAt).toLocaleDateString()}` : "Not authorized"}</span></span></label>
+              <label className="flex items-start gap-2 rounded-xl border border-violet-100 bg-white p-2.5"><input className="mt-0.5" type="checkbox" disabled={learningConsentBusy || !learningConsent.canAccessDraft || !learningConsent.pilotParticipation} checked={learningConsent.sharedLearning.authorized} onChange={(event) => void setLearningAuthorization("sharedLearningAuthorized", event.target.checked)} /><span><strong className="block">Join shared Learning</strong><span className="mt-0.5 block leading-4">Allows your Draft feedback and selected pitch content to be reviewed, anonymized, and used in shared professional examples. Revoking removes examples derived from your content and deactivates its Learning feedback.</span><span className="mt-1 block text-[8px] text-[#89839a]">{learningConsent.sharedLearning.authorized ? `Authorized ${learningConsent.sharedLearning.grantedAt ? new Date(learningConsent.sharedLearning.grantedAt).toLocaleDateString() : ""}` : learningConsent.sharedLearning.revokedAt ? `Revoked ${new Date(learningConsent.sharedLearning.revokedAt).toLocaleDateString()}` : "Not authorized"}</span>{!learningConsent.pilotParticipation && <span className="mt-1 block text-amber-700">Shared Learning requires current pilot participation set by an administrator.</span>}</span></label>
+            </div> : !learningConsentError && <p>Loading your Learning permissions…</p>}
+            <p className="mt-2 text-[9px] text-[#716987]">Updated permissions apply to new generations. Your current request always takes priority over older preferences.</p>
+          </section>}
 
           <div ref={messagesScrollRef} onScroll={recordMessageScroll} className="min-h-0 flex-1 overflow-y-auto bg-[#fcfaff] px-3.5 py-4 sm:px-5">
             {!selectedConversation?.messages.length ? <div className="mx-auto flex min-h-full max-w-xl flex-col items-center justify-center py-6 text-center">

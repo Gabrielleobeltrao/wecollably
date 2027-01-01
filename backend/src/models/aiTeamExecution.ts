@@ -17,6 +17,7 @@ const AiTeamExecutionStepSchema = new Schema({
   cacheTelemetryCalls: { type: Number, min: 0, default: 0 },
   creditsCharged: { type: Number, min: 0, default: 0 },
   estimatedCostUsd: { type: Number, min: 0, default: null },
+  learning: { type: Schema.Types.Mixed, default: null },
 }, { _id: false })
 const AiTeamRouteOverrideSchema = new Schema({
   from: { type: String, required: true, maxlength: 80 },
@@ -25,6 +26,8 @@ const AiTeamRouteOverrideSchema = new Schema({
 }, { _id: false })
 
 const AiTeamExecutionSchema = new Schema({
+  demoSeedId: { type: String, default: null, maxlength: 80 },
+  demoSeedKey: { type: String, default: null, maxlength: 120 },
   userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
   conversationId: { type: Schema.Types.ObjectId, ref: "AiTeamConversation", default: null, index: true },
   workflowTaskId: { type: String, default: null, maxlength: 48, index: true },

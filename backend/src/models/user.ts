@@ -389,6 +389,30 @@ const userSchema = new Schema({
     updatedAt: { type: Date, default: null },
     reason: { type: String, default: null, maxlength: 500 },
   },
+  aiStudioAccess: {
+    usePlanDefaults: { type: Boolean, default: true },
+    collabIds: { type: [String], default: [] },
+    pitchWriterPilot: { type: Boolean, default: false },
+    updatedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    updatedAt: { type: Date, default: null },
+  },
+  // Development-only Learning fixture marker. Runtime retrieval excludes marked accounts.
+  aiLearningDemoSeedId: { type: String, default: null, select: false, maxlength: 80 },
+  aiLearningDemoSeedKey: { type: String, default: null, select: false, maxlength: 120 },
+  aiLearningConsent: {
+    personalization: {
+      authorized: { type: Boolean, default: false },
+      version: { type: String, default: null, maxlength: 40 },
+      grantedAt: { type: Date, default: null },
+      revokedAt: { type: Date, default: null },
+    },
+    sharedLearning: {
+      authorized: { type: Boolean, default: false },
+      version: { type: String, default: null, maxlength: 40 },
+      grantedAt: { type: Date, default: null },
+      revokedAt: { type: Date, default: null },
+    },
+  },
 
   // Última config usada no AI Template Generator (popup de Templates).
   // Strings vazias = "Auto". Persistência silenciosa: salva no successful generate

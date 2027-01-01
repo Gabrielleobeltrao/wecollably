@@ -18,7 +18,7 @@ import {
   AI_LANGUAGE_OPTIONS, AI_FORMAT_OPTIONS, AI_EMOJI_OPTIONS,
 } from "../lib/aiGeneratorOptions"
 import {
-  isAdmin, updateAdminTalentOffer,
+  isAdmin, updateAdminTalentOffer, updateAdminUserAiStudioAccess,
   listAdminUsers, getAdminUser, updateAdminUser, grantAdminEmailAddon, adminUpdateUserPushPreferences, getAdminConversation, adminUpdateAffiliateReferral,
   getAdminUserNotificationHistory,
   getAdminUserAiContext, updateAdminCreatorMemory, getAdminUserAiCredits, updateAdminUserAiCredits,
@@ -304,6 +304,17 @@ export default function AdmUsers() {
     } finally {
       setSavingManagerChatAccess(false)
     }
+  }
+
+  async function handleDraftPilotToggle() {
+    if (!detail || !openId || savingManagerChatAccess) return
+    const current = detail.user.aiStudioAccess || { usePlanDefaults: true, collabIds: [], pitchWriterPilot: false }
+    setSavingManagerChatAccess(true)
+    try {
+      const result: any = await updateAdminUserAiStudioAccess(openId, { usePlanDefaults: current.usePlanDefaults, collabIds: current.usePlanDefaults ? [] : [...current.collabIds, "pitch-writer"], pitchWriterPilot: !current.pitchWriterPilot })
+      setDetail((value) => value ? { ...value, user: { ...value.user, aiStudioAccess: result.aiStudioAccess } } : value)
+    } catch (error: any) { setToast({ type: "error", message: error?.message || "Could not update Draft pilot access" }) }
+    finally { setSavingManagerChatAccess(false) }
   }
 
   async function handleGrantEmailAddon() {
@@ -836,9 +847,19 @@ export default function AdmUsers() {
                           </div>
                         </section>
 
-                        {detail.user.plan === "max" && ["Creator", "Adm"].includes(detail.user.role) && (
+                        {(["Creator", "Adm"].includes(detail.user.role)) && (
                           <section>
-                            <Label>AI Team access</Label>
+                            <Label>AI Studio Access</Label>
+                            <div className="mb-3 flex items-center justify-between rounded-2xl border border-violet-200 bg-violet-50 p-4">
+                              <div><div className="text-xs font-bold text-[#342d5d]">Pitch Writer Learning Pilot</div><p className="mt-1 text-[10px] text-[#817a95]">Grants Draft access only. Hub, inbox and other Collabs still require their normal entitlements.</p></div>
+                              <button type="button" disabled={savingManagerChatAccess} onClick={() => void handleDraftPilotToggle()} className={`rounded-lg px-3 py-2 text-xs font-bold text-white ${detail.user.aiStudioAccess?.pitchWriterPilot ? "bg-rose-600" : "bg-violet-700"}`}>{detail.user.aiStudioAccess?.pitchWriterPilot ? "Revoke pilot" : "Enable pilot"}</button>
+                            </div>
+                            <div className="mb-3 rounded-xl border border-[#e7e1f0] p-3">
+                              <div className="mb-2 text-[10px] font-bold uppercase tracking-wide text-slate-500">Collab entitlement</div>
+                              <label className="flex items-center gap-2 text-xs text-slate-700"><input type="checkbox" checked={detail.user.aiStudioAccess?.usePlanDefaults !== false} disabled={savingManagerChatAccess} onChange={async (event) => { const current = detail.user.aiStudioAccess || { usePlanDefaults: true, collabIds: [], pitchWriterPilot: false }; const usePlanDefaults = event.target.checked; try { const result: any = await updateAdminUserAiStudioAccess(openId!, { usePlanDefaults, collabIds: usePlanDefaults ? [] : current.collabIds, pitchWriterPilot: current.pitchWriterPilot }); setDetail(value => value ? { ...value, user: { ...value.user, aiStudioAccess: result.aiStudioAccess } } : value) } catch (error: any) { setToast({ type: "error", message: error?.message || "Could not update Collab access" }) } }} />Use plan defaults</label>
+                              {detail.user.aiStudioAccess?.usePlanDefaults === false && <div className="mt-2 grid grid-cols-2 gap-2">{[["pitch-writer", "Draft · Pitch Writer"], ["creator-account-manager", "Compass"], ["follow-up-writer", "Follow-up Writer"], ["profile-bio-writer", "Profile Bio Writer"], ["template-content-writer", "Template Writer"], ["email-signature-designer", "Signature Designer"], ["affiliate-specialist", "Affiliate Specialist"], ["brand-enrichment-specialist", "Brand Specialist"], ["pulse-specialist", "Pulse"], ["maven-specialist", "Maven"], ["radar-specialist", "Radar"]].map(([id, label]) => <label key={id} className="flex items-center gap-2 text-[10px] text-slate-600"><input type="checkbox" checked={(detail.user.aiStudioAccess?.collabIds || []).includes(id)} disabled={savingManagerChatAccess} onChange={async (event) => { const current = detail.user.aiStudioAccess || { usePlanDefaults: false, collabIds: [], pitchWriterPilot: false }; const collabIds = event.target.checked ? [...new Set([...current.collabIds, id])] : current.collabIds.filter(value => value !== id); try { const result: any = await updateAdminUserAiStudioAccess(openId!, { usePlanDefaults: false, collabIds, pitchWriterPilot: current.pitchWriterPilot && collabIds.includes("pitch-writer") }); setDetail(value => value ? { ...value, user: { ...value.user, aiStudioAccess: result.aiStudioAccess } } : value) } catch (error: any) { setToast({ type: "error", message: error?.message || "Could not update Collab access" }) } }} />{label}</label>)}</div>}
+                            </div>
+                            {detail.user.aiStudioAccess?.usePlanDefaults === false && <p className="mb-3 text-[10px] text-slate-500">Custom Collabs: {(detail.user.aiStudioAccess.collabIds || []).join(", ") || "none"}</p>}
                             <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#e7e1f0] bg-gradient-to-r from-[#fbf9ff] to-white p-4">
                               <div className="flex min-w-0 items-start gap-3">
                                 <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#f0eaff] text-[#6654a6]"><Bot size={16} /></span>

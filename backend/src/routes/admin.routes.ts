@@ -1,7 +1,7 @@
 import { Router } from "express"
 import rateLimit from "express-rate-limit"
 import { requireAuth, requireAdm } from "../middleware/requireAuth.js"
-import { getOverview, getAdminEmailAddonOverview, listAllUsers, listAdminTopCreators, getUserDetail, getAdminUserProfilePhoto, getAdminUserActivity, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail, adminClearBrandEmailBounce, getAdminBrandEmailActivitySummary, getAdminBrandEmailActivity, adminUpdateAffiliateReferral, adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode, adminUpdateTalentOffer, getAdminUserAiCredits, adminUpdateUserAiCredits } from "../controllers/admin.controller.js"
+import { getOverview, getAdminEmailAddonOverview, listAllUsers, listAdminTopCreators, getUserDetail, getAdminUserProfilePhoto, getAdminUserActivity, updateUserByAdmin, adminGetConversation, listAllEmails, getEmailDetail, adminClearBrandEmailBounce, getAdminBrandEmailActivitySummary, getAdminBrandEmailActivity, adminUpdateAffiliateReferral, adminUpdateAffiliateAccess, adminUpdateAffiliateCommissionRate, adminCreateAffiliateSupportCode, adminUpdateAffiliateSupportCode, adminUpdateTalentOffer, getAdminUserAiCredits, adminUpdateUserAiCredits, updateAdminUserAiStudioAccess } from "../controllers/admin.controller.js"
 import { adminUpdateUserPushPreferences, getAdminNotificationAudit, getAdminPushOverview, getAdminUserNotificationAudit, sendAdminPush } from "../controllers/webPush.controller.js"
 import { getAdminSystemPopups, setAdminSystemPopup } from "../controllers/systemPopup.controller.js"
 import { cancelScheduledPushAlert, createScheduledPushAlert, listScheduledPushAlerts, previewScheduledPushAudience } from "../controllers/scheduledPush.controller.js"
@@ -62,6 +62,7 @@ router.get("/admin/users/:id/profile-photo", requireAuth, requireAdm, getAdminUs
 router.get("/admin/users/:id/activity", requireAuth, requireAdm, getAdminUserActivity)
 router.get("/admin/users/:id/ai-credits", requireAuth, requireAdm, getAdminUserAiCredits)
 router.post("/admin/users/:id/ai-credits", requireAuth, requireAdm, adminUpdateUserAiCredits)
+router.patch("/admin/users/:id/ai-studio-access", requireAuth, requireAdm, updateAdminUserAiStudioAccess)
 router.get("/admin/users/:id/ai-context", requireAuth, requireAdm, getAdminUserAiContext)
 router.patch("/admin/users/:id/ai-memory/:memoryId", requireAuth, requireAdm, adminUpdateUserCreatorMemory)
 router.get("/admin/users/:id/notification-history", requireAuth, requireAdm, getAdminUserNotificationAudit)

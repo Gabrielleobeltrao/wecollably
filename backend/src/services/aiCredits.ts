@@ -63,18 +63,18 @@ export function usdToAiCredits(costUsd: number): number {
   return microUsdToCredits(roundMicroUsd(costUsd))
 }
 
-export function precheckAiCredits(user: any): { allowed: boolean; planRequired: boolean; status: AiCreditsStatus } {
+export function precheckAiCredits(user: any, options: { allowDraftPilot?: boolean } = {}): { allowed: boolean; planRequired: boolean; status: AiCreditsStatus } {
   const status = getAiCreditsStatus(user)
-  const planRequired = !hasPlanFeature(user?.plan, "aiWriting")
+  const planRequired = !hasPlanFeature(user?.plan, "aiWriting") && !(options.allowDraftPilot && user?.aiStudioAccess?.pitchWriterPilot === true)
   return { allowed: !planRequired && !status.suspended && status.remaining > 0, planRequired, status }
 }
 
-async function getUserBillingState(userId: string) {
+async function getUserBillingState(userId: string, allowDraftPilot = false) {
   const user = await User.findById(userId)
-    .select({ plan: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, aiCreditsUsage: 1, aiCreditsPolicy: 1 })
+    .select({ plan: 1, stripe: 1, planGrantedAt: 1, planExpiresAt: 1, aiCreditsUsage: 1, aiCreditsPolicy: 1, aiStudioAccess: 1 })
     .lean() as any
   if (!user) throw new Error("user_not_found")
-  if (!hasPlanFeature(user.plan, "aiWriting")) throw new Error("ai_plan_required")
+  if (!hasPlanFeature(user.plan, "aiWriting") && !(allowDraftPilot && user.aiStudioAccess?.pitchWriterPilot === true)) throw new Error("ai_plan_required")
   if (policyActive(user) && user.aiCreditsPolicy?.suspended === true) throw new Error("ai_access_suspended")
   return { user, monthKey: getQuotaPeriodKey(user), limit: planLimit(user.plan, user) }
 }
@@ -88,8 +88,9 @@ export async function reserveAiCredits(input: {
   provider?: string
   model?: string
   agentId?: string | null
+  allowDraftPilot?: boolean
 }): Promise<{ reservationId: string; reservedCredits: number; status: AiCreditsStatus }> {
-  const { user, monthKey, limit } = await getUserBillingState(input.userId)
+  const { user, monthKey, limit } = await getUserBillingState(input.userId, input.allowDraftPilot === true && input.agentId === "pitch-writer")
   const reservedMicroUsd = roundMicroUsd(input.estimatedCostUsd)
   if (reservedMicroUsd <= 0) throw new Error("invalid_ai_credit_reservation")
   const eventKey = String(input.eventKey || randomUUID()).slice(0, 180)

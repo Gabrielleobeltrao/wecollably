@@ -353,6 +353,22 @@ export function getAiTeamCreatorCollabs() {
     }))
 }
 
+export function userCanAccessCreatorCollab(user: any, collabId: string) {
+  if (user?.aiStudioAccess?.usePlanDefaults !== false) return true
+  const scope = getAiTeamChatScope(collabId)
+  const officialId = scope?.agentId || collabId
+  return Array.isArray(user?.aiStudioAccess?.collabIds) && (user.aiStudioAccess.collabIds.includes(officialId) || user.aiStudioAccess.collabIds.includes(collabId))
+}
+
+export function canAccessCreatorCollabScope(user: any, scopeId: string | null | undefined, hasMaxEntitlement: boolean) {
+  const scope = getAiTeamChatScope(scopeId)
+  if (scopeId && (!scope || scope.creatorVisible !== true)) return false
+  if (scopeId && !userCanAccessCreatorCollab(user, scopeId)) return false
+  const draftScope = scopeId === "pitch-writer" || scopeId === "specialist:pitch-writer"
+  if (!hasMaxEntitlement && !(draftScope && user?.aiStudioAccess?.pitchWriterPilot === true)) return false
+  return true
+}
+
 export function aiTeamChatScopeAllowsAction(scopeId: string | null | undefined, action: AiTeamChatAction) {
   if (!scopeId) return true
   const scope = getAiTeamChatScope(scopeId)

@@ -59,15 +59,25 @@ export async function adminUpdateUserCreatorMemory(req: Request, res: Response) 
   const memoryId = objectId(req.params.memoryId)
   if (!userId || !memoryId) return res.status(400).json({ error: "invalid_id" })
   const action = String(req.body?.action || "")
-  if (!["forget", "restore", "update"].includes(action)) return res.status(400).json({ error: "invalid_action" })
+  if (!["forget", "restore", "update", "disable", "enable"].includes(action)) return res.status(400).json({ error: "invalid_action" })
   const memory: any = await AiCreatorMemory.findOne({ _id: memoryId, userId })
   if (!memory) return res.status(404).json({ error: "memory_not_found" })
   if (action === "forget") {
     memory.status = "forgotten"
     memory.forgottenAt = new Date()
+    memory.enabled = false
+    memory.disabledAt = new Date()
+  } else if (action === "disable") {
+    memory.enabled = false
+    memory.disabledAt = new Date()
   } else if (action === "restore") {
     memory.status = "active"
     memory.forgottenAt = null
+    memory.enabled = true
+    memory.disabledAt = null
+  } else if (action === "enable") {
+    memory.enabled = true
+    memory.disabledAt = null
   } else {
     const value = String(req.body?.value || "").trim().replace(/\s+/g, " ")
     if (!value || value.length > 500) return res.status(400).json({ error: "invalid_memory_value" })
@@ -75,6 +85,11 @@ export async function adminUpdateUserCreatorMemory(req: Request, res: Response) 
     memory.value = value
     memory.status = "active"
     memory.forgottenAt = null
+    memory.enabled = true
+    memory.disabledAt = null
+    memory.sourceType = "explicit"
+    memory.evidenceCount = Number(memory.evidenceCount || 0) + 1
+    memory.evidence = [...(memory.evidence || []).slice(-9), { kind: "admin_correction", sourceId: String((req.user as any)?._id || (req.user as any)?.id || ""), note: "Administrator explicitly corrected this preference.", observedAt: new Date() }]
   }
   await memory.save()
   await AiCreatorMemoryEvent.create({ userId, memoryId, action, key: memory.key, status: "succeeded", detail: `Admin ${action} applied.`, conversationId: null })
