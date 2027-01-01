@@ -2106,7 +2106,7 @@ export function sendCreatorManagerMessage(id: string, content: string, requestId
 
 export function submitCreatorManagerExecutionFeedback(executionId: string, outcome: "helpful" | "needs_improvement") {
   return aiTeamRequest<{ executionId: string; outcome: "helpful" | "needs_improvement"; updatedAt: string }>(`manager/executions/${encodeURIComponent(executionId)}/feedback`, {
-    method: "PUT", body: JSON.stringify({ outcome }),
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ outcome }),
   })
 }
 
@@ -3161,7 +3161,7 @@ export type AdminUserDetail = {
     status: string
     totalFollowupEmailsSent: number
     emailUsage: { sent: number; monthKey: string | null }
-    emailQuota: { limit: number; used: number; remaining: number; periodKey: string; resetAt: string }
+    emailQuota: { limit: number; used: number; usedIncludingAddons: number; addonUsedThisPeriod: number; remaining: number; periodKey: string; resetAt: string }
     emailQuotaAddons: {
       remaining: number
       granted: number

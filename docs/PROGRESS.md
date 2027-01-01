@@ -1,5 +1,11 @@
 # Progresso e checkpoints
 
+## Avaliação de mensagens e cota de email Admin (2027-01-01)
+
+- O endpoint de avaliação recebia `outcome` vazio porque o frontend enviava JSON sem `Content-Type: application/json`; o parser Express não decodificava o corpo e a rota devolvia 400 (`ai_execution_feedback_invalid`). O helper agora envia o cabeçalho correto.
+- O detalhe de uso no Admin separa a cota do plano (limitada ao teto publicado) dos envios excedentes debitados dos add-ons. O total real continua disponível para enforcement.
+- Validação: backend **307/307**; AI Evaluation determinística completa e grupo de schemas passaram; builds backend/frontend e `git diff --check` passaram. O ajuste visual e o cabeçalho do feedback estão em `developer`; aguardam merge/publicação e confirmação runtime para aparecerem em produção.
+
 ## Responses schemas e AI Evaluation Suite (2027-01-01)
 
 - Corrigido o schema `sourceResultCollection`: não envia string vazia; ausência é representada por `null`, inclusive quando a coleção permitida é limitada por workflow.

@@ -916,7 +916,8 @@ export default function AdmUsers() {
                           <div className="rounded-2xl border border-[#e6e8ec] p-4 grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                             <UsageRow label="Emails sent (lifetime, excludes manual replies)" value={detail.user.totalEmailsSent} />
                             <UsageRow label="Follow-ups sent (lifetime)" value={detail.user.totalFollowupEmailsSent} />
-                            <UsageRow label="Emails sent this plan period (including add-ons)" value={`${detail.user.emailQuota?.used ?? 0} / ${detail.user.emailQuota?.limit ?? 0}`} />
+                            <UsageRow label="Plan emails used this period" value={`${detail.user.emailQuota?.used ?? 0} / ${detail.user.emailQuota?.limit ?? 0}`} />
+                            <UsageRow label="Add-on emails used this period" value={detail.user.emailQuota?.addonUsedThisPeriod ?? 0} />
                             {detail.user.aiCredits && (
                               <UsageRow
                                 label="AI usage credits / limit"
