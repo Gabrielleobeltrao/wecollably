@@ -149,11 +149,13 @@ test("controller → Responses Hub → account handler persists one real handler
             const nullable = schema.anyOf.find((part: any) => part.type === "null")
             return nullable ? null : defaultValue(schema.anyOf[0])
           }
-          if (schema.enum) return schema.enum[0]
-          if (schema.type === "object") return Object.fromEntries((schema.required || []).map((key: string) => [key, defaultValue(schema.properties[key])]))
-          if (schema.type === "array") return []
-          if (schema.type === "boolean") return false
-          if (schema.type === "integer" || schema.type === "number") return 0
+          if (schema.enum) return schema.enum.includes(null) ? null : schema.enum[0]
+          const types = Array.isArray(schema.type) ? schema.type : [schema.type]
+          if (types.includes("null")) return null
+          if (types.includes("object")) return Object.fromEntries((schema.required || []).map((key: string) => [key, defaultValue(schema.properties[key])]))
+          if (types.includes("array")) return []
+          if (types.includes("boolean")) return false
+          if (types.includes("integer") || types.includes("number")) return 0
           return ""
         }
         for (const [key, schema] of Object.entries(route.parameters.properties)) args[key] = defaultValue(schema)

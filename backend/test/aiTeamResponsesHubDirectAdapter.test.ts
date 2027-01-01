@@ -49,7 +49,7 @@ test("template capability remains available to the LLM-first Hub when permission
   })
   const template = tools.find((item) => item.name === "hub_capability_template_request" && item.workflowId === "creator.templates")
   assert.ok(template)
-  assert.deepEqual((template.parameters.properties as any).sourceResultCollection.enum, ["", "templates", "drafts"])
+  assert.deepEqual((template.parameters.properties as any).sourceResultCollection.enum, ["templates", "drafts", null])
 })
 
 test("professional pitch requests discover Draft through the registered Hub capability", async () => {

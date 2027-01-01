@@ -12,6 +12,7 @@
     "test": "tsx --test test/*.test.ts",
     "eval:hub": "tsx evals/evaluateHubRun.ts",
     "eval:hub-llm-first": "tsx evals/llmFirstReplay.ts",
+    "eval:ai": "tsx evals/aiEvaluationSuite.ts",
     "eval:hub-minimal-live-smoke": "tsx evals/hubMinimalLiveSmoke.ts",
     "seed:learning-demo": "tsx scripts/seedLearningDemo.ts",
     "migrate:email-context": "node dist/scripts/migrateEmailContext.js",

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { getResponsesHubModelConfig } from "./aiTeamCatalog.js"
 import { summarizeAiTeamResultCollections } from "./aiTeamConversationResultResolver.js"
+import { postOpenAiResponses } from "./openAiResponsesRequest.js"
 
 export type HubDiscoveredTool = {
   name: string
@@ -643,18 +644,17 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
       return failWithState(new Error("ai_turn_token_budget_exceeded"))
     }
     if (useFinalization && toolResults.length > 0) finalizedFromReceipts = true
-    try { response = await fetchImpl("https://api.openai.com/v1/responses", {
+    try { response = await postOpenAiResponses(fetchImpl, {
       method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
       signal: AbortSignal.timeout(remainingMs),
-      body: JSON.stringify({
+    }, {
         model,
         ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
         instructions,
         input: requestInput,
         tools,
         tool_choice: useFinalization ? "none" : "auto", parallel_tool_calls: false, max_output_tokens: requestOutputTokens, store: false,
-      }),
-    }) } catch (error) { await recordCall("failed", undefined, error instanceof Error && error.name === "TimeoutError" ? "timeout" : "request_failed"); return failWithState(error) }
+      }) } catch (error) { await recordCall("failed", undefined, error instanceof Error && error.name === "TimeoutError" ? "timeout" : error instanceof Error && error.message.startsWith("openai_responses_schema_invalid:") ? "invalid_function_parameters" : "request_failed"); return failWithState(error) }
     if (!response) return failWithState(new Error("ai_provider_error"))
     if (!response.ok) {
       let providerError: SanitizedResponsesApiError | undefined
@@ -810,10 +810,10 @@ export async function evaluateResponsesHubAnswer(input: {
   const languageInstruction = input.language === "pt" ? "Write conversational narration in Brazilian Portuguese." : "Write conversational narration in English."
   const callStartedAt = Date.now()
   let result: Response
-  try { result = await (input.fetchImpl ?? fetch)("https://api.openai.com/v1/responses", {
+  try { result = await postOpenAiResponses(input.fetchImpl ?? fetch, {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     signal: AbortSignal.timeout(30_000),
-    body: JSON.stringify({
+  }, {
       model: input.model,
       ...(input.reasoningEffort ? { reasoning: { effort: input.reasoningEffort } } : {}),
       instructions: `Review the Hub reply and every produced deliverable against the exact request, separate conversation and content languages, workflow disposition, and actual operation evidence. ${languageInstruction} Check bios, pitches, templates and their requested language. Never invent facts, promise action, or claim success without evidence. Correct factual, completeness, or language errors in returned deliverable content when safe; do not initiate or repeat operations. Keep kind and language unchanged. If correction requires an irreversible action, provide corrected text only; never perform that action.`,
@@ -821,8 +821,7 @@ export async function evaluateResponsesHubAnswer(input: {
       text: { format: { type: "json_schema", name: "hub_response_evaluation", strict: true, schema } },
       max_output_tokens: 700,
       store: false,
-    }),
-  }) } catch (error) {
+    }) } catch (error) {
     input.onModelCall?.({ model: input.model, reasoningEffort: input.reasoningEffort || null, inputTokens: 0, outputTokens: 0, durationMs: Date.now() - callStartedAt, status: "failed", errorCode: error instanceof Error && error.name === "TimeoutError" ? "timeout" : "request_failed" })
     throw error
   }
@@ -884,18 +883,17 @@ export async function summarizeResponsesHubConversation(input: {
   if (!apiKey) throw new Error("ai_not_configured")
   const callStartedAt = Date.now()
   let response: Response
-  try { response = await (input.fetchImpl ?? fetch)("https://api.openai.com/v1/responses", {
+  try { response = await postOpenAiResponses(input.fetchImpl ?? fetch, {
     method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     signal: AbortSignal.timeout(25_000),
-    body: JSON.stringify({
+  }, {
       model: input.model,
       ...(input.reasoningEffort ? { reasoning: { effort: input.reasoningEffort } } : {}),
       instructions: "Update a concise continuity summary for this creator conversation. Preserve explicit goals, preferences, brands and templates mentioned, recipient choices without email addresses, draft/results references, requested content languages, decisions, and unresolved questions. Distinguish completed actions from pending ones. Never infer facts or permissions. Do not include secrets, street addresses, login/recovery data, email addresses, or internal routing details. Keep the summary under 1,200 words.",
       input: JSON.stringify({ existingSummary: input.previousSummary.slice(0, 5000), olderMessages: input.messages.slice(-24).map((message) => ({ role: message.role, content: message.content.slice(0, 1800) })) }),
       max_output_tokens: 800,
       store: false,
-    }),
-  }) } catch (error) {
+    }) } catch (error) {
     input.onModelCall?.({ model: input.model, reasoningEffort: input.reasoningEffort || null, inputTokens: 0, outputTokens: 0, durationMs: Date.now() - callStartedAt, status: "failed", errorCode: error instanceof Error && error.name === "TimeoutError" ? "timeout" : "request_failed" })
     throw error
   }
