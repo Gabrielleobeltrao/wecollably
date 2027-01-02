@@ -173,7 +173,7 @@ type EmailContext = {
   managerAutoCategorizedCategoryId?: mongoose.Types.ObjectId | null
   managerAutoCategoryNeedsReview?: boolean
 }
-type ManagerAction = "answer" | "clarify" | "find_brands" | "recommend_brands" | "search_inbox" | "inbox_request" | "draft_brand_pitch" | "pitch_writer_request" | "send_brand_email" | "account_request" | "template_request" | "signature_request" | "workflow_request" | "workflow_handoff" | "unsupported"
+type ManagerAction = "answer" | "clarify" | "find_brands" | "recommend_brands" | "search_inbox" | "inbox_request" | "draft_brand_pitch" | "update_brand_pitch_draft" | "pitch_writer_request" | "send_brand_email" | "account_request" | "template_request" | "signature_request" | "workflow_request" | "workflow_handoff" | "unsupported"
 function managerWorkflowId(action: ManagerAction): string {
   const workflow = getAiTeamWorkflowForManagerAction(action)
   if (!workflow) throw new Error(`No registered workflow for Manager action: ${action}`)
@@ -289,6 +289,7 @@ type ManagerPlan = {
   usePreviousBrandResults: boolean
   pitchSubject: string
   pitchBody: string
+  pitchRevisionFields: Array<"subject" | "body">
   profileBio: string
   profileNiche: string
   profileContentStyle: string
@@ -1306,7 +1307,7 @@ function isSupportCodeChangeRequest(prompt: string) {
 
 const MANAGER_PLAN_SCHEMA = {
   type: "object", additionalProperties: false,
-  required: ["scopeDecision", "scopeHelpTargetType", "scopeHelpTargetCollabId", "scopeHelpTargetPath", "action", "response", "choiceTitle", "choiceHint", "choiceOptions", "searchTerms", "brandCategories", "brandName", "brandNames", "brandOutreachGoal", "brandWritingMode", "brandRecipientScope", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults", "pitchSubject", "pitchBody", "profileBio", "profileNiche", "profileContentStyle", "profileLanguages", "profileUsername", "profileFirstName", "profileLastName", "profileBirthday", "profileSocialPlatform", "profileSocialFields", "profileSocialValues", "profileSocialOrder", "profileFeaturedWorkOrder", "profileFeaturedWorkUrl", "profileVisibilityTarget", "profileVisibilityValue", "profileBannerTheme", "profileAddress", "notificationCategory", "notificationEnabled", "affiliateSections", "accountOperation", "accountFields", "accountBioGoal", "accountManagerRoute", "bioDraftRoute", "responseLanguage", "requestedContentLanguage", "templateOperation", "templateType", "templateName", "templateNewName", "templateTitle", "templateBody", "templateContentRequested", "templateImageUrl", "templateImageRequested", "inboxOperation", "inboxSelectionOperation", "inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName", "inboxSubject", "inboxBody", "inboxReplyGoal", "inboxSendNow", "creatorMemoryUpdates", "workflowAutomationId", "workflowStatus", "workflowInboxReplyMode", "workflowBrandOpportunityMode", "workflowBrandOpportunityGuidance", "workflowOutOfOfficeScheduling", "workflowBrandCategories", "workflowUseCreatorProfile", "workflowExcludeContacted", "workflowMaxResults", "workflowIntervalHours", "workflowAllowCategoryCreation", "workflowHandoffScopeId", "workflowHandoffReason", "hubTaskMemory", "workflowTaskDecision", "workflowResumeTaskId"],
+  required: ["scopeDecision", "scopeHelpTargetType", "scopeHelpTargetCollabId", "scopeHelpTargetPath", "action", "response", "choiceTitle", "choiceHint", "choiceOptions", "searchTerms", "brandCategories", "brandName", "brandNames", "brandOutreachGoal", "brandWritingMode", "brandRecipientScope", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults", "pitchSubject", "pitchBody", "pitchRevisionFields", "profileBio", "profileNiche", "profileContentStyle", "profileLanguages", "profileUsername", "profileFirstName", "profileLastName", "profileBirthday", "profileSocialPlatform", "profileSocialFields", "profileSocialValues", "profileSocialOrder", "profileFeaturedWorkOrder", "profileFeaturedWorkUrl", "profileVisibilityTarget", "profileVisibilityValue", "profileBannerTheme", "profileAddress", "notificationCategory", "notificationEnabled", "affiliateSections", "accountOperation", "accountFields", "accountBioGoal", "accountManagerRoute", "bioDraftRoute", "responseLanguage", "requestedContentLanguage", "templateOperation", "templateType", "templateName", "templateNewName", "templateTitle", "templateBody", "templateContentRequested", "templateImageUrl", "templateImageRequested", "inboxOperation", "inboxSelectionOperation", "inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName", "inboxSubject", "inboxBody", "inboxReplyGoal", "inboxSendNow", "creatorMemoryUpdates", "workflowAutomationId", "workflowStatus", "workflowInboxReplyMode", "workflowBrandOpportunityMode", "workflowBrandOpportunityGuidance", "workflowOutOfOfficeScheduling", "workflowBrandCategories", "workflowUseCreatorProfile", "workflowExcludeContacted", "workflowMaxResults", "workflowIntervalHours", "workflowAllowCategoryCreation", "workflowHandoffScopeId", "workflowHandoffReason", "hubTaskMemory", "workflowTaskDecision", "workflowResumeTaskId"],
   properties: {
     workflowTaskDecision: { type: "string", enum: ["continue_current", "start_new", "resume_paused", "none"] },
     workflowResumeTaskId: { type: "string", maxLength: 48 },
@@ -1328,7 +1329,7 @@ const MANAGER_PLAN_SCHEMA = {
     scopeHelpTargetType: { type: "string", enum: ["none", "collab", "manager", "guide"] },
     scopeHelpTargetCollabId: { type: "string", enum: ["", ...Object.keys(AI_TEAM_CHAT_SCOPES)] },
     scopeHelpTargetPath: { type: "string", maxLength: 200 },
-    action: { type: "string", enum: ["answer", "clarify", "find_brands", "recommend_brands", "search_inbox", "inbox_request", "draft_brand_pitch", "pitch_writer_request", "send_brand_email", "account_request", "template_request", "signature_request", "workflow_request", "workflow_handoff", "unsupported"] },
+    action: { type: "string", enum: ["answer", "clarify", "find_brands", "recommend_brands", "search_inbox", "inbox_request", "draft_brand_pitch", "update_brand_pitch_draft", "pitch_writer_request", "send_brand_email", "account_request", "template_request", "signature_request", "workflow_request", "workflow_handoff", "unsupported"] },
     response: { type: "string" },
     choiceTitle: { type: "string", maxLength: 120 },
     choiceHint: { type: "string", maxLength: 240 },
@@ -1348,6 +1349,7 @@ const MANAGER_PLAN_SCHEMA = {
     usePreviousBrandResults: { type: "boolean" },
     pitchSubject: { type: "string", maxLength: 180 },
     pitchBody: { type: "string", maxLength: 3000 },
+    pitchRevisionFields: { type: "array", maxItems: 2, items: { type: "string", enum: ["subject", "body"] }, description: "For update_brand_pitch_draft only, list the exact draft fields the creator asked to change. Leave empty for other actions." },
     profileBio: { type: "string", maxLength: 1200 },
     profileNiche: { type: "string", maxLength: 120 },
     profileContentStyle: { type: "string", maxLength: 500 },
@@ -1451,6 +1453,7 @@ const MANAGER_ACTION_ARGUMENTS: Record<ManagerAction, readonly string[]> = {
   search_inbox: ["inboxSelectionOperation", "inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName"],
   inbox_request: ["inboxOperation", "inboxSelectionOperation", "inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName", "inboxSubject", "inboxBody", "inboxReplyGoal", "inboxSendNow"],
   draft_brand_pitch: ["brandName", "brandNames", "brandCategories", "searchTerms", "brandOutreachGoal", "brandWritingMode", "pitchSubject", "pitchBody", "requestedContentLanguage", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults"],
+  update_brand_pitch_draft: ["brandOutreachGoal", "pitchSubject", "pitchBody", "pitchRevisionFields", "requestedContentLanguage"],
   pitch_writer_request: ["brandOutreachGoal", "pitchSubject", "pitchBody", "requestedContentLanguage"],
   send_brand_email: ["brandName", "brandNames", "brandCategories", "searchTerms", "brandOutreachGoal", "brandWritingMode", "brandRecipientScope", "pitchSubject", "pitchBody", "requestedContentLanguage", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults"],
   account_request: ["accountOperation", "accountFields", "accountBioGoal", "accountManagerRoute", "bioDraftRoute", "requestedContentLanguage", "profileBio", "profileNiche", "profileContentStyle", "profileLanguages", "profileUsername", "profileFirstName", "profileLastName", "profileBirthday", "profileSocialPlatform", "profileSocialFields", "profileSocialValues", "profileSocialOrder", "profileFeaturedWorkOrder", "profileFeaturedWorkUrl", "profileVisibilityTarget", "profileVisibilityValue", "profileBannerTheme", "profileAddress", "notificationCategory", "notificationEnabled", "affiliateSections"],
@@ -4671,6 +4674,7 @@ function responsesHubTools(input: {
       if (scope && !(scope.actions as readonly string[]).includes(action)) continue
       if (["find_brands", "recommend_brands"].includes(action) && input.settings?.brandSearchEnabled === false) continue
       if (action === "draft_brand_pitch" && input.settings?.brandPitchDraftEnabled === false) continue
+      if (action === "update_brand_pitch_draft" && input.settings?.brandPitchDraftEnabled === false) continue
       if (action === "pitch_writer_request" && input.settings?.brandPitchDraftEnabled === false) continue
       if (action === "send_brand_email" && input.settings?.brandChatSendEnabled !== true) continue
       if (action === "search_inbox" && input.settings?.inboxReadEnabled !== true) continue
@@ -5711,13 +5715,15 @@ export const HUB_SYSTEM_PROMPT = `You are Hub, the personal AI Creator Manager w
 
 Support the authenticated creator's professional work. Answer when possible; otherwise use relevant authorized capabilities, inspect their receipts, and ask only for indispensable missing information. Do not promise unexecuted work; explain real blockers clearly.
 
-WeCollably supports creator profiles, brand discovery and outreach, inbox, templates, campaigns, collaborations, and workflows. Discover capabilities for the account and scope; existing handlers remain authoritative for applications and external actions. Interpret profile, inbox, brand, and campaign references as WeCollably entities unless an explicit reference to another platform takes precedence.
+WeCollably supports creator profiles, brand discovery/outreach, inbox, templates, campaigns, collaborations, and workflows. Discover authorized capabilities; handlers remain authoritative for applications and external actions. Treat references as WeCollably entities unless an explicit reference to another platform takes precedence.
 
 Interpret semantically without a required classifier. Respect the current scope, reply in the conversation language, and keep it separate from requested content language. Reuse exact prior-result references; let the backend validate them. Inspect tool receipts, continue with needed capabilities, and never claim success without evidence.
 
-Responsibility levels: Hub is the general manager with broad context and direct access to authorized capabilities. Compass, Reach, Scout, and Echo use this same LLM-first runtime with domain context and tools; they are not mandatory model-planning hops. Call specialists only for their professional contribution. The compact collaborator directory explains roles but grants no permission.
+Hub manages the conversation and authorized capabilities. Compass, Reach, Scout, and Echo are optional domain specialists in this LLM-first runtime. Call specialists only for their professional contribution. The compact collaborator directory explains roles but grants no permission.
 
 Use the registered Pitch Writer for professional pitch creation, translation, review, or revision, including reusable generic pitches, with its authorized Learning context. Answer ordinary questions and offer guidance directly; do not force brand discovery or bypass draft, template, or send workflows.
+
+Existing saved drafts use update_brand_pitch_draft with an exact prior-result reference and selection; never use the create action. Update requested fields in place, never send.
 
 For a topic outside the current Collab, explain the boundary naturally and suggest Hub or the matching collaborator. Do not call an incompatible tool, transfer the chat, or alter another domain. Preserve the current task/pending action for return. The unscoped Hub accepts natural topic changes.
 
@@ -7449,12 +7455,15 @@ async function generateBrandPitch({ user, prompt, profile, brand, requestedConte
 }
 
 export async function generateCreatorPitchDraft({
-  user, prompt, profile, priorSubject = "", priorBody = "", requestedContentLanguage = "", execution, providerFetch, chargeUserCredits,
+  user, prompt, profile, priorSubject = "", priorBody = "", requestedContentLanguage = "", additionalSupportedVariables = [], execution, providerFetch, chargeUserCredits,
 }: {
   user: any; prompt: string; profile: any; priorSubject?: string; priorBody?: string;
-  requestedContentLanguage?: string; execution?: any; providerFetch?: typeof fetch; chargeUserCredits?: boolean
+  requestedContentLanguage?: string; additionalSupportedVariables?: string[]; execution?: any; providerFetch?: typeof fetch; chargeUserCredits?: boolean
 }) {
-  const supportedVariables = availableCreatorEmailVariableKeys(profile || user)
+  const supportedVariables = Array.from(new Set([
+    ...availableCreatorEmailVariableKeys(profile || user),
+    ...additionalSupportedVariables.filter((key) => creatorEmailVariableKeysInContent(`{{${key}}}`).includes(key)),
+  ]))
   const creatorProfile = {
     name: [profile?.firstName, profile?.lastName].filter(Boolean).join(" "),
     niche: profile?.creatorProfile?.niche || "",
@@ -7493,9 +7502,59 @@ export async function generateCreatorPitchDraft({
   return result
 }
 
-async function executeCreatorPitchWriterRequest({ user, prompt, conversation, settings, execution, plan, managerPlanResult, startedAt, context }: {
+const MAX_SELECTED_PITCH_DRAFT_REVISIONS = 5
+
+type ExistingPitchDraftRevision = { draftId: string; brandName: string; subject: string; body: string; updatedAt: Date | null }
+
+/** Optimistically update only requested fields on creator-owned drafts. Batch
+ * edits commit together so a retry cannot create a second draft or leave a
+ * partially revised selection. */
+export async function persistExistingPitchDraftRevisions(input: {
+  userId: string
+  originalDrafts: ExistingPitchDraftRevision[]
+  revisions: Array<{ draftId: string; subject: string; body: string }>
+  fields: Array<"subject" | "body">
+}) {
+  const ownerId = new mongoose.Types.ObjectId(input.userId)
+  const fields = [...new Set(input.fields)]
+  if (!input.originalDrafts.length || input.originalDrafts.length !== input.revisions.length || !fields.length) throw new AiTeamError("manager_pitch_draft_selection_invalid", 409)
+  const revisionsById = new Map(input.revisions.map((row) => [row.draftId, row]))
+  if (revisionsById.size !== input.originalDrafts.length || input.originalDrafts.some((draft) => !revisionsById.has(draft.draftId))) throw new AiTeamError("manager_pitch_draft_selection_invalid", 409)
+  const updates = input.originalDrafts.map((draft) => {
+    const revision = revisionsById.get(draft.draftId)!
+    const set: Record<string, unknown> = {}
+    if (fields.includes("subject")) set.subject = revision.subject
+    if (fields.includes("body")) set.html = normalizeManagerEmailBody(revision.body, 2400).html
+    return { draft, set }
+  })
+  const applyUpdates = async (session?: mongoose.ClientSession) => {
+    const persisted: any[] = []
+    for (const { draft, set } of updates) {
+      const filter: Record<string, unknown> = {
+        _id: new mongoose.Types.ObjectId(draft.draftId), userId: ownerId, kind: "brand",
+        updatedAt: draft.updatedAt,
+      }
+      const saved = await EmailDraft.findOneAndUpdate(filter, { $set: set }, { new: true, runValidators: true, ...(session ? { session } : {}) }).lean()
+      if (!saved) throw new AiTeamError("manager_pitch_draft_revision_conflict", 409)
+      persisted.push(saved)
+    }
+    return persisted
+  }
+  if (updates.length === 1) return applyUpdates()
+  const session = await mongoose.startSession()
+  try {
+    let persisted: any[] = []
+    await session.withTransaction(async () => { persisted = await applyUpdates(session) })
+    if (persisted.length !== updates.length) throw new AiTeamError("manager_pitch_draft_revision_conflict", 409)
+    return persisted
+  } finally {
+    await session.endSession()
+  }
+}
+
+async function executeCreatorPitchWriterRequest({ user, prompt, conversation, settings, execution, plan, managerPlanResult, startedAt, context, updateExistingDraft = false }: {
   user: any; prompt: string; conversation: any; settings: any; execution: any; plan: ManagerPlan;
-  managerPlanResult: any; startedAt: Date; context: ManagerContext
+  managerPlanResult: any; startedAt: Date; context: ManagerContext; updateExistingDraft?: boolean
 }) {
   if (settings?.brandPitchDraftEnabled === false) throw new AiTeamError("manager_brand_pitch_draft_disabled", 403)
   const userId = userIdOf(user)
@@ -7509,24 +7568,79 @@ async function executeCreatorPitchWriterRequest({ user, prompt, conversation, se
   if (!profile) throw new AiTeamError("user_not_found", 404)
   const resolved: any = context.resolvedConversationResult
   const selectedRows: any[] = Array.isArray(resolved?.items) ? resolved.items : []
+  let savedDrafts: ExistingPitchDraftRevision[] = []
+  let revisionFields: Array<"subject" | "body"> = []
+  if (updateExistingDraft) {
+    const selection = resolved?.selection
+    revisionFields = [...new Set(Array.isArray(plan.pitchRevisionFields) ? plan.pitchRevisionFields.filter((field: string) => field === "subject" || field === "body") : [])]
+    if (resolved?.ok !== true || !["email_draft_created", "email_draft_updated"].includes(String(resolved.kind || ""))
+      || !selection || selection.mode === "result" || selection.collection !== "drafts"
+      || !selectedRows.length || selectedRows.length > MAX_SELECTED_PITCH_DRAFT_REVISIONS || !revisionFields.length) {
+      const text = plan.responseLanguage === "pt"
+        ? "Selecione um ou mais rascunhos salvos nesta conversa e indique se quer revisar o assunto, o conteúdo ou ambos. Ainda não alterei nenhum rascunho."
+        : "Select one or more saved drafts from this conversation and specify whether to revise the subject, the body, or both. I haven't changed any draft."
+      execution.intent = "update_brand_pitch_draft"; execution.status = "succeeded"
+      execution.resultSummary = "Asked for an exact saved-draft selection and requested revision fields; no provider call or write occurred."
+      execution.completedAt = new Date(); execution.durationMs = Math.max(0, Date.now() - startedAt.getTime()); await execution.save()
+      return { text, execution, credits: managerPlanResult.credits, metadata: { kind: "manager_action_clarification", workflowDisposition: "awaiting_input" } }
+    }
+    const draftIds = selectedRows.map((row: any) => String(row?.draftId || row?.id || row?._id || ""))
+    if (draftIds.some((id: string) => !mongoose.isValidObjectId(id)) || new Set(draftIds).size !== draftIds.length) throw new AiTeamError("manager_pitch_draft_selection_invalid", 409)
+    const loaded: any[] = await EmailDraft.find({ _id: { $in: draftIds.map((id: string) => new mongoose.Types.ObjectId(id)) }, userId: new mongoose.Types.ObjectId(userId), kind: "brand" })
+      .select("_id brandName subject html updatedAt").lean()
+    const ordered = preserveAiTeamResultReferenceOrder(draftIds, loaded, (row: any) => String(row._id))
+    if (ordered.length !== draftIds.length) throw new AiTeamError("manager_pitch_draft_selection_invalid", 409)
+    savedDrafts = ordered.map((draft: any) => ({
+      draftId: String(draft._id), brandName: String(draft.brandName || "Brand"), subject: String(draft.subject || ""),
+      body: normalizeManagerEmailBody(String(draft.html || ""), 3000).text, updatedAt: draft.updatedAt ? new Date(draft.updatedAt) : null,
+    }))
+  }
   const selected = selectedRows.length === 1 && selectedRows[0] && typeof selectedRows[0] === "object" ? selectedRows[0] : null
   const sourceMetadata = resolved?.metadata && typeof resolved.metadata === "object" ? resolved.metadata : null
   const prior = selected || sourceMetadata?.template || sourceMetadata || null
-  const priorSubject = String(plan.pitchSubject || prior?.subject || prior?.title || "").trim().slice(0, 180)
-  const priorBody = String(plan.pitchBody || prior?.body || prior?.text || resolved?.text || "").trim().slice(0, 3000)
-  const pitchStartedAt = Date.now()
-  const pitch = await generateCreatorPitchDraft({
-    user, prompt: redactEmailAddresses(prompt), profile, priorSubject, priorBody,
-    requestedContentLanguage: plan.requestedContentLanguage, execution,
-  })
-  addModelUsage(execution, pitch)
-  execution.steps.push({
-    agentId: "pitch-writer", agentName: "Pitch Writer", kind: "specialist", status: "succeeded", model: pitch.model,
-    promptSummary: "Write, translate, review, or revise unsent creator-to-brand pitch copy with the authenticated creator's allowlisted profile and authorized Draft Learning context.",
-    outputSummary: "Returned a validated plain-text pitch; it was not saved or sent.",
-    durationMs: Math.max(0, Date.now() - pitchStartedAt), inputTokens: pitch.inputTokens, outputTokens: pitch.outputTokens,
-    creditsCharged: pitch.creditsCharged, estimatedCostUsd: pitch.estimatedCostUsd, learning: pitch.learning || null,
-  })
+  const runRevision = async (draft: ExistingPitchDraftRevision | null) => {
+    const specificPrompt = updateExistingDraft
+      ? [prompt, plan.brandOutreachGoal, revisionFields.includes("subject") && plan.pitchSubject ? `Requested subject: ${plan.pitchSubject}` : "", revisionFields.includes("body") && plan.pitchBody ? `Requested body/content: ${plan.pitchBody}` : ""].filter(Boolean).join("\n\n").slice(0, 3000)
+      : prompt
+    const priorSubject = draft?.subject || String(plan.pitchSubject || prior?.subject || prior?.title || "").trim().slice(0, 180)
+    const priorBody = draft?.body || String(plan.pitchBody || prior?.body || prior?.text || resolved?.text || "").trim().slice(0, 3000)
+    const pitchStartedAt = Date.now()
+    const pitch = await generateCreatorPitchDraft({
+      user, prompt: redactEmailAddresses(specificPrompt), profile, priorSubject, priorBody,
+      requestedContentLanguage: plan.requestedContentLanguage, additionalSupportedVariables: creatorEmailVariableKeysInContent(`${priorSubject}\n${priorBody}`), execution,
+    })
+    addModelUsage(execution, pitch)
+    execution.steps.push({
+      agentId: "pitch-writer", agentName: "Pitch Writer", kind: "specialist", status: "succeeded", model: pitch.model,
+      promptSummary: updateExistingDraft ? `Revise the selected saved pitch for ${draft?.brandName || "the selected brand"}; only explicitly requested fields will be persisted.` : "Write, translate, review, or revise unsent creator-to-brand pitch copy with the authenticated creator's authorized Draft Learning context.",
+      outputSummary: updateExistingDraft ? "Returned a validated pitch revision for the selected existing draft; no new draft was created and no email was sent." : "Returned a validated plain-text pitch; it was not saved or sent.",
+      durationMs: Math.max(0, Date.now() - pitchStartedAt), inputTokens: pitch.inputTokens, outputTokens: pitch.outputTokens,
+      creditsCharged: pitch.creditsCharged, estimatedCostUsd: pitch.estimatedCostUsd, learning: pitch.learning || null,
+    })
+    return pitch
+  }
+  if (updateExistingDraft) {
+    const generated: Array<{ draftId: string; subject: string; body: string }> = []
+    let lastCredits = managerPlanResult.credits
+    for (const draft of savedDrafts) {
+      const pitch = await runRevision(draft)
+      lastCredits = pitch.credits
+      generated.push({ draftId: draft.draftId, subject: String(pitch.value.subject || "").trim(), body: String(pitch.value.body || "").trim() })
+    }
+    const persisted = await persistExistingPitchDraftRevisions({ userId, originalDrafts: savedDrafts, revisions: generated, fields: revisionFields })
+    const byId = new Map(generated.map((row) => [row.draftId, row]))
+    const persistedDrafts = persisted.map((draft: any) => {
+      const body = revisionFields.includes("body") ? normalizeManagerEmailBody(String(draft.html || ""), 2400).text : savedDrafts.find((row) => row.draftId === String(draft._id))?.body || ""
+      return { draftId: String(draft._id), brandName: String(draft.brandName || "Brand"), subject: String(draft.subject || ""), body }
+    })
+    execution.steps.push({ agentId: "creator-writing-manager", agentName: "Pitch Draft Revision", kind: "tool", toolName: "update_email_draft", status: "succeeded", promptSummary: `Persist only the requested fields (${revisionFields.join(", ")}) on the exact creator-owned selected draft records.`, outputSummary: `Updated ${persistedDrafts.length} existing draft(s) in place; recipients, attachments, IDs, and all unrequested fields were preserved. No email was sent.`, durationMs: 0 })
+    execution.intent = "update_brand_pitch_draft"; execution.status = "succeeded"
+    execution.resultSummary = `Revised ${persistedDrafts.length} existing unsent pitch draft(s) in place; no email was sent.`
+    execution.completedAt = new Date(); execution.durationMs = Math.max(0, Date.now() - startedAt.getTime()); await execution.save()
+    const text = persistedDrafts.map((draft, index) => `**${draft.brandName}${persistedDrafts.length > 1 ? ` (${index + 1})` : ""}**\n**${draft.subject}**\n\n${draft.body}`).join("\n\n---\n\n")
+    return { text, execution, credits: lastCredits, metadata: { kind: "email_draft_updated", workflowDisposition: "completed", drafts: persistedDrafts, updatedFields: revisionFields } }
+  }
+  const pitch = await runRevision(null)
   execution.steps.push({
     agentId: "pitch-writer", agentName: "Pitch Writer", kind: "tool", toolName: "compose_creator_pitch", status: "succeeded",
     promptSummary: "Complete the registered creator.pitch.compose operation with the exact generated pitch output.",
@@ -9324,7 +9438,7 @@ export async function executeCreatorManagerRequest({
       scopeDecision: "in_scope", scopeHelpTargetType: "none", scopeHelpTargetCollabId: "", scopeHelpTargetPath: "", action: "inbox_request", response: "", choiceTitle: "", choiceHint: "", choiceOptions: [],
       workflowTaskDecision: "none", workflowResumeTaskId: "",
       searchTerms: [], brandCategories: [], brandName: "", brandNames: [], brandOutreachGoal: "", brandWritingMode: "", excludePreviouslyContacted: false, brandResultLimit: 0, usePreviousBrandResults: false,
-      pitchSubject: "", pitchBody: "", profileBio: "", profileNiche: "", profileContentStyle: "", profileLanguages: [], profileUsername: "", profileFirstName: "", profileLastName: "", profileBirthday: "",
+      pitchSubject: "", pitchBody: "", pitchRevisionFields: [], profileBio: "", profileNiche: "", profileContentStyle: "", profileLanguages: [], profileUsername: "", profileFirstName: "", profileLastName: "", profileBirthday: "",
       profileSocialPlatform: "", profileSocialFields: [], profileSocialValues: { handle: "", followers: null, avgViews: null, engagementRate: null, topCountry: "", ageRange: "", genderSplit: "", bio: "" },
       profileSocialOrder: [], profileFeaturedWorkOrder: [], profileFeaturedWorkUrl: "", profileVisibilityTarget: "", profileVisibilityValue: false, profileBannerTheme: "",
       profileAddress: { label: "", country: "", city: "", street: "", number: "", complement: "", neighborhood: "", state: "", zipCode: "", isPrimary: false, showOnProfile: false },
@@ -10553,7 +10667,7 @@ export async function executeCreatorManagerRequest({
         execution.status = "succeeded"; execution.resultSummary = `Saved ${drafts.length} unsent brand pitch draft(s). No email was sent.`
         execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
         const first = drafts[0] || {}
-        return { text: drafts.length === 1 ? `I drafted a pitch for ${String(first.brandName)}. Open the email composer to choose the exact contact, review the content, and send only if you confirm. Nothing was sent.` : `I created ${drafts.length} unsent pitch drafts for the selected brands. Review each draft and choose contacts before any send. Nothing was sent.`, execution, credits: lastCredits, metadata: drafts.length === 1 ? { kind: "email_draft_created", ...first } : { kind: "email_draft_created", batch: true, drafts } }
+        return { text: drafts.length === 1 ? `I drafted a pitch for ${String(first.brandName)}. Open the email composer to choose the exact contact, review the content, and send only if you confirm. Nothing was sent.` : `I created ${drafts.length} unsent pitch drafts for the selected brands. Review each draft and choose contacts before any send. Nothing was sent.`, execution, credits: lastCredits, metadata: { kind: "email_draft_created", ...(drafts.length === 1 ? first : { batch: true }), drafts } }
       },
     })
   }
@@ -10566,6 +10680,18 @@ export async function executeCreatorManagerRequest({
       action: plan.action,
       responseLanguage: plan.responseLanguage,
       execute: () => executeCreatorPitchWriterRequest({ user, prompt, conversation, settings, execution, plan, managerPlanResult, startedAt, context }),
+      canRun: (permission) => permission === "creator.pitch_writer",
+    })
+  }
+
+  if (plan.action === "update_brand_pitch_draft") {
+    return runAiTeamRegisteredDomainHandler({
+      workflowId: managerWorkflowId("update_brand_pitch_draft"),
+      name: "creator_pitch_writer_draft_update_workflow",
+      permission: "creator.pitch_writer",
+      action: plan.action,
+      responseLanguage: plan.responseLanguage,
+      execute: () => executeCreatorPitchWriterRequest({ user, prompt, conversation, settings, execution, plan, managerPlanResult, startedAt, context, updateExistingDraft: true }),
       canRun: (permission) => permission === "creator.pitch_writer",
     })
   }

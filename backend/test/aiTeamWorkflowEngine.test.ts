@@ -21,7 +21,7 @@ test("creator capability inventory is complete, classified, and cannot expose ma
   assert.deepEqual(validateAiTeamWorkflowRegistry(), [])
   const capabilities = listAiTeamCapabilityDefinitions()
   const byId = new Map(capabilities.map((item) => [item.id, item]))
-  assert.equal(capabilities.length, 104, "the registry includes the six currently registered Pulse, Maven, and Radar capabilities plus Draft compose")
+  assert.equal(capabilities.length, 105, "the registry includes the six currently registered Pulse, Maven, and Radar capabilities, Draft compose, and saved-draft revision")
   for (const id of [
     "creator.brand.search", "creator.brand.recommendations", "creator.brand.campaign_application",
     "creator.email.attachments", "creator.followup.schedule", "creator.inbox.delete",
@@ -29,6 +29,7 @@ test("creator capability inventory is complete, classified, and cannot expose ma
     "creator.social.connect", "creator.portfolio.reorder", "creator.affiliate.payout",
     "creator.billing.portal", "creator.workflow.handoff", "creator.task.cancel",
     "creator.pitch_writer.compose",
+    "creator.brand.pitch_draft.update",
   ]) assert.ok(byId.has(id), `missing capability ${id}`)
   for (const item of capabilities) {
     assert.ok(item.permission.length > 0, `${item.id} must name its permission contract`)

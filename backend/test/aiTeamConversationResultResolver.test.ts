@@ -1,5 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import mongoose from "mongoose"
+import { EmailDraft } from "../src/models/emailDraft.js"
 import {
   acceptedAiTeamResultKinds,
   preserveAiTeamResultReferenceOrder,
@@ -13,6 +15,7 @@ import {
   createPersistedConversationResultTool,
   createLlmFirstResponsesHubTools,
   normalizeManagerEmailBody,
+  persistExistingPitchDraftRevisions,
 } from "../src/services/aiTeamManager.js"
 import { compactResponsesHubContinuationPrompt, runResponsesHub } from "../src/services/aiTeamResponsesHub.js"
 
@@ -63,6 +66,101 @@ test("typed resolver supports one result, all items, exact indexes, and exact ID
   const byId = resolveAiTeamConversationResult({ conversation, expectedUserId: userId, action: "send_brand_email", reference: "result-brands-1", selection: { mode: "ids", collection: "brands", ids: [brandRows[1].id] } })
   assert.equal(byId.ok, true)
   if (byId.ok) assert.deepEqual(byId.items, [brandRows[1]])
+})
+
+test("saved pitch draft references remain selectable for the dedicated update workflow", async () => {
+  const firstId = "507f1f77bcf86cd799439051"
+  const secondId = "507f1f77bcf86cd799439052"
+  const oldSingle = {
+    _id: "old-single-draft", role: "assistant", content: "Draft saved.",
+    metadata: { kind: "email_draft_created", draftId: firstId, brandName: "North Studio", subject: "Old subject", body: "Old draft body" },
+  }
+  const createdBatch = {
+    _id: "created-batch", role: "assistant", content: "Two drafts saved.",
+    metadata: { kind: "email_draft_created", drafts: [{ draftId: firstId }, { draftId: secondId }] },
+  }
+  const updatedBatch = {
+    _id: "updated-batch", role: "assistant", content: "Two drafts revised.",
+    metadata: { kind: "email_draft_updated", drafts: [{ draftId: firstId }, { draftId: secondId }] },
+  }
+  const conversation = { _id: conversationId, userId, messages: [oldSingle, createdBatch, updatedBatch] }
+  assert.deepEqual(summarizeAiTeamResultCollections(oldSingle.metadata).map((row) => [row.key, row.itemCount, row.itemIds]), [["drafts", 1, [firstId]]])
+  for (const reference of [oldSingle._id, createdBatch._id, updatedBatch._id]) {
+    const result = resolveAiTeamConversationResult({
+      conversation, expectedUserId: userId, action: "update_brand_pitch_draft", reference,
+      selection: { mode: "ids", collection: "drafts", ids: [firstId] },
+    })
+    assert.equal(result.ok, true)
+    if (result.ok) {
+      assert.equal(result.kind, reference === updatedBatch._id ? "email_draft_updated" : "email_draft_created")
+      assert.deepEqual(result.items?.map((row: any) => row.draftId), [firstId])
+    }
+  }
+  const updateWorkflow = getAiTeamWorkflowForManagerAction("update_brand_pitch_draft")
+  assert.equal(updateWorkflow?.id, "creator.brand.pitch_draft.update")
+  assert.deepEqual(updateWorkflow?.completionEvidence, [{ toolName: "update_email_draft", metadataKind: "email_draft_updated" }])
+  assert.equal(getAiTeamWorkflowForManagerAction("draft_brand_pitch")?.resultInputs?.some((row) => row.kind === "email_draft_created"), false)
+  assert.equal(getAiTeamWorkflowForManagerAction("pitch_writer_request")?.resultInputs?.some((row) => row.kind.startsWith("email_draft_")), false)
+
+  let dispatched: any = null
+  const tools = createLlmFirstResponsesHubTools({
+    userId, settings: { brandPitchDraftEnabled: true }, conversation,
+    executeRoute: async (action, args, workflowId) => { dispatched = { action, args, workflowId }; return { ok: true } },
+  })
+  const updateTool = tools.find((tool) => tool.routeAction === "update_brand_pitch_draft")!
+  assert.ok(updateTool)
+  await updateTool.execute({ sourceResultReference: "created-batch", sourceResultSelection: "ids", sourceResultCollection: "drafts", sourceResultIndexes: [], sourceResultItemIds: [secondId] })
+  assert.equal(dispatched.action, "update_brand_pitch_draft")
+  assert.equal(dispatched.workflowId, "creator.brand.pitch_draft.update")
+  assert.deepEqual(dispatched.args.__hubResolvedResult.items.map((row: any) => row.draftId), [secondId])
+})
+
+test("selected pitch revisions persist in place and only set explicitly requested fields", async (t) => {
+  const userObjectId = "507f1f77bcf86cd799439061"
+  const firstId = "507f1f77bcf86cd799439062"
+  const secondId = "507f1f77bcf86cd799439063"
+  const timestamp = new Date("2026-12-01T12:00:00.000Z")
+  const records = new Map([
+    [firstId, { _id: firstId, userId: userObjectId, kind: "brand", brandName: "North Studio", recipients: ["contact@example.test"], recipientText: "Contact", subject: "First", html: "<p>{{creatorName}} first body</p>", attachments: [{ filename: "brief.pdf" }], updatedAt: timestamp }],
+    [secondId, { _id: secondId, userId: userObjectId, kind: "brand", brandName: "Cedar Labs", recipients: ["other@example.test"], recipientText: "Other", subject: "Second", html: "<p>Second body</p>", attachments: [{ filename: "rates.pdf" }], updatedAt: timestamp }],
+  ])
+  const updateFilters: any[] = []
+  t.mock.method(EmailDraft, "findOneAndUpdate", ((filter: any, update: any) => {
+    updateFilters.push({ filter, update })
+    const key = String(filter._id)
+    const current: any = records.get(key)
+    if (!current || current.userId !== String(filter.userId) || current.kind !== filter.kind || current.updatedAt.getTime() !== filter.updatedAt.getTime()) return { lean: async () => null }
+    const next = { ...current, ...update.$set, updatedAt: new Date(timestamp.getTime() + 1) }
+    records.set(key, next)
+    return { lean: async () => next }
+  }) as any)
+  const session = { withTransaction: async (callback: () => Promise<void>) => callback(), endSession: async () => undefined }
+  t.mock.method(mongoose, "startSession", (async () => session) as any)
+
+  const persisted = await persistExistingPitchDraftRevisions({
+    userId: userObjectId,
+    originalDrafts: [
+      { draftId: firstId, brandName: "North Studio", subject: "First", body: "{{creatorName}} first body", updatedAt: timestamp },
+      { draftId: secondId, brandName: "Cedar Labs", subject: "Second", body: "Second body", updatedAt: timestamp },
+    ],
+    revisions: [
+      { draftId: firstId, subject: "Revised First", body: "Translated {{creatorName}} body" },
+      { draftId: secondId, subject: "Revised Second", body: "Second revised body" },
+    ],
+    fields: ["body"],
+  })
+  assert.equal(persisted.length, 2)
+  assert.equal(updateFilters.length, 2)
+  for (const { filter, update } of updateFilters) {
+    assert.equal(String(filter.userId), userObjectId)
+    assert.equal(filter.kind, "brand")
+    assert.deepEqual(Object.keys(update.$set), ["html"])
+  }
+  assert.equal(records.get(firstId)!.subject, "First")
+  assert.equal(records.get(firstId)!.recipients[0], "contact@example.test")
+  assert.equal(records.get(firstId)!.attachments[0].filename, "brief.pdf")
+  assert.match(records.get(firstId)!.html, /\{\{creatorName\}\}/)
+  assert.match(records.get(secondId)!.html, /Second revised body/)
 })
 
 test("resolver rejects foreign owners, missing references, incompatible result kinds, and fabricated selections", () => {

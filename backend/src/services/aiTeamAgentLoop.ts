@@ -87,7 +87,7 @@ export function classifyAiTeamDomainOutcome(input: {
   if (String(input.action || "") === "clarify") return "awaiting_input"
   // A routed domain task with no structured interaction and no successful
   // operational tool cannot be reported as completed. Keep it open for input.
-  if (["account_request", "template_request", "signature_request", "workflow_request", "find_brands", "recommend_brands", "index_inbox", "search_inbox", "inbox_request", "draft_brand_pitch", "send_brand_email"].includes(String(input.action || ""))) {
+  if (["account_request", "template_request", "signature_request", "workflow_request", "find_brands", "recommend_brands", "index_inbox", "search_inbox", "inbox_request", "draft_brand_pitch", "update_brand_pitch_draft", "send_brand_email"].includes(String(input.action || ""))) {
     return "awaiting_input"
   }
   return "completed"
