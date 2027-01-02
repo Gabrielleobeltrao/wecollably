@@ -99,7 +99,12 @@ export function resolveAiTeamConversationResult(input: {
   }
   const contract = getAiTeamWorkflowForManagerAction(input.action)?.resultInputs?.find((item) => item.kind === kind)
   const rows = metadata && typeof metadata === "object" && Array.isArray(metadata[selection.collection!])
-    ? metadata[selection.collection!] as unknown[] : null
+    ? metadata[selection.collection!] as unknown[]
+    // Older single-draft messages stored the draft row at metadata root rather
+    // than under `drafts`. Keep exact draft IDs selectable across that schema
+    // transition without broadening any other result collection.
+    : kind === "email_draft_created" && selection.collection === "drafts" && typeof metadata?.draftId === "string"
+      ? [metadata] : null
   const collectionAllowed = ["answer", "clarify"].includes(input.action)
     ? Boolean(rows)
     : Boolean(contract?.collections?.includes(selection.collection!))
@@ -125,10 +130,12 @@ export function resolveAiTeamConversationResult(input: {
 
 export function summarizeAiTeamResultCollections(metadata: any): Array<{ key: string; itemCount: number; selectableIndexes: number[]; itemIds: string[]; itemIdsTruncated: boolean }> {
   if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return []
-  return Object.entries(metadata)
+  const entries = Object.entries(metadata)
     .filter(([, value]) => Array.isArray(value))
     .slice(0, 8)
-    .map(([key, value]) => {
+  if (["email_draft_created", "email_draft_updated"].includes(String(metadata.kind || ""))
+    && !entries.some(([key]) => key === "drafts") && typeof metadata.draftId === "string") entries.push(["drafts", [metadata]])
+  return entries.map(([key, value]) => {
       const rows = value as unknown[]
       return {
         key: key.slice(0, 80),

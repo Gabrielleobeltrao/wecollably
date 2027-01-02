@@ -1,5 +1,11 @@
 # Progresso e checkpoints
 
+## Revisão de drafts existentes pelo Hub (2027-01-01)
+
+- O Hub tem workflow dedicado `update_brand_pitch_draft`, com referências exatas a resultados criados/atualizados na mesma conversa. O Pitch Writer revisa o conteúdo e o backend atualiza no mesmo registro somente assunto e/ou corpo solicitados, mantendo destinatários, anexos e demais campos. Seleção é limitada a cinco; lote usa transação e concorrência otimista. Nenhum envio é executado.
+- Regressões permanentes no grupo `pitch-templates`: referências legadas de draft único e coleções novas, roteamento separado de criação, IDs selecionados, isolamento por owner e preservação de campos não pedidos. Grupo direcionado **82/82**, suíte backend **320/320**, builds backend/frontend e `git diff --check` passaram. Nenhuma chamada paga foi executada.
+- Rollback criado e enviado antes da publicação: `rollback/pre-hub-draft-revision-2027-01-01` → SHA de produção `61fefd7810fa7e8a01bbfdf9157ac7635cf19291`. O SHA ativo deve ser confirmado em `/health/runtime` após a integração/deploy.
+
 ## Auditoria e correções da Demo User (2027-01-01)
 
 - Separação pelo SHA: recibos de templates e placeholder incompatível ocorreram em SHAs históricos; no `b362082`, a falha de budget antes do provider e a reserva Voyage `invalid_ai_credit_reservation` foram atuais. O log do envio posterior não comprova seleção formal do template, embora o Hub tenha informado seu nome.
