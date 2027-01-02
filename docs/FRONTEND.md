@@ -8,4 +8,6 @@ Na Home Creator e no detalhe de usuário do Admin, créditos de IA são apresent
 
 O perfil público e a prévia de perfil de creator compartilham `src/pages/CreatorPublicProfile.tsx`. A experiência combina banner/foto e identidade do perfil com introdução, audiência por canal e portfólio de mídia. Vídeos/postagens em destaque aceitam uma descrição curta, editável no modal de gerenciamento e renderizada junto ao embed.
 
+Brand drafts abrindo pelo Inbox usam o evento global `wecollably:open-brand-draft`, atendido pelo Hub montado no layout autenticado. O composer abre como overlay na rota atual; `/brands?draftId=...` permanece como caminho compatível para links antigos. Endereços salvos no draft e contatos elegíveis explicitamente mencionados ao Hub são restaurados como selecionados, sem envio automático.
+
 No popup do Creator Manager, a espera preserva as três bolinhas e mostra uma legenda curta com tempo decorrido. O feedback por execução usa ícones compactos; ao salvar, a interface informa sucesso ou falha.

@@ -80,6 +80,15 @@ function isPlatformMailboxAddress(email: string) {
   return String(email || "").trim().toLowerCase().endsWith("@wecollably.com")
 }
 
+function restoreSelectedEmails(recipients: unknown, options: BrandEmail[]) {
+  const availableByNormalizedEmail = new Map(options.map((option) => [String(option.email).trim().toLowerCase(), option.email]))
+  const values = Array.isArray(recipients) ? recipients : []
+  return [...new Set(values
+    .filter((value): value is string => typeof value === "string")
+    .map((value) => availableByNormalizedEmail.get(value.trim().toLowerCase()))
+    .filter((value): value is string => Boolean(value)))]
+}
+
 function ExpandableCampaignDescription({ description }: { description: string }) {
   const measureRef = useRef<HTMLParagraphElement>(null)
   const [expanded, setExpanded] = useState(false)
@@ -535,8 +544,7 @@ function BrandPopupContent({
       setSavedBrandDraftId(outreachDraft.id)
       setDraftTitle(outreachDraft.subject || "")
       setDraftBody(outreachDraft.html || "")
-      const validEmails = new Set(options.map(option => option.email.toLowerCase()))
-      setSelectedEmails(outreachDraft.recipients.filter(email => validEmails.has(email.toLowerCase())))
+      setSelectedEmails(restoreSelectedEmails(outreachDraft.recipients, options))
       setDraftSaved(true)
       try {
         localStorage.setItem(draftKey(brand._id), JSON.stringify({
@@ -557,8 +565,7 @@ function BrandPopupContent({
           setSavedBrandDraftId(stored.id || null)
           setDraftTitle(stored.title || "")
           setDraftBody(stored.body || "")
-          const validEmails = new Set(options.map(option => option.email.toLowerCase()))
-          setSelectedEmails((stored.recipientEmails || []).filter(email => validEmails.has(email.toLowerCase())))
+          setSelectedEmails(restoreSelectedEmails(stored.recipientEmails, options))
           setDraftSaved(!!stored.id)
           return
         }
@@ -1176,6 +1183,7 @@ function BrandPopupContent({
                       return <button
                         key={`${option.email}-${index}`}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => toggleSelectionGuarded(option.email, option.pro)}
                         className={`flex items-center gap-2 rounded-full border-2 px-3 py-1.5 text-sm font-semibold transition ${active
                           ? "border-[#2f2b54] bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white"
@@ -1226,6 +1234,8 @@ function BrandPopupContent({
                       return (
                         <button
                           key={opt.email}
+                          type="button"
+                          aria-pressed={active}
                           onClick={() => !blocked && toggleSelectionGuarded(opt.email, opt.pro)}
                           data-first-pitch-recipient={opt.email === firstPitchRecipientEmail ? "true" : undefined}
                           disabled={blocked}

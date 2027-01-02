@@ -286,6 +286,7 @@ type ManagerPlan = {
   brandOutreachGoal: string
   brandWritingMode: "" | "saved_template" | "ai_personalized"
   brandRecipientScope: "" | "all_eligible" | "specific"
+  pitchRecipientEmails: string[]
   excludePreviouslyContacted: boolean
   brandResultLimit: number
   usePreviousBrandResults: boolean
@@ -425,13 +426,22 @@ export function normalizeManagerEmailBody(value: unknown, maxLength = 6000) {
   return normalizeEmailDraftContent(value, maxLength)
 }
 
-export async function persistGeneratedBrandDraft(userId: string, brand: any, subject: string, body: string) {
+export function resolveExplicitDraftRecipients(eligibleRecipients: unknown, requestedRecipients: unknown) {
+  const requested = new Set((Array.isArray(requestedRecipients) ? requestedRecipients : [])
+    .filter((value): value is string => typeof value === "string")
+    .map((email) => email.trim().toLowerCase()).filter(Boolean))
+  return [...new Set((Array.isArray(eligibleRecipients) ? eligibleRecipients : [])
+    .filter((value): value is string => typeof value === "string")
+    .map((email) => email.trim().toLowerCase()).filter((email) => email && requested.has(email)))]
+}
+
+export async function persistGeneratedBrandDraft(userId: string, brand: any, subject: string, body: string, recipients: string[] = []) {
   return EmailDraft.create({
     userId: new mongoose.Types.ObjectId(userId),
     kind: "brand",
     brandId: brand._id,
     brandName: String(brand.name || ""),
-    recipients: [],
+    recipients: [...new Set(recipients.map((email) => String(email || "").trim().toLowerCase()).filter(Boolean))].slice(0, 20),
     recipientText: "",
     subject: String(subject || "").slice(0, 998),
     html: normalizeEmailDraftContent(body, 2_400).html,
@@ -1266,7 +1276,7 @@ function isSupportCodeChangeRequest(prompt: string) {
 
 const MANAGER_PLAN_SCHEMA = {
   type: "object", additionalProperties: false,
-  required: ["scopeDecision", "scopeHelpTargetType", "scopeHelpTargetCollabId", "scopeHelpTargetPath", "action", "response", "choiceTitle", "choiceHint", "choiceOptions", "searchTerms", "brandCategories", "brandName", "brandNames", "brandOutreachGoal", "brandWritingMode", "brandRecipientScope", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults", "pitchSubject", "pitchBody", "pitchRevisionFields", "profileBio", "profileNiche", "profileContentStyle", "profileLanguages", "profileUsername", "profileFirstName", "profileLastName", "profileBirthday", "profileSocialPlatform", "profileSocialFields", "profileSocialValues", "profileSocialOrder", "profileFeaturedWorkOrder", "profileFeaturedWorkUrl", "profileVisibilityTarget", "profileVisibilityValue", "profileBannerTheme", "profileAddress", "notificationCategory", "notificationEnabled", "affiliateSections", "accountOperation", "accountFields", "accountBioGoal", "accountManagerRoute", "bioDraftRoute", "responseLanguage", "requestedContentLanguage", "templateOperation", "templateType", "templateName", "templateNewName", "templateTitle", "templateBody", "templateContentRequested", "templateImageUrl", "templateImageRequested", "inboxOperation", "inboxSelectionOperation", "inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName", "inboxSubject", "inboxBody", "inboxReplyGoal", "inboxSendNow", "creatorMemoryUpdates", "workflowAutomationId", "workflowStatus", "workflowInboxReplyMode", "workflowBrandOpportunityMode", "workflowBrandOpportunityGuidance", "workflowOutOfOfficeScheduling", "workflowBrandCategories", "workflowUseCreatorProfile", "workflowExcludeContacted", "workflowMaxResults", "workflowIntervalHours", "workflowAllowCategoryCreation", "workflowHandoffScopeId", "workflowHandoffReason", "hubTaskMemory", "workflowTaskDecision", "workflowResumeTaskId"],
+  required: ["scopeDecision", "scopeHelpTargetType", "scopeHelpTargetCollabId", "scopeHelpTargetPath", "action", "response", "choiceTitle", "choiceHint", "choiceOptions", "searchTerms", "brandCategories", "brandName", "brandNames", "brandOutreachGoal", "brandWritingMode", "brandRecipientScope", "pitchRecipientEmails", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults", "pitchSubject", "pitchBody", "pitchRevisionFields", "profileBio", "profileNiche", "profileContentStyle", "profileLanguages", "profileUsername", "profileFirstName", "profileLastName", "profileBirthday", "profileSocialPlatform", "profileSocialFields", "profileSocialValues", "profileSocialOrder", "profileFeaturedWorkOrder", "profileFeaturedWorkUrl", "profileVisibilityTarget", "profileVisibilityValue", "profileBannerTheme", "profileAddress", "notificationCategory", "notificationEnabled", "affiliateSections", "accountOperation", "accountFields", "accountBioGoal", "accountManagerRoute", "bioDraftRoute", "responseLanguage", "requestedContentLanguage", "templateOperation", "templateType", "templateName", "templateNewName", "templateTitle", "templateBody", "templateContentRequested", "templateImageUrl", "templateImageRequested", "inboxOperation", "inboxSelectionOperation", "inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName", "inboxSubject", "inboxBody", "inboxReplyGoal", "inboxSendNow", "creatorMemoryUpdates", "workflowAutomationId", "workflowStatus", "workflowInboxReplyMode", "workflowBrandOpportunityMode", "workflowBrandOpportunityGuidance", "workflowOutOfOfficeScheduling", "workflowBrandCategories", "workflowUseCreatorProfile", "workflowExcludeContacted", "workflowMaxResults", "workflowIntervalHours", "workflowAllowCategoryCreation", "workflowHandoffScopeId", "workflowHandoffReason", "hubTaskMemory", "workflowTaskDecision", "workflowResumeTaskId"],
   properties: {
     workflowTaskDecision: { type: "string", enum: ["continue_current", "start_new", "resume_paused", "none"] },
     workflowResumeTaskId: { type: "string", maxLength: 48 },
@@ -1303,6 +1313,7 @@ const MANAGER_PLAN_SCHEMA = {
     brandOutreachGoal: { type: "string", maxLength: 800 },
     brandWritingMode: { type: "string", enum: ["", "saved_template", "ai_personalized"], description: "Use ai_personalized only when the creator chose newly generated copy; use saved_template when they selected a saved template." },
     brandRecipientScope: { type: "string", enum: ["", "all_eligible", "specific"], description: "Recipient scope expressed by the creator for this prepared send. Use all_eligible for every eligible contact, specific when they named or selected contacts, otherwise leave empty." },
+    pitchRecipientEmails: { type: "array", maxItems: 20, items: { type: "string", maxLength: 254 }, description: "Exact email addresses explicitly named by the creator as recipients for this unsent pitch in the current or directly preceding Hub turns. Do not infer from brand records or unrelated conversation; return an empty list if no recipient was explicitly discussed." },
     excludePreviouslyContacted: { type: "boolean" },
     brandResultLimit: { type: "integer", minimum: 0 },
     usePreviousBrandResults: { type: "boolean" },
@@ -1411,7 +1422,7 @@ const MANAGER_ACTION_ARGUMENTS: Record<ManagerAction, readonly string[]> = {
   recommend_brands: ["searchTerms", "brandCategories", "excludePreviouslyContacted", "brandResultLimit"],
   search_inbox: ["inboxSelectionOperation", "inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName"],
   inbox_request: ["inboxOperation", "inboxSelectionOperation", "inboxSearchTerms", "inboxFolder", "inboxDirection", "inboxUnreadOnly", "inboxFollowupOnly", "inboxColdOnly", "inboxHasAttachments", "inboxSortBy", "inboxDateFrom", "inboxDateTo", "inboxCategoryName", "inboxSubject", "inboxBody", "inboxReplyGoal", "inboxSendNow"],
-  draft_brand_pitch: ["brandName", "brandNames", "brandCategories", "searchTerms", "brandOutreachGoal", "brandWritingMode", "pitchSubject", "pitchBody", "requestedContentLanguage", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults"],
+  draft_brand_pitch: ["brandName", "brandNames", "brandCategories", "searchTerms", "brandOutreachGoal", "brandWritingMode", "pitchRecipientEmails", "pitchSubject", "pitchBody", "requestedContentLanguage", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults"],
   update_brand_pitch_draft: ["brandOutreachGoal", "pitchSubject", "pitchBody", "pitchRevisionFields", "requestedContentLanguage"],
   pitch_writer_request: ["brandOutreachGoal", "pitchSubject", "pitchBody", "requestedContentLanguage"],
   send_brand_email: ["brandName", "brandNames", "brandCategories", "searchTerms", "brandOutreachGoal", "brandWritingMode", "brandRecipientScope", "pitchSubject", "pitchBody", "requestedContentLanguage", "excludePreviouslyContacted", "brandResultLimit", "usePreviousBrandResults"],
@@ -1514,6 +1525,7 @@ export function normalizeResponsesHubRouteOutput(raw: any, fallbackTaskMemory: H
     }
     ;(base as any)[key] = value
   }
+  base.pitchRecipientEmails = [...new Set(base.pitchRecipientEmails.map((email) => email.trim().toLowerCase()).filter(Boolean))].slice(0, 20)
   // These two fields are optional context sidecars. A malformed memory
   // proposal must never block an otherwise valid route/action. Keep the
   // previous safe task memory if the new sidecar is malformed; otherwise use
@@ -9389,7 +9401,7 @@ export async function executeCreatorManagerRequest({
     const responseLanguage: "pt" | "en" = managerRequestLanguage(prompt) === "Portuguese" ? "pt" : "en"
     const directInboxPlan = {
       turnIntent: "execute",
-      pendingActionDecision: "none", brandRecipientScope: "",
+      pendingActionDecision: "none", brandRecipientScope: "", pitchRecipientEmails: [],
       scopeDecision: "in_scope", scopeHelpTargetType: "none", scopeHelpTargetCollabId: "", scopeHelpTargetPath: "", action: "inbox_request", response: "", choiceTitle: "", choiceHint: "", choiceOptions: [],
       workflowTaskDecision: "none", workflowResumeTaskId: "",
       searchTerms: [], brandCategories: [], brandName: "", brandNames: [], brandOutreachGoal: "", brandWritingMode: "", excludePreviouslyContacted: false, brandResultLimit: 0, usePreviousBrandResults: false,
@@ -10575,6 +10587,7 @@ export async function executeCreatorManagerRequest({
         if (!profile) throw new AiTeamError("user_not_found", 404)
         execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "read_creator_profile", status: "succeeded", promptSummary: "Read only profile fields required to personalize the selected pitches and check contact eligibility.", outputSummary: "Loaded the signed-in creator's relevant public profile fields; login and recovery details were not queried.", durationMs: Math.max(0, Date.now() - profileReadStartedAt) })
         const recipientsByBrand = selectedBrands.map((brand) => ({ brand, recipients: eligibleBrandContacts(brand, profile) }))
+        const explicitlyDiscussedRecipients = Array.isArray(plan.pitchRecipientEmails) ? plan.pitchRecipientEmails : []
         const noContactBrands = recipientsByBrand.filter((row) => !row.recipients.length).map((row) => String(row.brand.name || "").slice(0, 120))
         if (noContactBrands.length) {
           execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "check_brand_contact_eligibility", status: "failed", promptSummary: "Recheck current plan access and bounced status for every selected brand before saving drafts.", outputSummary: `${noContactBrands.length} selected brand(s) have no eligible contact; no partial batch was saved.`, durationMs: 0 })
@@ -10623,15 +10636,25 @@ export async function executeCreatorManagerRequest({
             throw new AiTeamError("manager_pitch_placeholder_invalid", 502)
           }
           if (!subject || body.length < 40) throw new AiTeamError("manager_pitch_draft_invalid", 502)
-          const savedDraft: any = await persistGeneratedBrandDraft(userId, selectedBrand, subject, body)
-          execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "save_email_draft", status: "succeeded", promptSummary: "Save the unsent pitch in the signed-in creator's own email drafts.", outputSummary: `Saved an unsent draft for ${selectedBrand.name}; eligible contacts were not preselected and sending remains a separate user action.`, durationMs: 0 })
-          drafts.push({ draftId: String(savedDraft._id), brandId: String(selectedBrand._id), brandName: selectedBrand.name, subject, body, contentLanguage: plan.requestedContentLanguage || "English" })
+          const eligibleForBrand = recipientsByBrand.find((row) => String(row.brand._id) === String(selectedBrand._id))?.recipients || []
+          const selectedRecipients = resolveExplicitDraftRecipients(eligibleForBrand, explicitlyDiscussedRecipients)
+          const savedDraft: any = await persistGeneratedBrandDraft(userId, selectedBrand, subject, body, selectedRecipients)
+          execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "save_email_draft", status: "succeeded", promptSummary: "Save the unsent pitch in the signed-in creator's own email drafts.", outputSummary: `Saved an unsent draft for ${selectedBrand.name}; ${selectedRecipients.length} explicitly discussed eligible contact(s) are selected for creator review, and sending remains a separate confirmed action.`, durationMs: 0 })
+          drafts.push({ draftId: String(savedDraft._id), brandId: String(selectedBrand._id), brandName: selectedBrand.name, subject, body, recipients: savedDraft.recipients, contentLanguage: plan.requestedContentLanguage || "English" })
         }
         execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "workflow", status: "succeeded", promptSummary: "Run the registered brand pitch workflow for every explicitly selected visible brand, saving only unsent drafts.", outputSummary: `Saved ${drafts.length} unsent brand pitch draft(s); no email was sent.`, durationMs: Math.max(0, Date.now() - startedAt.getTime()) })
         execution.status = "succeeded"; execution.resultSummary = `Saved ${drafts.length} unsent brand pitch draft(s). No email was sent.`
         execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
         const first = drafts[0] || {}
-        return { text: drafts.length === 1 ? `I drafted a pitch for ${String(first.brandName)}. Open the email composer to choose the exact contact, review the content, and send only if you confirm. Nothing was sent.` : `I created ${drafts.length} unsent pitch drafts for the selected brands. Review each draft and choose contacts before any send. Nothing was sent.`, execution, credits: lastCredits, metadata: { kind: "email_draft_created", ...(drafts.length === 1 ? first : { batch: true }), drafts } }
+        const preselectedRecipientCount = drafts.reduce((total, draft) => total + (Array.isArray(draft.recipients) ? draft.recipients.length : 0), 0)
+        const responseText = drafts.length === 1
+          ? preselectedRecipientCount
+            ? `I drafted a pitch for ${String(first.brandName)} and preselected the ${preselectedRecipientCount} eligible contact you discussed. Review the recipient and copy in the composer; nothing was sent.`
+            : `I drafted a pitch for ${String(first.brandName)}. Open the email composer to choose a contact and review the content; nothing was sent.`
+          : preselectedRecipientCount
+            ? `I created ${drafts.length} unsent pitch drafts and preselected ${preselectedRecipientCount} eligible contact(s) you discussed. Review each draft; nothing was sent.`
+            : `I created ${drafts.length} unsent pitch drafts for the selected brands. Review each draft and choose contacts before any send. Nothing was sent.`
+        return { text: responseText, execution, credits: lastCredits, metadata: { kind: "email_draft_created", ...(drafts.length === 1 ? first : { batch: true }), drafts } }
       },
     })
   }

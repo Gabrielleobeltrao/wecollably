@@ -33,6 +33,19 @@ test("action-argument deliverable language survives router normalization", () =>
   assert.equal(plan.pitchBody, "Bonjour.")
 })
 
+test("Hub only carries exact explicitly discussed email recipients into a pitch draft plan", () => {
+  const plan = normalizeResponsesHubRouteOutput({
+    action: "draft_brand_pitch",
+    actionArgsJson: JSON.stringify({ pitchRecipientEmails: ["PARTNERS@apple.test", "partners@apple.test"] }),
+    hubTaskMemoryJson: "{}", creatorMemoryUpdatesJson: "[]",
+  })
+  assert.deepEqual(plan.pitchRecipientEmails, ["partners@apple.test"])
+  const noRecipient = normalizeResponsesHubRouteOutput({
+    action: "draft_brand_pitch", actionArgsJson: "{}", hubTaskMemoryJson: "{}", creatorMemoryUpdatesJson: "[]",
+  })
+  assert.deepEqual(noRecipient.pitchRecipientEmails, [])
+})
+
 test("batch Pitch Writer instructions honor requested length without a fixed short-word cap", () => {
   assert.match(BRAND_PITCH_BATCH_WRITER_INSTRUCTIONS, /honoring the creator's requested length/i)
   assert.doesNotMatch(BRAND_PITCH_BATCH_WRITER_INSTRUCTIONS, /concise pitch/i)

@@ -5,7 +5,7 @@ import { MongoMemoryServer } from "mongodb-memory-server"
 import { Brand } from "../src/models/brand.js"
 import { EmailDraft } from "../src/models/emailDraft.js"
 import { listCustomEmailDraftsHandler, saveCustomEmailDraftHandler } from "../src/controllers/outreach.controller.js"
-import { persistGeneratedBrandDraft } from "../src/services/aiTeamManager.js"
+import { persistGeneratedBrandDraft, resolveExplicitDraftRecipients } from "../src/services/aiTeamManager.js"
 import { resolveBrandDraftSelection } from "../src/services/brandDraftSelection.js"
 
 const userId = "64b000000000000000000001"
@@ -53,13 +53,17 @@ test("isolated Mongo integration resolves a multi-brand request, persists one dr
 
 test("manual and generated drafts share normalized HTML; legacy plain-text drafts are normalized on API recovery", async () => {
   const brand = await Brand.create({ name: "Northstar", description: "Creator technology partner", tags: ["Technology"], emailList: [{ email: "hello@northstar.test" }] })
+  assert.deepEqual(
+    resolveExplicitDraftRecipients(["hello@northstar.test", "other@northstar.test"], ["HELLO@northstar.test", "not-eligible@outside.test"]),
+    ["hello@northstar.test"],
+  )
   const response = { code: 200, body: undefined as unknown, status(code: number) { this.code = code; return this }, json(body: unknown) { this.body = body; return this } }
   await saveCustomEmailDraftHandler({ user: { _id: userId }, body: { kind: "brand", brandId: String(brand._id), brandName: brand.name, subject: "Manual subject", html: "Hello Northstar\n\nManual body" } } as any, response as any)
   assert.equal(response.code, 200)
   const manualDraft = (response.body as any).draft
   assert.match(manualDraft.html, /^<p>Hello Northstar<\/p><p>Manual body<\/p>$/)
 
-  const generated = await persistGeneratedBrandDraft(userId, brand, "Generated subject", "Hello Northstar\n\nGenerated body")
+  const generated = await persistGeneratedBrandDraft(userId, brand, "Generated subject", "Hello Northstar\n\nGenerated body", ["HELLO@NORTHSTAR.TEST", "hello@northstar.test"])
   await EmailDraft.create({ userId, kind: "brand", brandId: brand._id, brandName: brand.name, subject: "Legacy", html: "Old body\n\nStill readable", recipients: [], attachments: [] })
   const listResponse = { code: 200, body: undefined as unknown, status(code: number) { this.code = code; return this }, json(body: unknown) { this.body = body; return this } }
   await listCustomEmailDraftsHandler({ user: { _id: userId } } as any, listResponse as any)
@@ -67,5 +71,6 @@ test("manual and generated drafts share normalized HTML; legacy plain-text draft
   const recoveredGenerated = drafts.find((draft) => draft.id === String(generated._id))
   const recoveredLegacy = drafts.find((draft) => draft.subject === "Legacy")
   assert.match(recoveredGenerated.html, /^<p>Hello Northstar<\/p><p>Generated body<\/p>$/)
+  assert.deepEqual(recoveredGenerated.recipients, ["hello@northstar.test"])
   assert.match(recoveredLegacy.html, /^<p>Old body<\/p><p>Still readable<\/p>$/)
 })
