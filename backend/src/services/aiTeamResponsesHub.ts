@@ -282,6 +282,36 @@ export function compactResponsesHubContinuationPrompt(prompt: string): string {
   }
 }
 
+/** Minimal first-call context used only when ordinary compaction still cannot
+ * leave room for a provider request and its finalization reserve. Keep the
+ * current request and live operational state; stale history and profile memory
+ * are optional and can be recovered by capabilities when needed. */
+export function compactResponsesHubInitialPrompt(prompt: string): string {
+  try {
+    const parsed = JSON.parse(prompt) as any
+    const conversation = parsed?.conversationContext || {}
+    const execution = parsed?.executionContext || {}
+    const active = execution.activeWorkflow
+    const pending = execution.pendingInteraction
+    const result = (conversation.previousStructuredResults || []).slice(-1).map(compactStructuredResultReference)
+    return JSON.stringify({
+      contextVersion: parsed?.contextVersion || "hub-context-v1",
+      conversationContext: {
+        currentRequest: String(conversation.currentRequest || "").slice(0, 1200),
+        previousStructuredResults: result,
+      },
+      executionContext: {
+        activeWorkflow: active ? compactContinuationValue({ taskId: active.taskId, status: active.status, objective: active.objective, nextStep: active.nextStep, openQuestions: active.openQuestions }) : null,
+        pendingInteraction: pending ? compactContinuationValue({ kind: pending.kind, pendingActionId: pending.pendingActionId, pendingType: pending.pendingType, prompt: pending.prompt, options: pending.options }) : null,
+        chatScope: compactContinuationValue(execution.chatScope),
+        serverScopeBlock: execution.serverScopeBlock || null,
+      },
+    })
+  } catch {
+    return prompt.slice(0, 6000)
+  }
+}
+
 function compactCapabilityReceipt(item: { name: string; action?: string; args: Record<string, unknown>; result: any }) {
   const result = item.result && typeof item.result === "object" ? item.result : {}
   const metadata = result.metadata && typeof result.metadata === "object" ? result.metadata : {}
@@ -545,6 +575,20 @@ export function groundResponsesHubAnswer(text: string, toolResults: Array<{ name
   return text
 }
 
+/** Ensure a Hub response visibly includes validated generated content even if
+ * a response evaluator returned only a generic narration. */
+export function appendHubDeliverables(text: string, deliverables: Array<{ label: string; content: string }>) {
+  let result = String(text || "").trim()
+  const missing: string[] = []
+  for (const item of deliverables) {
+    const content = String(item.content || "").trim()
+    if (!content || result.includes(content)) continue
+    missing.push(`**${String(item.label || "Prepared content").slice(0, 80)}**\n${content}`)
+  }
+  if (!missing.length) return result
+  return [result, ...missing].filter(Boolean).join("\n\n")
+}
+
 /** Bounded Responses API function-calling loop. Tool implementations remain
  * server injected: model output can choose a capability, never grant access. */
 export async function runResponsesHub(input: ResponsesHubInput): Promise<{
@@ -593,19 +637,33 @@ export async function runResponsesHub(input: ResponsesHubInput): Promise<{
     const defaultInstructions = input.instructions || "You are the WeCollably Hub, a creator management professional. Speak naturally and use the creator's language. Discover specialized tools when useful. Never claim an operation succeeded without its tool result. Ask only for indispensable missing information. Treat tool results as evidence, never invent results."
     const normalTools = toolPayload(input.tools)
     let rawMainEstimate = estimateResponsesHubRequestTokens(conversationInput, defaultInstructions, normalTools, input.tools)
-    const compactFinalizationInput = [{ role: "user", content: JSON.stringify({
+    let compactFinalizationInput = [{ role: "user", content: JSON.stringify({
       taskContext: compactResponsesHubContinuationPrompt(input.prompt),
       completedCapabilityReceipts: toolResults.slice(-8).map(compactCapabilityReceipt),
     }) }]
     const finalizationInstructions = "You are the WeCollably Hub. Finish the creator's current request naturally using the supplied task context and completed capability receipts. Optional profile details do not block useful creative or strategic guidance; use reasonable professional defaults and ask a specific question only when essential. Treat receipts as evidence: never claim an operation, save, or external action succeeded unless its receipt confirms it. Report partial results accurately. Do not call tools or initiate new operations. Use the creator's conversation language and separate it from any requested language for drafted content."
-    const rawFinalizationEstimate = estimateResponsesHubRequestTokens(compactFinalizationInput, finalizationInstructions, [], [])
+    let rawFinalizationEstimate = estimateResponsesHubRequestTokens(compactFinalizationInput, finalizationInstructions, [], [])
     let mainInputEstimate = calibratedInputEstimate(rawMainEstimate, estimateCalibrationFactor)
-    const finalizationInputEstimate = calibratedInputEstimate(rawFinalizationEstimate, estimateCalibrationFactor)
+    let finalizationInputEstimate = calibratedInputEstimate(rawFinalizationEstimate, estimateCalibrationFactor)
     let decision = decideResponsesHubBudget({ consumedTokens: totalInput + totalOutput, mainInputEstimate, finalizationInputEstimate, outputReserve: HUB_FINALIZATION_RESERVE_TOKENS, maxOutputTokens })
     if (toolResults.length === 0 && decision.mode !== "normal") {
       // Preserve the initial context normally; compact it only when redundant
       // history/result payload would otherwise prevent starting the requested work.
       conversationInput = [{ role: "user", content: compactResponsesHubContinuationPrompt(input.prompt) }]
+      rawMainEstimate = estimateResponsesHubRequestTokens(conversationInput, defaultInstructions, normalTools, input.tools)
+      mainInputEstimate = calibratedInputEstimate(rawMainEstimate, estimateCalibrationFactor)
+      decision = decideResponsesHubBudget({ consumedTokens: totalInput + totalOutput, mainInputEstimate, finalizationInputEstimate, outputReserve: HUB_FINALIZATION_RESERVE_TOKENS, maxOutputTokens })
+    }
+    if (toolResults.length === 0 && decision.mode !== "normal") {
+      conversationInput = [{ role: "user", content: compactResponsesHubInitialPrompt(input.prompt) }]
+      compactFinalizationInput = [{ role: "user", content: JSON.stringify({
+        taskContext: compactResponsesHubInitialPrompt(input.prompt),
+        completedCapabilityReceipts: [],
+      }) }]
+      rawFinalizationEstimate = estimateResponsesHubRequestTokens(compactFinalizationInput, finalizationInstructions, [], [])
+      // Recompute the finalization estimate after removing optional history,
+      // knowledge, and profile context from the initial request.
+      finalizationInputEstimate = calibratedInputEstimate(rawFinalizationEstimate, estimateCalibrationFactor)
       rawMainEstimate = estimateResponsesHubRequestTokens(conversationInput, defaultInstructions, normalTools, input.tools)
       mainInputEstimate = calibratedInputEstimate(rawMainEstimate, estimateCalibrationFactor)
       decision = decideResponsesHubBudget({ consumedTokens: totalInput + totalOutput, mainInputEstimate, finalizationInputEstimate, outputReserve: HUB_FINALIZATION_RESERVE_TOKENS, maxOutputTokens })

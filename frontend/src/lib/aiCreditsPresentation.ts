@@ -56,3 +56,7 @@ export function formatAiCreditsBalance(remaining: number, limit: number): string
     : String(roundedRemaining(credits, limit))
   return `${displayedRemaining} / ${formatAiCreditsAllowance(limit)} credits`
 }
+
+export function formatAiCreditsUsage(used: number, limit: number): string {
+  return `${roundAiCreditsForDisplay(used)} / ${formatAiCreditsAllowance(limit)} credits`
+}

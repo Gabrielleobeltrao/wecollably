@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { compactResponsesHubContinuationPrompt, decideResponsesHubBudget, evaluateResponsesHubAnswer, groundResponsesHubAnswer, runResponsesHub, sanitizeAiHubException, sanitizeResponsesApiError, shouldFinalizeReadReceiptsAsConversation, summarizeResponsesHubConversation, summarizeCapabilityArguments } from "../src/services/aiTeamResponsesHub.js"
+import { appendHubDeliverables, compactResponsesHubContinuationPrompt, compactResponsesHubInitialPrompt, decideResponsesHubBudget, evaluateResponsesHubAnswer, groundResponsesHubAnswer, runResponsesHub, sanitizeAiHubException, sanitizeResponsesApiError, shouldFinalizeReadReceiptsAsConversation, summarizeResponsesHubConversation, summarizeCapabilityArguments } from "../src/services/aiTeamResponsesHub.js"
 
 test("native tool search loads a deferred tool before its function call", async () => {
   const requests: any[] = []
@@ -362,6 +362,38 @@ test("the 5,646 consumed / 6,174 next input case reserves finalizer input and ou
   assert.equal(decision.requiredFinalizationTokens, 2_150)
   assert.equal(decision.mode, "finalization")
   assert.equal(decision.availableOutputTokens, 900)
+})
+
+test("initial Hub budget compaction preserves the current request and starts before provider budget failure", async () => {
+  const prompt = JSON.stringify({
+    conversationContext: { currentRequest: "Prepare this pitch", summary: "recent context", recentMessages: [{ role: "assistant", content: "stale".repeat(600) }] },
+    executionContext: { activeWorkflow: Object.fromEntries(Array.from({ length: 24 }, (_, index) => [`optional${index}`, "old workflow detail ".repeat(45)])) },
+    creatorContext: { persistentMemory: ["optional memory ".repeat(200)] },
+  })
+  const compact = compactResponsesHubInitialPrompt(prompt)
+  assert.match(compact, /Prepare this pitch/)
+  assert.doesNotMatch(compact, /optional memory/)
+  assert.ok(compact.length < 3000)
+  let requests = 0
+  const result = await runResponsesHub({
+    prompt, apiKey: "test-key", fetchImpl: async () => {
+      requests += 1
+      return new Response(JSON.stringify({ output: [{ type: "message", content: [{ type: "output_text", text: "Pitch prepared." }] }], usage: { input_tokens: 100, output_tokens: 20 } }), { status: 200 })
+    }, tools: [],
+  })
+  assert.equal(requests, 1)
+  assert.equal(result.text, "Pitch prepared.")
+})
+
+test("Hub restores validated deliverables omitted by a generic evaluator narration", () => {
+  const delivered = appendHubDeliverables("Preparei um rascunho para revisão.", [
+    { label: "Subject", content: "Partnership idea" }, { label: "Pitch", content: "Hello team, I create technology videos." },
+  ])
+  assert.match(delivered, /Partnership idea/)
+  assert.match(delivered, /Hello team, I create technology videos\./)
+  assert.equal(appendHubDeliverables("Partnership idea\n\nHello team, I create technology videos.", [
+    { label: "Subject", content: "Partnership idea" }, { label: "Pitch", content: "Hello team, I create technology videos." },
+  ]), "Partnership idea\n\nHello team, I create technology videos.")
 })
 
 test("a budget-constrained continuation finalizes from compact receipts without repeating the capability", async () => {

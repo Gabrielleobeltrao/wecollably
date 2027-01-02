@@ -380,6 +380,15 @@ function normalizeCreatorTemplateType(value: unknown, fallback: CreatorTemplateT
   return isCreatorTemplateType(normalized) ? normalized : fallback
 }
 
+export function resolvePinnedBrandSendTemplate(templates: any[], templateId: unknown, expectedUpdatedAt?: unknown) {
+  const id = String(templateId || "").trim()
+  if (!id) return null
+  const template = (Array.isArray(templates) ? templates : []).find((item: any) => String(item?._id || "") === id && normalizeCreatorTemplateType(item?.type) === "initial")
+  const expected = expectedUpdatedAt ? new Date(expectedUpdatedAt as any).getTime() : 0
+  if (!template || (expected && new Date(template.updatedAt || 0).getTime() !== expected)) throw new AiTeamError("manager_template_changed", 409)
+  return template
+}
+
 function selectedTemplateIdFrom(conversation: any, context: ManagerContext = {}) {
   const provided = String(context.selectedTemplateId || "").trim()
   if (mongoose.isValidObjectId(provided)) return provided
@@ -428,6 +437,22 @@ function safeTemplateHtml(value: unknown) {
     return `<${tag}${attrs.length ? ` ${attrs.join(" ")}` : ""}${voidTags.has(tag) ? "" : ""}>`
   })
   return html.trim().slice(0, 12_000)
+}
+
+/** Prevent operational failure messages from becoming durable creator copy.
+ * This is intentionally limited to known generic retry/error responses, not
+ * content classification or interpretation of the creator's request. */
+export function isGenericAiFailureTemplateBody(value: unknown) {
+  const text = emailHtmlToPlainText(String(value || ""), 400).toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, " ").trim()
+  if (!text || text.length > 260) return false
+  return [
+    "não consegui preparar um corpo de e-mail seguro para salvar.",
+    "nao consegui preparar um corpo de e-mail seguro para salvar.",
+    "não consegui concluir essa solicitação agora. tente novamente em instantes.",
+    "nao consegui concluir essa solicitacao agora. tente novamente em instantes.",
+    "i couldn't prepare a safe email body to save.",
+    "i couldn't complete that request right now. please try again shortly.",
+  ].some((message) => text.startsWith(message))
 }
 
 function looksLikeEmailHtml(value: string) {
@@ -3061,16 +3086,18 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
   })
 
   const initialTemplates = (profile.templates || []).filter((item: any) => normalizeCreatorTemplateType(item.type) === "initial")
-  const operationalTemplateId = String(context.selectedTemplateId || context.operationalState?.templateId || "").trim()
+  const operationalTemplateId = String(context.selectedTemplateId || context.operationalState?.templateId || pendingTask?.brandSendTemplateId || "").trim()
   const freshCopyRequested = plan.brandWritingMode === "ai_personalized"
   const templateName = String((freshCopyRequested ? "" : pendingTask?.brandSendTemplateName) || plan.templateName || "").trim().slice(0, 120)
   const normalizedTemplateName = tokenize(templateName, 2).join(" ")
   const explicitTemplate = normalizedTemplateName ? (profile.templates || []).find((template: any) =>
     normalizeCreatorTemplateType(template.type) === "initial" && (tokenize(template.name, 2).join(" ") === normalizedTemplateName || tokenize(template.title, 2).join(" ") === normalizedTemplateName),
   ) : null
-  const selectedTemplate = operationalTemplateId
-    ? (profile.templates || []).find((template: any) => String(template._id) === operationalTemplateId && normalizeCreatorTemplateType(template.type) === "initial")
-    : null
+  const selectedTemplate = pendingTask?.brandSendTemplateId
+    ? resolvePinnedBrandSendTemplate(profile.templates || [], pendingTask.brandSendTemplateId, pendingTask.brandSendTemplateUpdatedAt)
+    : operationalTemplateId
+      ? resolvePinnedBrandSendTemplate(profile.templates || [], operationalTemplateId)
+      : null
   const manualSubject = String(plan.pitchSubject || pendingTask?.brandSendManualSubject || "").replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim().slice(0, 150)
   const manualBody = String(plan.pitchBody || pendingTask?.brandSendManualBody || "").trim().slice(0, 2400)
   const hasManualCopy = Boolean(manualSubject || manualBody)
@@ -3083,7 +3110,8 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
       ? { selected: selectedTemplate, ambiguous: [] as any[], requestedNotFound: false }
       : chooseInitialBrandTemplate(profile.templates || [], goal, templateName, false)
   const explicitTemplateMissing = Boolean(normalizedTemplateName && !explicitTemplate && !selectedTemplate && templateChoice.requestedNotFound && !hasManualCopy && (!customWritingRequested || Boolean(String(plan.templateName || "").trim())))
-  const template = customWritingRequested && !completeManualCopy ? null : (explicitTemplate || selectedTemplate)
+  const pendingSavedTemplate = pendingTask?.brandSendTemplateId ? selectedTemplate : null
+  const template = pendingSavedTemplate || (customWritingRequested && !completeManualCopy ? null : (explicitTemplate || selectedTemplate))
   const writerTemplate = customWritingRequested && !freshCopyRequested ? (explicitTemplate || selectedTemplate) : null
   // A matching/only saved template is a suggestion, not consent to use it.
   // Initial outreach can change the creator's voice and claims, so ask for an
@@ -3101,7 +3129,8 @@ async function executeBrandEmailSendWorkflow({ user, prompt, conversation, setti
     brandSendResultLimit: resultLimit,
     brandSendGoal: goal,
     brandSendTemplateName: templateName,
-    brandSendTemplateId: template?._id || selectedTemplate?._id || null,
+    brandSendTemplateId: template?._id || selectedTemplate?._id || pendingTask?.brandSendTemplateId || null,
+    brandSendTemplateUpdatedAt: template?.updatedAt || selectedTemplate?.updatedAt || pendingTask?.brandSendTemplateUpdatedAt || null,
     brandSendWritingMode: completeManualCopy ? "manual" : template ? "saved_template" : customWritingRequested ? "ai_personalized" : "unspecified",
     brandSendAllContacts: allContactsRequested,
     brandSendManualSubject: manualSubject,
@@ -3520,6 +3549,7 @@ export async function decideCreatorUsernameChange({ userId, conversationId, acti
     const title = templateType === "initial" ? String(action.templateTitle || "").trim().slice(0, 180) : ""
     const body = safeTemplateHtml(action.templateBody)
     if (!name || !body || (templateType === "initial" && !title)) throw new AiTeamError("manager_template_draft_invalid", 400)
+    if (isGenericAiFailureTemplateBody(body)) throw new AiTeamError("manager_template_draft_invalid", 400)
     const availableVariables = Array.from(new Set([
       ...availableCreatorEmailVariableKeys(owner),
       ...creatorEmailVariableKeysInContent([existing?.title || "", existing?.body || ""].join("\n")),
@@ -7811,8 +7841,9 @@ export async function recommendBrandsForCreator({ user, profile, searchTerms: re
   // profile bio/content style lets generic words from those fields outrank
   // the request (and can make unrelated records look like category matches).
   // Profile signals are used only when the user supplied no criteria.
-  const profileSearchTerms = explicitSearchTerms.length ? [] : [creatorProfile.niche, creatorProfile.contentStyle, creatorProfile.bio]
-    .filter(Boolean).map((value) => String(value).slice(0, 600))
+  const profileSearchTerms = explicitSearchTerms.length ? [] : creatorProfile.niche
+    ? [String(creatorProfile.niche).slice(0, 600)]
+    : [creatorProfile.contentStyle, creatorProfile.bio].filter(Boolean).map((value) => String(value).slice(0, 600))
   const searchTerms = [...new Set([...profileSearchTerms, ...explicitSearchTerms])].slice(0, 8)
   const categories = [...new Set(brandCategories.map((value) => String(value || "").trim()).filter(Boolean))].slice(0, 8)
   const byId = new Map<string, any>()
@@ -8485,6 +8516,7 @@ async function executeCreatorTemplateRequest({
 
   draft.title = normalizeEmailPlaceholderSyntax(draft.title, supportedPlaceholderKeys)
   draft.body = normalizeEmailPlaceholderSyntax(draft.body, supportedPlaceholderKeys)
+  if (isGenericAiFailureTemplateBody(draft.body)) throw new AiTeamError("manager_template_draft_invalid", 502)
   if (findInvalidEmailPlaceholders(draft.title, supportedPlaceholderKeys).length || findInvalidEmailPlaceholders(draft.body, supportedPlaceholderKeys).length) {
     throw new AiTeamError("manager_template_placeholder_invalid", 502)
   }

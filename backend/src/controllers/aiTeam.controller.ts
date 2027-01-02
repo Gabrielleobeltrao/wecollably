@@ -21,7 +21,7 @@ import { EmailDraft } from "../models/emailDraft.js"
 import { Brand } from "../models/brand.js"
 import { AI_AGENT_MODEL_CONFIG, AI_MANAGER_HANDOFF_AGENT_IDS, AI_TEAM_AGENT_TAGS, AI_TEAM_AGENTS, AI_TEAM_AUTOMATION_TAGS, AI_TEAM_AUTOMATIONS, AI_TEAM_COLLAB_IDENTITIES, AI_TEAM_DEPARTMENTS, AI_TEAM_TOOL_TAGS, AI_TEAM_TOOLS, canonicalAiAgentId, getAiAgentInputContract, getAiAgentModelConfig, getAiTeamCollabIdentity } from "../services/aiTeamCatalog.js"
 import { AiTeamError, decideCreatorUsernameChange, decideCreatorWorkflowSettingsAction, ensureMaxInboxAutoIndexSettings, evaluateManagerResponsesAnswer, executeCreatorManagerRequest, getAiTeamSettings, getAiTeamUser, getInboxEmbeddingMetrics, isActiveMaxInboxPlan, isActiveMaxCreatorPlan, isCreatorWorkspaceAccount, summarizeManagerConversation, runMaxInboxAutoIndexBatch, classifyAndOrganizeInbox, sanitizeManagerEmailHtml, isNewBrandCategoryLookup, managerRequestLanguage } from "../services/aiTeamManager.js"
-import { sanitizeAiHubException } from "../services/aiTeamResponsesHub.js"
+import { appendHubDeliverables, sanitizeAiHubException } from "../services/aiTeamResponsesHub.js"
 import { aiTeamWorkflowMemory, buildAiTeamTaskCheckpoint, isAiTeamWorkflowCancellation, mergeAiTeamTaskOperationalState, transitionAiTeamWorkflow } from "../services/aiTeamWorkflowState.js"
 import { classifyAiTeamDomainOutcome } from "../services/aiTeamAgentLoop.js"
 import { buildAiTeamRegisteredChecklist, resolveAiTeamRegisteredOutcome } from "../services/aiTeamWorkflowEngine.js"
@@ -1856,6 +1856,12 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
       const details = sanitizeAiHubException(error)
       recordAiTeamExecutionTrace(execution, { component: "evaluator", stage: "deliverable_review", status: "failed", error: { component: "evaluator", stage: "deliverable_review", ...details } })
       console.warn("[ai-team] Hub response evaluation unavailable", String(error?.code || error?.message || "evaluator_failed").slice(0, 100))
+    }
+    if (meta.kind === "creator_pitch_draft") {
+      result.text = appendHubDeliverables(String(result.text || ""), [
+        ...(typeof meta.subject === "string" && meta.subject.trim() ? [{ label: "Subject", content: meta.subject.trim() }] : []),
+        ...(typeof meta.body === "string" && meta.body.trim() ? [{ label: "Pitch", content: meta.body.trim() }] : []),
+      ])
     }
   }
   // A plain-text cancellation must also revoke the matching live action; a

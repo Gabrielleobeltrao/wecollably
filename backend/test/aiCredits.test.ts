@@ -134,6 +134,13 @@ test("credit reservations are concurrency-safe and reconciliation is idempotent"
     assert.equal(smallCosts[0]?.used, 448.5013)
     assert.equal(smallCosts[1]?.used, 448.5026)
 
+    const subMicro = await reserveAiCredits({ userId: String(userId), estimatedCostUsd: 0.0000002, eventKey: "voyage-sub-micro-query", category: "embedding", provider: "voyage", model: "voyage-4-lite" })
+    assert.equal(events.get(subMicro.reservationId)?.reservedMicroUsd, 1)
+    assert.equal(subMicro.status.reserved, 0.0001)
+    const subMicroSettled = await reconcileAiCreditReservation({ reservationId: subMicro.reservationId, actualCostUsd: 0 })
+    assert.equal(subMicroSettled?.reserved, 0)
+    assert.equal(events.get(subMicro.reservationId)?.actualCostMicroUsd, 0)
+
     // The UI may show a rounded 0, but a positive fractional balance remains
     // authorized for calls whose worst-case reservation fits that balance.
     user.aiCreditsUsage.used = 449.6

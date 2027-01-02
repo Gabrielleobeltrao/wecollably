@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test, { afterEach, beforeEach } from "node:test"
-import { BRAND_PITCH_BATCH_WRITER_INSTRUCTIONS, BRAND_PITCH_MAX_BODY_CHARS, buildSemanticBrandSearchTerms, createResponsesHubTurn, isExactPendingGeneratedBioApproval, isExactPreviouslyGeneratedProfileValue, mergeRegisteredCapabilityReceipts, normalizeResponsesHubRouteOutput, recommendBrandsForCreator, reconcileHubCapabilityReceipts } from "../src/services/aiTeamManager.js"
+import { BRAND_PITCH_BATCH_WRITER_INSTRUCTIONS, BRAND_PITCH_MAX_BODY_CHARS, buildSemanticBrandSearchTerms, createResponsesHubTurn, isExactPendingGeneratedBioApproval, isExactPreviouslyGeneratedProfileValue, isGenericAiFailureTemplateBody, mergeRegisteredCapabilityReceipts, normalizeResponsesHubRouteOutput, recommendBrandsForCreator, reconcileHubCapabilityReceipts, resolvePinnedBrandSendTemplate } from "../src/services/aiTeamManager.js"
 
 const originalApiKey = process.env.OPENAI_API_KEY
 beforeEach(() => { process.env.OPENAI_API_KEY = "test-key" })
@@ -148,6 +148,31 @@ test("explicit recommendation criteria are not diluted by generic profile text",
   })
   assert.equal(searchCalls.length, 1)
   assert.deepEqual(searchCalls[0].searchTerms, ["tecnologia"])
+})
+
+test("profile-led recommendations prioritize a known niche over generic bio and style text", async () => {
+  const calls: any[] = []
+  await recommendBrandsForCreator({
+    user: { _id: "creator-technology" },
+    profile: { niche: "Technology", bio: "I love sharing fun lifestyle stories and creative ideas", contentStyle: "warm, casual, and engaging" },
+    excludePreviouslyContacted: false, limit: 5, execution: { steps: [] },
+  }, { findBrands: async (input) => { calls.push(input); return [] }, getBrandIntelligenceRows: async () => [] })
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].searchTerms, ["Technology"])
+})
+
+test("generic operational failure responses cannot be saved as template content", () => {
+  assert.equal(isGenericAiFailureTemplateBody("<p>Não consegui preparar um corpo de e-mail seguro para salvar. Diga o que quer escrever e tento novamente.</p>"), true)
+  assert.equal(isGenericAiFailureTemplateBody("I couldn't complete that request right now. Please try again shortly."), true)
+  assert.equal(isGenericAiFailureTemplateBody("<p>Olá {{firstName}}, podemos conversar sobre uma parceria?</p>"), false)
+})
+
+test("a prepared send reuses the exact selected template ID and rejects changed versions", () => {
+  const updatedAt = new Date("2027-01-01T12:00:00.000Z")
+  const selected = { _id: "template-2", type: "initial", name: "Creator's template", updatedAt, body: "Hello {{companyName}}" }
+  assert.equal(resolvePinnedBrandSendTemplate([selected, { ...selected, _id: "template-3", name: "Other" }], "template-2", updatedAt), selected)
+  assert.throws(() => resolvePinnedBrandSendTemplate([{ ...selected, updatedAt: new Date(updatedAt.getTime() + 1) }], "template-2", updatedAt), /manager_template_changed/)
+  assert.throws(() => resolvePinnedBrandSendTemplate([], "template-2", updatedAt), /manager_template_changed/)
 })
 
 test("a later failed capability preserves the earlier successful receipt as partial execution", () => {

@@ -1,5 +1,12 @@
 # Progresso e checkpoints
 
+## Auditoria e correções da Demo User (2027-01-01)
+
+- Separação pelo SHA: recibos de templates e placeholder incompatível ocorreram em SHAs históricos; no `b362082`, a falha de budget antes do provider e a reserva Voyage `invalid_ai_credit_reservation` foram atuais. O log do envio posterior não comprova seleção formal do template, embora o Hub tenha informado seu nome.
+- O Hub agora faz uma compactação mínima adicional preservando pedido atual, scope e estado operacional quando o contexto normal ainda impede a primeira chamada. O teto de turno não aumentou. Reserva de custo positivo abaixo de US$0,0000005 usa o mínimo de 1 micro-USD e liquida pelo custo medido; a busca expõe o motivo de falha da geração do embedding.
+- Recomendações sem critério explícito priorizam o nicho conhecido antes de bio/estilo genéricos. O Hub inclui subject e pitch validados na resposta mesmo quando o avaliador retorna somente uma narração. Envios fixam template por ID e `updatedAt`; alterações posteriores são conflito explícito. Templates rejeitam respostas genéricas conhecidas de falha tanto ao preparar quanto na confirmação. O registry compartilhado de placeholders permanece a validação final.
+- Regressões adicionadas aos grupos `pitch-templates` e `brands-batch`; Node 22.17.1. Validação final: backend **318/318**, grupos AI Evaluation diretamente afetados **100/100**, AI Evaluation completa **173/173**, builds backend/frontend e `git diff --check` passaram. Nenhuma chamada paga, alteração de produção, commit, merge ou deploy.
+
 ## Avaliação de mensagens e cota de email Admin (2027-01-01)
 
 - O endpoint de avaliação recebia `outcome` vazio porque o frontend enviava JSON sem `Content-Type: application/json`; o parser Express não decodificava o corpo e a rota devolvia 400 (`ai_execution_feedback_invalid`). O helper agora envia o cabeçalho correto.

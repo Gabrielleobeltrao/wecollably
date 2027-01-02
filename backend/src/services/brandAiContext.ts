@@ -716,8 +716,12 @@ export async function searchBrandKnowledge(query: string, limit = 80, userId?: s
   const indexName = getVoyageBrandVectorIndexName()
   const indexStatus = await inspectAtlasVectorIndex({ collection: Brand.collection, indexName, vectorPath: "aiContext.embedding", expectedDimensions: getVoyageExpectedEmbeddingDimensions() })
   if (!indexStatus.ready) return { scores: {}, semantic: false, reason: indexStatus.reason }
-  const embedding = await createVoyageEmbedding(cleanQuery, "query", { userId, operation: "brand_directory_search", ...traceContext })
-  if (!embedding) return { scores: {}, semantic: false, reason: "query_embedding_unavailable" }
+  let embeddingFailureReason = "query_embedding_unavailable"
+  const embedding = await createVoyageEmbedding(cleanQuery, "query", {
+    userId, operation: "brand_directory_search", ...traceContext,
+    onFailure: (reason) => { embeddingFailureReason = String(reason || embeddingFailureReason).slice(0, 100) },
+  })
+  if (!embedding) return { scores: {}, semantic: false, reason: embeddingFailureReason }
   if (embedding.dimensions !== indexStatus.dimensions) return { scores: {}, semantic: false, reason: "atlas_vector_dimensions_mismatch" }
   const compatibleEmbeddingExists = await hasCompatibleVoyageEmbeddings({
     collection: Brand.collection,

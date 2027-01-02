@@ -920,14 +920,8 @@ export default function AdmUsers() {
                             <UsageRow label="Add-on emails used this period" value={detail.user.emailQuota?.addonUsedThisPeriod ?? 0} />
                             {detail.user.aiCredits && (
                               <UsageRow
-                                label="AI usage credits / limit"
+                                label="AI credits used this period"
                                 value={`${detail.user.aiCredits.used} / ${detail.user.aiCredits.limit}`}
-                              />
-                            )}
-                            {detail.user.aiCredits && (
-                              <UsageRow
-                                label="AI credits remaining"
-                                value={detail.user.aiCredits.remaining ?? 0}
                               />
                             )}
                             {detail.user.aiCredits?.resetAt && (
