@@ -5,13 +5,14 @@ import UpgradePlan from "../components/UpgradePlan"
 import EmailQuotaAddonCard from "../components/EmailQuotaAddonCard"
 import { BrandWordmark } from "../components/BrandIdentity"
 import { authClient } from "../lib/authClient"
-import { apiFetch, fetchCurrentUser, getUserPushSettings, saveUserPushSubscription, getUserNotificationPopupStatus, recordSystemPopupEvent, listConversations, listInboxCategories, toPublicUrl, hasFollowups, hasAiWriting, type ConversationListItem, type InboxCategory, type PlanName, type PlanFeatures, type SystemPopupAction, type UserPushSettings } from "../lib/api"
+import { apiFetch, fetchCurrentUser, getUserPushSettings, saveUserPushSubscription, getUserNotificationPopupStatus, recordSystemPopupEvent, listConversations, listInboxCategories, getCreatorPlannerSummary, toPublicUrl, hasFollowups, hasAiWriting, type ConversationListItem, type InboxCategory, type PlanName, type PlanFeatures, type CreatorPlannerSummary, type SystemPopupAction, type UserPushSettings } from "../lib/api"
 import BrandPreview from "../components/BrandPreview"
 import BrandPopup from "../components/BrandPopup"
 import SuggestBrandModal from "../components/SuggestBrandModal"
 import Portal from "../components/Portal"
 import { usePwaInstall } from "../components/PwaInstallProvider"
 import HomeCollabMessage from "../components/HomeCollabMessage"
+import CreatorPlannerHomeSummary from "../components/CreatorPlannerHomeSummary"
 
 import type { Brand as ApiBrand } from "../lib/api"
 import { recommendFeaturedBrand } from "../lib/brand-reco"
@@ -149,7 +150,18 @@ export default function Home() {
   const [inboxCategories, setInboxCategories] = useState<InboxCategory[]>([])
   const [totalUnread, setTotalUnread] = useState(0)
   const [convLoading, setConvLoading] = useState(true)
+  const [plannerSummary, setPlannerSummary] = useState<CreatorPlannerSummary | null>(null)
   const categoriesById = useMemo(() => new Map(inboxCategories.map(category => [category.id, category])), [inboxCategories])
+
+  useEffect(() => {
+    if (!user?.planFeatures?.creatorPlanner) {
+      setPlannerSummary(null)
+      return
+    }
+    let active = true
+    void getCreatorPlannerSummary().then((summary) => { if (active) setPlannerSummary(summary) }).catch(() => { if (active) setPlannerSummary(null) })
+    return () => { active = false }
+  }, [user?.id, user?.planFeatures?.creatorPlanner])
 
   useEffect(() => {
     const requested = new URLSearchParams(location.search).get("checkoutPlan")
@@ -484,6 +496,8 @@ export default function Home() {
     return new Date(iso).toLocaleDateString()
   }
 
+
+
   return (
     <div className="flex flex-col gap-6 my-10 px-4 lg:px-10">
       {/* POPUP global */}
@@ -544,6 +558,8 @@ export default function Home() {
           previewDemo={import.meta.env.DEV && user.email?.toLowerCase() === "demo@wecollably.com"}
         />}
       </div>
+
+      {plannerSummary && user?.planFeatures?.creatorPlanner && <CreatorPlannerHomeSummary summary={plannerSummary} />}
 
       {/* ===== Quotas — logo abaixo da saudação: é o "como estou hoje"
             que enquadra tudo que vem depois.

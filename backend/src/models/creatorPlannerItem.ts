@@ -9,6 +9,7 @@ const checklistSchema = new Schema({
 
 const itemSchema = new Schema({
   userId: { type: Schema.Types.ObjectId, ref: "User", required: true },
+  demoSeedKey: { type: String, default: null, select: false },
   type: { type: String, enum: ["task", "collaboration", "pr", "content", "payment", "event"], required: true },
   title: { type: String, required: true, trim: true, maxlength: 160 },
   notes: { type: String, default: "", maxlength: 5000 },

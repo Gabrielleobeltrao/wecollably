@@ -1,5 +1,11 @@
 # Progresso e checkpoints
 
+## Creator Planner Home, criação e dados de demonstração (2027-01-02)
+
+- Home agora lê o resumo Planner pelo endpoint existente, exibe quatro indicadores responsivos somente com entitlement `creatorPlanner` e direciona aos filtros correspondentes. O Planner não duplica os indicadores; o novo seletor abre cada formulário e abas de tipo abrem diretamente o formulário específico. Marcas/conversas carregam em segundo plano e campos mantêm dimensões estáveis.
+- Seed `seed:planner-demo` tem **14 itens fictícios marcados** exclusivamente para `demo@wecollably.com` em `wecollably_dev`. Exige `NODE_ENV=development`, aceita `--dry-run`, `--apply`, `--remove`, mantém documentos marcados já existentes e remove apenas os próprios registros.
+- Validação direcionada: Suíte backend **324/324**, builds backend/frontend e Playwright Planner/Home **16/16** em Chromium/WebKit passaram; E2E cobre desktop/mobile, filtros, seletor e estabilidade de dimensão. Uma reexecução posterior de dry-run não reconectou ao MongoDB Atlas por bloqueio de rede/IP; o banco de desenvolvimento já havia confirmado os 14 registros e a idempotência com zero itens novos. Sem merge ou deploy.
+
 ## Creator Planner V1 (2027-01-02)
 
 - Finalizados os pontos da revisão: PATCH usa somente campos editáveis; valores monetários são exibidos em unidades normais e convertidos em centavos no client API; navegação semanal, filtros de calendário e horários locais/UTC foram corrigidos; listagem busca todas as páginas; vínculo abre a conversa correspondente; formulários incluem os campos documentados.
