@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { useNavigate, useSearchParams } from "react-router-dom"
+import { useSearchParams } from "react-router-dom"
 import Portal from "../components/Portal"
 import BrandLoadingLogo from "../components/BrandLoadingLogo"
 import { Archive, RotateCcw, Send, Eye, AlertCircle, Clock, Repeat, ArrowLeft, Search as SearchIcon, Inbox as InboxIcon, Paperclip, Type, X, FileText, Trash2, ChevronDown, RefreshCw, Rows3, Rows4, Filter as FilterIcon, Download as DownloadIcon, Forward as ForwardIcon, Menu, Tag, Plus, Folder, CalendarDays, Gift, Briefcase, Pencil } from "lucide-react"
@@ -42,6 +42,7 @@ import {
   type EmailDraft,
 } from "../lib/api"
 import { gradientFromString, initialOf } from "../lib/brandAvatar"
+import { requestOpenBrandDraft } from "../components/BrandDraftComposerEvents"
 
 type Tab = "open" | "archived" | "trash"
 type MailboxFilterKey = "all" | "awaiting_you" | "awaiting_brand" | "followup"
@@ -817,7 +818,6 @@ function writeInboxCache(key: string, value: unknown) {
 }
 
 export default function Inbox() {
-  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const initialConv = searchParams.get("conv")
   const firstPitchSent = searchParams.get("firstPitch") === "sent"
@@ -2108,7 +2108,7 @@ export default function Inbox() {
               const bodyPreview = (draft.html || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/gi, " ").replace(/\s+/g, " ").trim()
               const preview = bodyPreview || draft.recipientText || "No message content"
               return <div key={draft.id} className="group flex items-center gap-2 border-b border-[#f0f2f6] px-3 py-3 hover:bg-[#fafbfc]">
-                <button type="button" onClick={() => draft.kind === "brand" ? navigate(`/brands?draftId=${encodeURIComponent(draft.id)}`) : openCompose(draft)} className="min-w-0 flex-1 text-left">
+                <button type="button" onClick={() => draft.kind === "brand" ? requestOpenBrandDraft(draft.id) : openCompose(draft)} className="min-w-0 flex-1 text-left">
                   <div className="flex items-center gap-2">
                     <span className="truncate text-xs font-semibold text-[#2f2b54]">{draft.kind === "brand" ? draft.brandName || "Brand outreach" : draft.recipients.join(", ") || draft.recipientText || "No recipient"}</span>
                     <span className="ml-auto shrink-0 text-[10px] text-[#98a2b3]">{formatRelative(draft.updatedAt)}</span>

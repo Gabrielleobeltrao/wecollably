@@ -2,14 +2,15 @@ import { expect, test, type Page } from "@playwright/test"
 
 type FixtureDraft = { id: string; kind: "brand"; brandId: string; brandName: string; recipients: string[]; recipientText: string; subject: string; html: string; attachments: []; updatedAt: string }
 
-function fixtureDraft(id: string, subject: string, html: string): FixtureDraft {
-  return { id, kind: "brand", brandId: "brand-1", brandName: "LG", recipients: [], recipientText: "", subject, html, attachments: [], updatedAt: new Date().toISOString() }
+function fixtureDraft(id: string, subject: string, html: string, recipients: string[] = []): FixtureDraft {
+  return { id, kind: "brand", brandId: "brand-1", brandName: "LG", recipients, recipientText: "", subject, html, attachments: [], updatedAt: new Date().toISOString() }
 }
 
 async function installDraftApi(page: Page) {
   const drafts = new Map<string, FixtureDraft>([
-    ["ai-draft-1", fixtureDraft("ai-draft-1", "AI pitch subject", "<p>Hello LG team</p><p>AI generated draft.</p>")],
+    ["ai-draft-1", fixtureDraft("ai-draft-1", "AI pitch subject", "<p>Hello LG team</p><p>AI generated draft.</p>", ["PARTNERS@lg.test"])],
     ["manual-draft-1", fixtureDraft("manual-draft-1", "Manual subject", "<p>Hello LG team</p><p>Manual draft.</p>")],
+    ["inbox-draft-1", fixtureDraft("inbox-draft-1", "Inbox subject", "<p>Draft opened from Inbox.</p>", ["press@lg.test"])],
     ["legacy-draft-1", fixtureDraft("legacy-draft-1", "Legacy subject", "Hello LG team\n\nLegacy plain-text draft.")],
   ])
   await page.route("http://127.0.0.1:8181/**", async (route) => {
@@ -63,6 +64,8 @@ test("Hub chat draft opens, edits, saves, and reopens in the composer without a 
   await page.getByRole("button", { name: /Review email and finish setup/ }).click()
   const editor = page.locator('[contenteditable="true"]').first()
   await expect(editor).toContainText("AI generated draft.")
+  await expect(page.locator('[data-tour="contact-recipients"] button').first()).toHaveAttribute("aria-pressed", "true")
+  await expect(page.locator('[data-tour="contact-send"]')).toHaveText("Send to 1 recipient")
   await editor.fill("Edited draft body from the composer.")
   await page.getByRole("button", { name: /Save draft/ }).click()
   await expect(page.getByRole("button", { name: /Draft saved/ })).toBeVisible()
@@ -86,8 +89,16 @@ test("opening a second brand draft after closing the first keeps the editor sche
   expect(pageErrors).toEqual([])
 })
 
+test("Inbox draft opens in a composer overlay without changing the current page", async ({ page }) => {
+  const currentUrl = page.url()
+  await page.getByRole("button", { name: "Open Inbox draft on this page" }).click()
+  await expect(page.locator('[contenteditable="true"]').first()).toContainText("Draft opened from Inbox.")
+  await expect(page.locator('[data-tour="contact-recipients"] button').nth(1)).toHaveAttribute("aria-pressed", "true")
+  expect(page.url()).toBe(currentUrl)
+})
+
 test("send button label stays singular and readable while recipients are selected and deselected", async ({ page }) => {
-  await page.getByRole("button", { name: /Review email and finish setup/ }).click()
+  await page.getByRole("button", { name: "Open from Brands page (shared loader)" }).click()
 
   const recipientButtons = page.locator('[data-tour="contact-recipients"] button')
   const sendButton = page.locator('[data-tour="contact-send"]')

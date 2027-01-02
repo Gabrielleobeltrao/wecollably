@@ -1,10 +1,17 @@
 # Progresso e checkpoints
 
+## Abertura global e destinatários preselecionados em drafts (2027-01-02)
+
+- Drafts do Hub salvam apenas endereços que o creator mencionou explicitamente para aquele pitch e que ainda são contatos elegíveis da marca. Nenhum contato é adivinhado; envio ainda exige revisão e confirmação. Drafts recuperados do Inbox/Hub restauram destinatários salvos com comparação sem distinção de maiúsculas.
+- O Inbox dispara abertura pelo composer global do Hub. A página atual permanece aberta; a rota `/brands?draftId=...` continua suportada para links antigos.
+- Adicionados testes para normalização/isolamento dos emails elegíveis, persistência em Mongo isolado, destinatários preselecionados na interface e abertura de draft do Inbox sem trocar de página. Backend **323/323**, schemas **41/41** e Playwright **16/16** (Chromium/WebKit) passaram; builds backend/frontend e `git diff --check` passaram.
+- PR #15 contém a implementação; nenhum email foi enviado ou chamada paga executada.
+
 ## Rótulo do botão de envio após alterar destinatários (2027-01-02)
 
 - O print mostrou o texto do botão de envio visualmente sobreposto depois de selecionar e desmarcar endereços. O componente calcula um único rótulo; o texto agora fica isolado em um nó identificado por rótulo, limitado a uma linha, e a transição visual afeta apenas a opacidade.
-- Regressão Playwright cobre seleção e remoção de dois destinatários e valida o rótulo em cada estado. O teste direcionado passou em Chromium e WebKit; build frontend passou. A suíte completa está em validação.
-- Alterações locais ainda não foram publicadas. Nenhuma mensagem foi enviada.
+- Regressão Playwright cobre seleção e remoção de dois destinatários e valida o rótulo em cada estado. Está incluída na suíte de 16 testes que passou em Chromium e WebKit.
+- A correção do botão foi publicada em `85a9738`; nenhuma mensagem foi enviada durante a validação.
 
 ## Drafts de marcas: resolução em lote e composer (2027-01-01)
 
