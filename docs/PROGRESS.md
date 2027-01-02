@@ -1,5 +1,11 @@
 # Progresso e checkpoints
 
+## Rótulo do botão de envio após alterar destinatários (2027-01-02)
+
+- O print mostrou o texto do botão de envio visualmente sobreposto depois de selecionar e desmarcar endereços. O componente calcula um único rótulo; o texto agora fica isolado em um nó identificado por rótulo, limitado a uma linha, e a transição visual afeta apenas a opacidade.
+- Regressão Playwright cobre seleção e remoção de dois destinatários e valida o rótulo em cada estado. O teste direcionado passou em Chromium e WebKit; build frontend passou. A suíte completa está em validação.
+- Alterações locais ainda não foram publicadas. Nenhuma mensagem foi enviada.
+
 ## Drafts de marcas: resolução em lote e composer (2027-01-01)
 
 - O workflow de pitch resolve nomes, IDs e itens de resultado estruturado contra o diretório visível do creator, deduplica por ID e bloqueia a criação antes da persistência quando qualquer marca solicitada estiver ausente ou ambígua. A resposta relata as pendências sem classificar a seleção parcial como sucesso.

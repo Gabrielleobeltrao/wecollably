@@ -27,7 +27,7 @@ function DraftComposerHarness() {
     <button onClick={() => void open("manual-draft-1")}>Open from Brands page (shared loader)</button>
     <button onClick={() => void open("legacy-draft-1")}>Open legacy draft</button>
     <button onClick={() => setLoaded({
-      brand: { _id: "brand-1", name: "LG", description: "Technology brand", tags: ["Technology"], emailList: [{ email: "partners@lg.test" }] } as Brand,
+      brand: { _id: "brand-1", name: "LG", description: "Technology brand", tags: ["Technology"], emailList: [{ email: "partners@lg.test" }, { email: "press@lg.test" }] } as Brand,
       draft: { id: "raw-legacy", kind: "brand", brandId: "brand-1", brandName: "LG", recipients: [], recipientText: "", subject: "Legacy subject", html: "Hello LG team\n\nLegacy plain-text draft.", attachments: [], updatedAt: new Date().toISOString() },
     })}>Open raw legacy draft</button>
     {error && <p role="alert">{error}</p>}

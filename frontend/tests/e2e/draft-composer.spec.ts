@@ -27,7 +27,7 @@ async function installDraftApi(page: Page) {
       return route.fulfill({ json: { draft: saved } })
     }
     if (url.pathname === "/brands/brand-1") {
-      return route.fulfill({ json: { _id: "brand-1", name: "LG", description: "Technology brand", tags: ["Technology"], emailList: [{ email: "partners@lg.test" }] } })
+      return route.fulfill({ json: { _id: "brand-1", name: "LG", description: "Technology brand", tags: ["Technology"], emailList: [{ email: "partners@lg.test" }, { email: "press@lg.test" }] } })
     }
     if (url.pathname === "/brands") {
       return route.fulfill({ json: { data: [{ _id: "brand-1", name: "LG", description: "Technology brand", tags: ["Technology"], emailList: [{ email: "partners@lg.test" }] }], page: 1, limit: 12, total: 1, totalPages: 1 } })
@@ -84,6 +84,31 @@ test("opening a second brand draft after closing the first keeps the editor sche
   await page.getByRole("button", { name: "Open from Brands page (shared loader)" }).click()
   await expect(page.locator('[contenteditable="true"]').first()).toContainText("Manual draft.")
   expect(pageErrors).toEqual([])
+})
+
+test("send button label stays singular and readable while recipients are selected and deselected", async ({ page }) => {
+  await page.getByRole("button", { name: /Review email and finish setup/ }).click()
+
+  const recipientButtons = page.locator('[data-tour="contact-recipients"] button')
+  const sendButton = page.locator('[data-tour="contact-send"]')
+  await expect(recipientButtons).toHaveCount(2)
+  await expect(sendButton).toHaveText("Select a recipient")
+  await expect(sendButton).toBeDisabled()
+
+  await recipientButtons.nth(0).click()
+  await expect(sendButton).toHaveText("Send to 1 recipient")
+  await recipientButtons.nth(1).click()
+  await expect(sendButton).toHaveText("Send to 2 recipients")
+  await recipientButtons.nth(0).click()
+  await expect(sendButton).toHaveText("Send to 1 recipient")
+  await recipientButtons.nth(1).click()
+  await expect(sendButton).toHaveText("Select a recipient")
+  await expect(sendButton).toBeDisabled()
+
+  await recipientButtons.nth(1).click()
+  await expect(sendButton).toHaveText("Send to 1 recipient")
+  await expect(sendButton.locator("span")).toHaveCount(1)
+  await expect(sendButton).toHaveAttribute("aria-label", "Send to 1 recipient")
 })
 
 test("manual brand-page draft opens, edits, saves, and reopens in the same composer", async ({ page }) => {
