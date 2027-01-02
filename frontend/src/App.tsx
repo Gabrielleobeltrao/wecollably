@@ -154,7 +154,6 @@ function CreatorWorkspaceAccessRoute() {
 
   useEffect(() => {
     let active = true
-    setAccess("loading")
     getMyTalentWorkspace()
       .then((workspace) => {
         if (!active) return

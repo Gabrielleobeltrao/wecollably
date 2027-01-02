@@ -1255,7 +1255,9 @@ export default function Inbox() {
       setInboxBootstrapped(true)
     }
     ;(async () => {
-      if (!cached) setLoadingList(true)
+      // Only the first load for a page should replace the list with a loader.
+      // Background activity refreshes keep the current inbox visible.
+      if (!cached && !inboxBootstrapped) setLoadingList(true)
       setListErr(null)
       try {
         const data = await listConversations({

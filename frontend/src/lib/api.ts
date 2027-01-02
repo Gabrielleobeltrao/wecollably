@@ -2,7 +2,8 @@
 export type User = { id: string; name: string; email: string }
 
 export type CreatorPlannerType = "task" | "collaboration" | "pr" | "content" | "payment" | "event"
-export type CreatorPlannerItem = { _id: string; type: CreatorPlannerType; title: string; notes?: string; status: string; dueDate?: string | null; startAt?: string | null; endAt?: string | null; brandId?: string | null; brandName?: string; collaborationId?: string | null; checklist?: Array<{id:string;title:string;dueDate?:string|null;completed:boolean}>; amountMinor?:number|null; currency?:string; [key:string]: any }
+export type CreatorPlannerItem = { _id: string; userId?: string; createdAt?: string; updatedAt?: string; type: CreatorPlannerType; title: string; notes?: string; status: string; dueDate?: string | null; startAt?: string | null; endAt?: string | null; timezone?: string; eventKind?:"personal"|"professional"|""; brandId?: string | null; brandName?: string; conversationId?: string | null; collaborationId?: string | null; checklist?: Array<{id:string;title:string;dueDate?:string|null;completed:boolean}>; priority?:"low"|"normal"|"high"|null; modality?:string; amountMinor?:number|null; currency?:string; product?:string; trackingNumber?:string; trackingUrl?:string; platform?:string; format?:string; publishedUrl?:string; publishedAt?:string|null; receivedAt?:string|null; paidAt?:string|null }
+export type CreatorPlannerInput = Omit<Partial<CreatorPlannerItem>, "_id" | "userId" | "createdAt" | "updatedAt" | "amountMinor"> & { amount?: number | string | null }
 export type CreatorPlannerSummary = { dueSoon:number; activeCollaborations:number; awaitingPr:number; pendingPayments:Record<string,number> }
 async function plannerRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await apiFetch(`${API_ORIGIN}/creator/planner${path}`, { ...init, globalLoading: false, headers: { "Content-Type": "application/json", ...(init.headers || {}) } })
@@ -10,10 +11,31 @@ async function plannerRequest<T>(path: string, init: RequestInit = {}): Promise<
   if (!response.ok) throw new Error(payload.message || payload.error || "Planner request failed")
   return payload as T
 }
-export const listCreatorPlannerItems = () => plannerRequest<{items:CreatorPlannerItem[];total:number}>("/items?limit=100")
+export async function listCreatorPlannerItems(): Promise<{items:CreatorPlannerItem[];total:number}> {
+  const pageSize=100
+  const first=await plannerRequest<{items:CreatorPlannerItem[];total:number}>(`/items?page=1&limit=${pageSize}`)
+  const items=[...first.items]
+  for(let page=2;items.length<first.total;page++){
+    const next=await plannerRequest<{items:CreatorPlannerItem[];total:number}>(`/items?page=${page}&limit=${pageSize}`)
+    if(!next.items.length)break
+    items.push(...next.items)
+  }
+  return {items,total:first.total}
+}
 export const getCreatorPlannerSummary = () => plannerRequest<CreatorPlannerSummary>("/summary")
-export const createCreatorPlannerItem = (item: Partial<CreatorPlannerItem>) => plannerRequest<{item:CreatorPlannerItem}>("/items", { method:"POST", body:JSON.stringify(item) })
-export const updateCreatorPlannerItem = (id:string, patch:Partial<CreatorPlannerItem>) => plannerRequest<{item:CreatorPlannerItem}>(`/items/${id}`, { method:"PATCH", body:JSON.stringify(patch) })
+const PLANNER_EDITABLE_FIELDS = ["type","title","notes","status","dueDate","startAt","endAt","timezone","eventKind","brandId","brandName","conversationId","collaborationId","checklist","priority","modality","currency","product","trackingNumber","trackingUrl","platform","format","publishedUrl","publishedAt","receivedAt","paidAt","amountMinor"] as const
+function plannerPayload(input: CreatorPlannerInput): Record<string, unknown> {
+  const payload:Record<string,unknown>={}
+  const source=input as Record<string,unknown>
+  for(const key of PLANNER_EDITABLE_FIELDS) if(Object.prototype.hasOwnProperty.call(source,key) && source[key]!==undefined) payload[key]=source[key]
+  if(Object.prototype.hasOwnProperty.call(input,"amount")) {
+    const amount=Number(input.amount)
+    payload.amountMinor=Number.isFinite(amount)?Math.round(amount*100):null
+  }
+  return payload
+}
+export const createCreatorPlannerItem = (item: CreatorPlannerInput) => plannerRequest<{item:CreatorPlannerItem}>("/items", { method:"POST", body:JSON.stringify(plannerPayload(item)) })
+export const updateCreatorPlannerItem = (id:string, patch:CreatorPlannerInput) => plannerRequest<{item:CreatorPlannerItem}>(`/items/${id}`, { method:"PATCH", body:JSON.stringify(plannerPayload(patch)) })
 export const deleteCreatorPlannerItem = (id:string) => plannerRequest<{ok:boolean}>(`/items/${id}`, { method:"DELETE" })
 
 /** Tier do plano — bate com PLAN_LIMITS do backend (backend/src/models/user.ts).

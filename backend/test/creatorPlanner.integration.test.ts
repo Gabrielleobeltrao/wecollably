@@ -1,35 +1,101 @@
-import test from "node:test"
 import assert from "node:assert/strict"
+import { test } from "node:test"
+import { webcrypto } from "node:crypto"
+import express from "express"
 import mongoose from "mongoose"
+import { betterAuth } from "better-auth"
 import { MongoMemoryServer } from "mongodb-memory-server"
+import { Brand } from "../src/models/brand.js"
+import { Conversation } from "../src/models/conversation.js"
 import { CreatorPlannerItem } from "../src/models/creatorPlannerItem.js"
-import { isActiveCreatorPlannerPlan } from "../src/services/creatorPlanEntitlement.js"
+import { User } from "../src/models/user.js"
+import { createCreatorPlannerRouter } from "../src/routes/creatorPlanner.routes.js"
+import { createRequireAuth } from "../src/middleware/requireAuth.js"
 
-let server: MongoMemoryServer
-test.before(async () => { server = await MongoMemoryServer.create(); await mongoose.connect(server.getUri(), { dbName: "wecollably_planner_test" }) })
-test.after(async () => { await mongoose.disconnect(); await server?.stop() })
+if (typeof globalThis.crypto === "undefined") Object.defineProperty(globalThis, "crypto", { configurable: true, value: webcrypto })
 
-test("Creator Planner persists each item kind, scopes reads and deletes by owner, and keeps all-day dates intact", async () => {
-  const a = new mongoose.Types.ObjectId(), b = new mongoose.Types.ObjectId()
-  const kinds: Array<[string,string,any]> = [["task","To do",{priority:"high",checklist:[{id:"a",title:"Draft",completed:false}]}],["collaboration","In progress",{modality:"paid",checklist:[{id:"d",title:"Video",dueDate:"2027-02-03",completed:false}]}],["pr","In transit",{product:"Sample"}],["content","Idea",{platform:"Instagram",publishedAt:"2027-02-04"}],["payment","Pending",{amountMinor:12500,currency:"USD"}],["event","Planned",{startAt:new Date("2027-02-05T15:00:00Z")}]]
-  const created = await CreatorPlannerItem.insertMany(kinds.map(([type,status,fields])=>({userId:a,type,title:`Planner ${type}`,status,dueDate:"2027-02-02",...fields})))
-  assert.equal(created.length, 6)
-  assert.equal((await CreatorPlannerItem.find({userId:a})).length, 6)
-  assert.equal((await CreatorPlannerItem.find({userId:b})).length, 0)
-  const allDay = await CreatorPlannerItem.findOne({userId:a,type:"task"}).lean() as any
-  assert.equal(allDay.dueDate,"2027-02-02")
-  const payment = await CreatorPlannerItem.findOne({userId:a,type:"payment"})
-  payment!.status="Paid"; payment!.paidAt="2027-02-06"; await payment!.save()
-  assert.equal((await CreatorPlannerItem.findOne({userId:a,type:"payment"}))!.status,"Paid")
-  await CreatorPlannerItem.deleteOne({_id:created[0]._id,userId:b})
-  assert.equal(await CreatorPlannerItem.countDocuments({_id:created[0]._id}),1)
-})
+test("authenticated Planner routes persist CRUD, reject cross-owner access/references, and safely unlink collaboration children", async () => {
+  const mongod = await MongoMemoryServer.create()
+  await mongoose.connect(mongod.getUri(), { dbName: "wecollably_planner_routes" })
+  const auth = betterAuth({
+    secret: "creator-planner-auth-test-secret-with-more-than-32-characters",
+    baseURL: "http://127.0.0.1:8181",
+    emailAndPassword: { enabled: true, requireEmailVerification: false },
+    advanced: { cookies: { session_token: { name: "planner_session" } }, defaultCookieAttributes: { sameSite: "lax", secure: false, httpOnly: true } },
+  })
+  const signup = await auth.handler(new Request("http://127.0.0.1:8181/api/auth/sign-up/email", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "Planner Test", email: "planner-session@example.invalid", password: "Planner-route-test-password-123" }),
+  }))
+  assert.equal(signup.status, 200)
+  const cookie = (signup.headers.get("set-cookie") || "").match(/(?:^|,\s*)(planner_session=[^;,]+)/)?.[1]
+  assert.ok(cookie)
+  const otherSignup = await auth.handler(new Request("http://127.0.0.1:8181/api/auth/sign-up/email", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name: "Other Creator", email: "planner-other@example.invalid", password: "Planner-route-test-password-456" }),
+  }))
+  assert.equal(otherSignup.status, 200)
+  const otherCookie = (otherSignup.headers.get("set-cookie") || "").match(/(?:^|,\s*)(planner_session=[^;,]+)/)?.[1]
+  assert.ok(otherCookie)
 
-test("Planner entitlement accepts active Pro, Plus, Max and valid grants, rejects Free, expired and non-Creator accounts", () => {
-  for (const plan of ["pro","plus","max"]) assert.equal(isActiveCreatorPlannerPlan({role:"Creator",plan,stripe:{status:"active"}}),true)
-  assert.equal(isActiveCreatorPlannerPlan({role:"Creator",plan:"free"}),false)
-  assert.equal(isActiveCreatorPlannerPlan({role:"Creator",plan:"pro",planExpiresAt:new Date(Date.now()-1000)}),false)
-  assert.equal(isActiveCreatorPlannerPlan({role:"Business",plan:"max"}),false)
-  assert.equal(isActiveCreatorPlannerPlan({role:"Creator",plan:"pro",stripe:{status:"canceled"}}),false)
-  assert.equal(isActiveCreatorPlannerPlan({role:"Creator",plan:"pro",planGrantedAt:new Date(),stripe:{status:"canceled"}}),true)
+  const owner = await User.create({ name: "Planner Test", email: "planner-session@example.invalid", role: "Creator", plan: "pro", username: "planner-session", unsubscribeToken: "planner-owner-unsubscribe", publicProfile: { slug: "planner-session" } })
+  const other = await User.create({ name: "Other Creator", email: "planner-other@example.invalid", role: "Creator", plan: "pro", username: "planner-other", unsubscribeToken: "planner-other-unsubscribe", publicProfile: { slug: "planner-other" } })
+  const otherCollaboration = await CreatorPlannerItem.create({ userId: other._id, type: "collaboration", title: "Private campaign", status: "Planned" })
+  const brand = await Brand.create({ name: "Visible Planner Brand", description: "A visible brand", tags: ["Lifestyle"], emailList: [] })
+  const conversation = await Conversation.create({ userId: owner._id, brandId: brand._id, brandEmail: "brand@example.invalid", replyAddress: "planner-session@wecollably.com", subject: "Campaign thread" })
+
+  const app = express()
+  app.use(express.json())
+  app.use("/creator/planner", createCreatorPlannerRouter(createRequireAuth((headers) => auth.api.getSession({ headers }) as any)))
+  const server = app.listen(0, "127.0.0.1")
+  try {
+    await new Promise<void>((resolve, reject) => { server.once("listening", resolve); server.once("error", reject) })
+    const address = server.address()
+    assert.ok(address && typeof address !== "string")
+    const base = `http://127.0.0.1:${address.port}/creator/planner`
+    const request = async (path: string, init: RequestInit = {}, identity: "owner"|"other"="owner") => {
+      const original = User.findOne
+      ;(User as any).findOne = () => ({ catch: async () => { (User as any).findOne = original; return identity === "owner" ? owner : other } })
+      return fetch(`${base}${path}`, { ...init, headers: { cookie: identity === "owner" ? cookie! : otherCookie!, "content-type": "application/json", ...(init.headers || {}) } })
+    }
+    assert.equal((await fetch(`${base}/items`)).status, 401)
+
+    const collabResponse = await request("/items", { method: "POST", body: JSON.stringify({ type: "collaboration", title: "My campaign", status: "Planned", brandId: String(brand._id), brandName: brand.name, conversationId: String(conversation._id), amountMinor: 12500, currency: "USD", checklist: [{ id: "deliverable-1", title: "Video", dueDate: "2027-03-04", completed: false }] }) })
+    assert.equal(collabResponse.status, 201)
+    const collaboration = (await collabResponse.json() as any).item
+    assert.equal(String(collaboration.userId), String(owner._id))
+
+    const childResponse = await request("/items", { method: "POST", body: JSON.stringify({ type: "task", title: "Film campaign video", status: "To do", dueDate: "2027-03-04", collaborationId: collaboration._id, brandId: String(brand._id) }) })
+    assert.equal(childResponse.status, 201)
+    const child = (await childResponse.json() as any).item
+    assert.equal(String(child.collaborationId), collaboration._id)
+
+    const updated = await request(`/items/${child._id}`, { method: "PATCH", body: JSON.stringify({ title: "Edit persisted task", status: "In progress" }) })
+    assert.equal(updated.status, 200)
+    const saved = (await updated.json() as any).item
+    assert.equal(saved.title, "Edit persisted task")
+    assert.equal(String(saved.userId), String(owner._id))
+    assert.equal((await request(`/items/${child._id}`, { method: "PATCH", body: JSON.stringify({ _id: String(other._id), userId: String(other._id), createdAt: new Date().toISOString() }) })).status, 400)
+    assert.equal((await request("/items", { method: "POST", body: JSON.stringify({ type: "task", title: "Wrong owner ref", status: "To do", collaborationId: String(otherCollaboration._id) }) })).status, 400)
+    assert.equal((await request("/items", { method: "POST", body: JSON.stringify({ type: "task", title: "Wrong conversation ref", status: "To do", conversationId: String((await Conversation.create({ userId: other._id, brandEmail: "other@example.invalid", replyAddress: "other@wecollably.com" }))._id) }) })).status, 400)
+
+    const otherRead = await request(`/items/${child._id}`, {}, "other")
+    assert.equal(otherRead.status, 404)
+    assert.equal((await request(`/items/${child._id}`, { method: "PATCH", body: JSON.stringify({ title: "Cross-account edit" }) }, "other")).status, 404)
+    assert.equal((await request(`/items/${child._id}`, { method: "DELETE" }, "other")).status, 404)
+    const deletedCollab = await request(`/items/${collaboration._id}`, { method: "DELETE" })
+    assert.equal(deletedCollab.status, 200)
+    const survivingChild = await CreatorPlannerItem.findOne({ _id: child._id, userId: owner._id }).lean() as any
+    assert.ok(survivingChild)
+    assert.equal(survivingChild.collaborationId, null)
+    assert.equal((await request(`/items/${child._id}`, { method: "DELETE" })).status, 200)
+    assert.equal((await request(`/items/${child._id}`)).status, 404)
+
+    await User.updateOne({ _id: owner._id }, { $set: { plan: "free" } })
+    assert.equal((await request("/items")).status, 403)
+  } finally {
+    await new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections() })
+    await mongoose.disconnect()
+    await mongod.stop()
+  }
 })

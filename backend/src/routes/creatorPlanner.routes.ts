@@ -7,7 +7,6 @@ import { Conversation } from "../models/conversation.js"
 import { CreatorPlannerItem } from "../models/creatorPlannerItem.js"
 import { isActiveCreatorPlannerPlan } from "../services/creatorPlanEntitlement.js"
 
-const router = Router()
 const STATUSES: Record<string, string[]> = {
   task: ["To do", "In progress", "Done"], collaboration: ["Planned", "In progress", "Awaiting approval", "Completed", "Cancelled"],
   pr: ["Awaiting shipment", "In transit", "Received", "Completed", "Cancelled"],
@@ -15,7 +14,7 @@ const STATUSES: Record<string, string[]> = {
   payment: ["Pending", "Paid", "Cancelled"], event: ["Planned", "Completed", "Cancelled"],
 }
 const TYPES = Object.keys(STATUSES)
-const FIELDS = new Set(["type", "title", "notes", "status", "priority", "brandId", "brandName", "conversationId", "collaborationId", "dueDate", "startAt", "endAt", "timezone", "checklist", "modality", "amountMinor", "currency", "product", "trackingUrl", "platform", "format", "publishedUrl", "publishedAt", "receivedAt", "paidAt"])
+const FIELDS = new Set(["type", "title", "notes", "status", "priority", "brandId", "brandName", "conversationId", "collaborationId", "dueDate", "startAt", "endAt", "timezone", "eventKind", "checklist", "modality", "amountMinor", "currency", "product", "trackingNumber", "trackingUrl", "platform", "format", "publishedUrl", "publishedAt", "receivedAt", "paidAt"])
 const idOf = (req: Request) => String((req as any).user?._id || "")
 function bad(message: string): never { throw Object.assign(new Error(message), { status: 400 }) }
 function validDate(value: any, field: string) {
@@ -32,7 +31,9 @@ function validUrl(value: any, field: string) {
 function normalize(input: any, previous: any = {}) {
   if (!input || typeof input !== "object" || Array.isArray(input)) bad("body_invalid")
   for (const key of Object.keys(input)) if (!FIELDS.has(key)) bad(`field_not_allowed:${key}`)
-  const value = { ...previous, ...input }
+  const value: Record<string, any> = {}
+  for (const field of FIELDS) if (Object.prototype.hasOwnProperty.call(previous, field)) value[field] = previous[field]
+  Object.assign(value, input)
   if (!TYPES.includes(value.type)) bad("type_invalid")
   value.title = String(value.title || "").trim()
   if (!value.title || value.title.length > 160) bad("title_invalid")
@@ -45,6 +46,7 @@ function normalize(input: any, previous: any = {}) {
   if (value.endAt) { const d = new Date(value.endAt); if (!Number.isFinite(d.getTime())) bad("endAt_invalid"); value.endAt = d }
   if (value.startAt && value.endAt && value.endAt < value.startAt) bad("date_interval_invalid")
   if (value.priority && !["low", "normal", "high"].includes(value.priority)) bad("priority_invalid")
+  if (value.eventKind && !["personal", "professional"].includes(value.eventKind)) bad("eventKind_invalid")
   if (value.checklist != null) {
     if (!Array.isArray(value.checklist) || value.checklist.length > 40) bad("checklist_invalid")
     value.checklist = value.checklist.map((row: any) => {
@@ -56,6 +58,7 @@ function normalize(input: any, previous: any = {}) {
   if (value.amountMinor != null && (!Number.isSafeInteger(value.amountMinor) || value.amountMinor <= 0)) bad("amount_invalid")
   if (value.type === "payment" && (value.amountMinor == null || !value.currency)) bad("payment_amount_currency_required")
   if (value.currency && !/^[A-Z]{3}$/.test(value.currency)) bad("currency_invalid")
+  if (value.trackingNumber && String(value.trackingNumber).length > 120) bad("trackingNumber_invalid")
   value.trackingUrl = validUrl(value.trackingUrl, "trackingUrl")
   value.publishedUrl = validUrl(value.publishedUrl, "publishedUrl")
   return value
@@ -77,7 +80,9 @@ async function validateRefs(owner: string, value: any) {
   }
   if (value.type === "collaboration" && value.collaborationId) bad("collaboration_cycle_invalid")
 }
-router.use(requireAuth, guard)
+export function createCreatorPlannerRouter(authMiddleware = requireAuth) {
+const router = Router()
+router.use(authMiddleware, guard)
 router.get("/summary", async (req, res, next) => {
   try {
     const owner = idOf(req), now = new Date(), end = new Date(now); end.setDate(end.getDate() + 7)
@@ -114,4 +119,7 @@ router.delete("/items/:id", async (req, res, next) => {
   try { const owner = idOf(req); const item: any = await CreatorPlannerItem.findOne({ _id: req.params.id, userId: owner }); if (!item) return res.status(404).json({ error: "not_found" }); if (item.type === "collaboration") await CreatorPlannerItem.updateMany({ userId: owner, collaborationId: item._id }, { $set: { collaborationId: null } }); await item.deleteOne(); return res.json({ ok: true }) }
   catch (error) { next(error) }
 })
-export default router
+return router
+}
+
+export default createCreatorPlannerRouter()

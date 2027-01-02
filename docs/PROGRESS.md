@@ -2,10 +2,9 @@
 
 ## Creator Planner V1 (2027-01-02)
 
-- Implementados modelo e CRUD `/creator/planner`, validações/ownership, entitlement Creator Pro/Plus/Max, resumo, rota `/planner`, menu responsivo, calendário mensal/semanal, listas e editor para seis tipos de item. Itens all-day usam `YYYY-MM-DD`; marcas visíveis e threads próprias podem ser vinculadas; exclusão de colaboração desvincula filhos.
-- Validação: testes Planner Mongo isolado **2/2**, suíte backend **325/325**, builds backend/frontend passaram; Playwright Planner Chromium/WebKit **4/4**. Lint direcionado dos arquivos Planner passou; `git diff --check` passou. Lint global do frontend falha em **605 erros e 43 avisos**, em vários arquivos preexistentes fora do Planner.
-- Limitação de validação: os testes novos do backend cobrem persistência/isolamento e entitlement, mas não exercitam as rotas com sessão autenticada real nem todas as validações de referências. Nenhum acesso a produção, IA, email, migração, commit, push ou deploy ocorreu.
-
+- Finalizados os pontos da revisão: PATCH usa somente campos editáveis; valores são exibidos em unidades normais e convertidos em centavos no client API; navegação semanal, filtros de calendário e horários locais/UTC foram corrigidos; listagem busca todas as páginas; vínculo abre a conversa da Inbox; formulários incluem os campos documentados.
+- Teste de integração usa sessão Better Auth e rotas Express reais com MongoMemoryServer, cobrindo CRUD, edição, exclusão, ownership, entitlement, referências e desvinculação de filhos. Validação: suíte backend **324/324**, Playwright Planner Chromium/WebKit **8/8**, builds backend/frontend e `git diff --check` passaram.
+- Build frontend mantém avisos existentes de import dinâmico misto e chunks acima de 500 kB. Sem acesso a produção, IA, email, migração, commit, push, merge ou deploy.
 ## Abertura global e destinatários preselecionados em drafts (2027-01-02)
 
 - Drafts do Hub salvam apenas endereços que o creator mencionou explicitamente para aquele pitch e que ainda são contatos elegíveis da marca. Nenhum contato é adivinhado; envio ainda exige revisão e confirmação. Drafts recuperados do Inbox/Hub restauram destinatários salvos com comparação sem distinção de maiúsculas.
