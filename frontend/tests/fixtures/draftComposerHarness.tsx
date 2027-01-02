@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { StrictMode, useState } from "react"
 import { createRoot } from "react-dom/client"
 import BrandPopup from "../../src/components/BrandPopup"
 import { loadBrandDraftForComposer } from "../../src/lib/brandDraftComposer"
@@ -41,4 +41,4 @@ function DraftComposerHarness() {
   </main>
 }
 
-createRoot(document.getElementById("root")!).render(<DraftComposerHarness />)
+createRoot(document.getElementById("root")!).render(<StrictMode><DraftComposerHarness /></StrictMode>)

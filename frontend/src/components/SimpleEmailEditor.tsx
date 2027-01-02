@@ -5,7 +5,7 @@ import Underline from "@tiptap/extension-underline"
 import Link from "@tiptap/extension-link"
 import TextAlign from "@tiptap/extension-text-align"
 import { TextStyleKit } from "@tiptap/extension-text-style"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import {
   Heading2, Heading3, Bold, Italic, Underline as UnderlineIcon, Strikethrough,
   List, ListOrdered, AlignLeft, AlignCenter, AlignRight, Link as LinkIcon,
@@ -72,23 +72,28 @@ export default function SimpleEmailEditor({ value, onChange, subject, variableGr
   // pra dark-mode, etc. — coisas que o Tiptap não tem toolbar.
   const [mode, setMode] = useState<"visual" | "html">("visual")
   const [previewOpen, setPreviewOpen] = useState(false)
+  // Tiptap treats extension instances as editor configuration. Recreating
+  // configured extensions on every toolbar/content render makes useEditor
+  // repeatedly reconfigure the live schema and can race editor teardown when
+  // a user opens another draft immediately after closing one.
+  const extensions = useMemo(() => [
+    StarterKit,
+    EmailImage,
+    Underline,
+    Link.configure({
+      openOnClick: false,
+      linkOnPaste: true,
+      HTMLAttributes: {
+        rel: "noopener noreferrer nofollow",
+        target: "_blank",
+        style: LINK_INLINE_STYLE,
+      },
+    }),
+    TextAlign.configure({ types: ["heading", "paragraph"] }),
+    TextStyleKit.configure({ backgroundColor: false, fontFamily: false, lineHeight: false }),
+  ], [])
   const editor = useEditor({
-    extensions: [
-      StarterKit,
-      EmailImage,
-      Underline,
-      Link.configure({
-        openOnClick: false,
-        linkOnPaste: true,
-        HTMLAttributes: {
-          rel: "noopener noreferrer nofollow",
-          target: "_blank",
-          style: LINK_INLINE_STYLE,
-        },
-      }),
-      TextAlign.configure({ types: ["heading", "paragraph"] }),
-      TextStyleKit.configure({ backgroundColor: false, fontFamily: false, lineHeight: false }),
-    ],
+    extensions,
     content: value || "<p></p>",
     onUpdate: ({ editor }) => onChange(editor.getHTML()),
     editorProps: {
@@ -105,7 +110,7 @@ export default function SimpleEmailEditor({ value, onChange, subject, variableGr
   const toolbarState = useEditorState({
     editor,
     selector: ({ editor: currentEditor }) => {
-      if (!currentEditor) return null
+      if (!currentEditor || currentEditor.isDestroyed) return null
       const textStyle = currentEditor.getAttributes("textStyle")
       return {
         heading2: currentEditor.isActive("heading", { level: 2 }),
@@ -131,7 +136,7 @@ export default function SimpleEmailEditor({ value, onChange, subject, variableGr
     // Só re-sync content do editor quando o valor externo difere E estamos em
     // modo visual. Em HTML mode, deixa o textarea ser source of truth pra não
     // perder reformatações manuais (espaços, indentação) que o Tiptap remove.
-    if (editor && mode === "visual" && value !== editor.getHTML()) {
+    if (editor && !editor.isDestroyed && mode === "visual" && value !== editor.getHTML()) {
       editor.commands.setContent(value || "")
     }
   }, [value, editor, mode])
@@ -139,7 +144,7 @@ export default function SimpleEmailEditor({ value, onChange, subject, variableGr
   // Ao voltar pro modo visual depois de editar HTML, re-injeta o conteúdo no
   // Tiptap pra parse limpo. Sem isso, o editor mostra o conteúdo antigo.
   function switchToVisual() {
-    if (editor) editor.commands.setContent(value || "")
+    if (editor && !editor.isDestroyed) editor.commands.setContent(value || "")
     setMode("visual")
   }
 
@@ -157,7 +162,7 @@ export default function SimpleEmailEditor({ value, onChange, subject, variableGr
     else editor.chain().focus().extendMarkRange("link").setLink({ href: url }).run()
   }
 
-  if (!editor) return null
+  if (!editor || editor.isDestroyed) return null
 
   return (
     <div className="rounded-2xl border border-[#e6e8ec] bg-white overflow-hidden">

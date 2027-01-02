@@ -34,8 +34,8 @@ jobs:
         run: npm ci --prefix backend
       - name: Install frontend dependencies
         run: npm ci --prefix frontend
-      - name: Install Chromium for composer regressions
-        run: npx --prefix frontend playwright install --with-deps chromium
+      - name: Install Chromium and WebKit for composer regressions
+        run: npx --prefix frontend playwright install --with-deps chromium webkit
       - name: Run complete backend suite
         run: npm --prefix backend test
       - name: Run deterministic AI Evaluation Suite
