@@ -1700,10 +1700,11 @@ function BrandPopupContent({
                   disabled={blocked}
                   onClick={handleSend}
                   data-tour="contact-send"
-                  className="flex flex-1 items-center justify-center gap-2 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-[44px] text-sm font-bold hover:opacity-90 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                  aria-label={label}
+                  className="flex min-w-0 flex-1 items-center justify-center gap-2 bg-gradient-to-br from-[#2f2b54] to-[#6f6aa1] text-white rounded-full h-[44px] text-sm font-bold hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Send size={16} />
-                  {label}
+                  <span key={label} className="min-w-0 truncate whitespace-nowrap leading-none">{label}</span>
                 </button>
                   )
                 })()}
