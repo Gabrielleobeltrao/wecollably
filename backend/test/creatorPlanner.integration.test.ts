@@ -11,6 +11,7 @@ import { CreatorPlannerItem } from "../src/models/creatorPlannerItem.js"
 import { User } from "../src/models/user.js"
 import { createCreatorPlannerRouter } from "../src/routes/creatorPlanner.routes.js"
 import { createRequireAuth } from "../src/middleware/requireAuth.js"
+import { creatorPlannerCompletionStatus, serializeCreatorPlannerPayload } from "../../frontend/src/lib/creatorPlannerContract.ts"
 
 if (typeof globalThis.crypto === "undefined") Object.defineProperty(globalThis, "crypto", { configurable: true, value: webcrypto })
 
@@ -69,6 +70,33 @@ test("authenticated Planner routes persist CRUD, reject cross-owner access/refer
     assert.equal(childResponse.status, 201)
     const child = (await childResponse.json() as any).item
     assert.equal(String(child.collaborationId), collaboration._id)
+
+    const unpricedPayload = serializeCreatorPlannerPayload({ type: "collaboration", title: "Unpriced collaboration", status: "Planned", amount: "" })
+    assert.equal(unpricedPayload.amountMinor, null)
+    const unpriced = await request("/items", { method: "POST", body: JSON.stringify(unpricedPayload) })
+    assert.equal(unpriced.status, 201)
+    assert.equal((await unpriced.json() as any).item.amountMinor, null)
+
+    const emptyPaymentPayload = serializeCreatorPlannerPayload({ type: "payment", title: "Missing amount", status: "Pending", amount: "", currency: "USD" })
+    assert.equal((await request("/items", { method: "POST", body: JSON.stringify(emptyPaymentPayload) })).status, 400)
+    const validPaymentPayload = serializeCreatorPlannerPayload({ type: "payment", title: "Valid payment", status: "Pending", amount: "12.34", currency: "USD" })
+    assert.equal(validPaymentPayload.amountMinor, 1234)
+    assert.equal((await request("/items", { method: "POST", body: JSON.stringify(validPaymentPayload) })).status, 201)
+    const invalidCurrencyPayload = serializeCreatorPlannerPayload({ type: "payment", title: "Invalid currency", status: "Pending", amount: "12.34", currency: "US" })
+    assert.equal((await request("/items", { method: "POST", body: JSON.stringify(invalidCurrencyPayload) })).status, 400)
+
+    const completedStatuses: Array<[string, string]> = [["task", "Done"], ["collaboration", "Completed"], ["pr", "Received"], ["content", "Published"], ["payment", "Paid"], ["event", "Completed"]]
+    for (const [type, completedStatus] of completedStatuses) {
+      const input: Record<string, unknown> = { type, title: `Reopen ${type}`, status: completedStatus }
+      if (type === "payment") Object.assign(input, { amount: "1.00", currency: "USD" })
+      const created = await request("/items", { method: "POST", body: JSON.stringify(serializeCreatorPlannerPayload(input)) })
+      assert.equal(created.status, 201, `${type} completion payload should be accepted`)
+      const item = (await created.json() as any).item
+      const nextStatus = creatorPlannerCompletionStatus(type, completedStatus)
+      const patched = await request(`/items/${item._id}`, { method: "PATCH", body: JSON.stringify(serializeCreatorPlannerPayload({ status: nextStatus })) })
+      assert.equal(patched.status, 200, `${type} reopen status ${nextStatus} should be accepted`)
+      assert.equal((await patched.json() as any).item.status, nextStatus)
+    }
 
     const updated = await request(`/items/${child._id}`, { method: "PATCH", body: JSON.stringify({ title: "Edit persisted task", status: "In progress" }) })
     assert.equal(updated.status, 200)

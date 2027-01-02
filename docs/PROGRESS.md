@@ -2,9 +2,10 @@
 
 ## Creator Planner V1 (2027-01-02)
 
-- Finalizados os pontos da revisão: PATCH usa somente campos editáveis; valores são exibidos em unidades normais e convertidos em centavos no client API; navegação semanal, filtros de calendário e horários locais/UTC foram corrigidos; listagem busca todas as páginas; vínculo abre a conversa da Inbox; formulários incluem os campos documentados.
-- Teste de integração usa sessão Better Auth e rotas Express reais com MongoMemoryServer, cobrindo CRUD, edição, exclusão, ownership, entitlement, referências e desvinculação de filhos. Validação: suíte backend **324/324**, Playwright Planner Chromium/WebKit **8/8**, builds backend/frontend e `git diff --check` passaram.
-- Build frontend mantém avisos existentes de import dinâmico misto e chunks acima de 500 kB. Sem acesso a produção, IA, email, migração, commit, push, merge ou deploy.
+- Finalizados os pontos da revisão: PATCH usa somente campos editáveis; valores monetários são exibidos em unidades normais e convertidos em centavos no client API; navegação semanal, filtros de calendário e horários locais/UTC foram corrigidos; listagem busca todas as páginas; vínculo abre a conversa correspondente; formulários incluem os campos documentados.
+- Validação: suíte backend **324/324**, integração Planner com rotas reais **1/1**, Playwright Planner Chromium/WebKit **8/8**, builds backend/frontend e `git diff --check` passaram. Import dinâmico misto e chunks acima de 500 kB seguem como avisos do build frontend.
+- Nesta correção, sem acesso a produção, IA, email, migração, merge ou deploy.
+
 ## Abertura global e destinatários preselecionados em drafts (2027-01-02)
 
 - Drafts do Hub salvam apenas endereços que o creator mencionou explicitamente para aquele pitch e que ainda são contatos elegíveis da marca. Nenhum contato é adivinhado; envio ainda exige revisão e confirmação. Drafts recuperados do Inbox/Hub restauram destinatários salvos com comparação sem distinção de maiúsculas.

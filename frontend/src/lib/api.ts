@@ -1,4 +1,6 @@
 // ===== Types base =====
+import { serializeCreatorPlannerPayload } from "./creatorPlannerContract"
+
 export type User = { id: string; name: string; email: string }
 
 export type CreatorPlannerType = "task" | "collaboration" | "pr" | "content" | "payment" | "event"
@@ -23,19 +25,8 @@ export async function listCreatorPlannerItems(): Promise<{items:CreatorPlannerIt
   return {items,total:first.total}
 }
 export const getCreatorPlannerSummary = () => plannerRequest<CreatorPlannerSummary>("/summary")
-const PLANNER_EDITABLE_FIELDS = ["type","title","notes","status","dueDate","startAt","endAt","timezone","eventKind","brandId","brandName","conversationId","collaborationId","checklist","priority","modality","currency","product","trackingNumber","trackingUrl","platform","format","publishedUrl","publishedAt","receivedAt","paidAt","amountMinor"] as const
-function plannerPayload(input: CreatorPlannerInput): Record<string, unknown> {
-  const payload:Record<string,unknown>={}
-  const source=input as Record<string,unknown>
-  for(const key of PLANNER_EDITABLE_FIELDS) if(Object.prototype.hasOwnProperty.call(source,key) && source[key]!==undefined) payload[key]=source[key]
-  if(Object.prototype.hasOwnProperty.call(input,"amount")) {
-    const amount=Number(input.amount)
-    payload.amountMinor=Number.isFinite(amount)?Math.round(amount*100):null
-  }
-  return payload
-}
-export const createCreatorPlannerItem = (item: CreatorPlannerInput) => plannerRequest<{item:CreatorPlannerItem}>("/items", { method:"POST", body:JSON.stringify(plannerPayload(item)) })
-export const updateCreatorPlannerItem = (id:string, patch:CreatorPlannerInput) => plannerRequest<{item:CreatorPlannerItem}>(`/items/${id}`, { method:"PATCH", body:JSON.stringify(plannerPayload(patch)) })
+export const createCreatorPlannerItem = (item: CreatorPlannerInput) => plannerRequest<{item:CreatorPlannerItem}>("/items", { method:"POST", body:JSON.stringify(serializeCreatorPlannerPayload(item as Record<string, unknown>)) })
+export const updateCreatorPlannerItem = (id:string, patch:CreatorPlannerInput) => plannerRequest<{item:CreatorPlannerItem}>(`/items/${id}`, { method:"PATCH", body:JSON.stringify(serializeCreatorPlannerPayload(patch as Record<string, unknown>)) })
 export const deleteCreatorPlannerItem = (id:string) => plannerRequest<{ok:boolean}>(`/items/${id}`, { method:"DELETE" })
 
 /** Tier do plano — bate com PLAN_LIMITS do backend (backend/src/models/user.ts).
