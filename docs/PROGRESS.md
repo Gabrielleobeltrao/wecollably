@@ -5,7 +5,7 @@
 - Drafts do Hub salvam apenas endereços que o creator mencionou explicitamente para aquele pitch e que ainda são contatos elegíveis da marca. Nenhum contato é adivinhado; envio ainda exige revisão e confirmação. Drafts recuperados do Inbox/Hub restauram destinatários salvos com comparação sem distinção de maiúsculas.
 - O Inbox dispara abertura pelo composer global do Hub. A página atual permanece aberta; a rota `/brands?draftId=...` continua suportada para links antigos.
 - Adicionados testes para normalização/isolamento dos emails elegíveis, persistência em Mongo isolado, destinatários preselecionados na interface e abertura de draft do Inbox sem trocar de página. Backend **323/323**, schemas **41/41** e Playwright **16/16** (Chromium/WebKit) passaram; builds backend/frontend e `git diff --check` passaram.
-- Alterações locais não publicadas; nenhum email foi enviado ou chamada paga executada.
+- PR #15 contém a implementação; nenhum email foi enviado ou chamada paga executada.
 
 ## Rótulo do botão de envio após alterar destinatários (2027-01-02)
 
