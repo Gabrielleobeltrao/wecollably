@@ -10,13 +10,14 @@ import {
   createCreatorManagerConversation, deleteCreatorManagerConversation,
   decideCreatorManagerAction,
   API_ORIGIN, deleteMyCreatorProfilePhoto, fetchCurrentUser, getBrand, getCreatorManagerConversation, getCreatorManagerSettings,
-  listCreatorManagerConversations, listEmailDrafts, renameCreatorManagerConversation,
+  listCreatorManagerConversations, renameCreatorManagerConversation,
   saveProfile, sendCreatorManagerMessage, submitCreatorManagerExecutionFeedback, transcribeCreatorManagerAudio, updateCreatorManagerSettings, uploadMyCreatorProfilePhoto,
   getCreatorLearningConsent, updateCreatorLearningConsent,
   type AiTeamChatConversation, type AiTeamChatMessage, type AiTeamCollabIdentity, type AiTeamSettings, type Brand as ApiBrand, type EmailDraft, type ReplyAttachment,
   type CreatorLearningConsent,
 } from "../lib/api"
 import { aiAgentAvatar, aiAgentDisplayName, aiAgentFunction, aiAgentType, AI_AGENT_DISPLAY_IDENTITIES, aiCollabRoleLabel } from "../lib/aiAgentDisplay"
+import { loadBrandDraftForComposer } from "../lib/brandDraftComposer"
 import CollabMascot from "./CollabMascot"
 import MarkdownMessageContent from "./MarkdownMessageContent"
 import BrandPopup from "./BrandPopup"
@@ -26,7 +27,7 @@ import { normalizeCreatorProfilePhoto } from "../lib/creatorProfilePhoto"
 import { CREATOR_PROFILE_BANNERS, type CreatorProfileBannerId } from "../lib/creatorProfileThemes"
 import SimpleEmailEditor from "./SimpleEmailEditor"
 
-type ChatMessage = AiTeamChatMessage
+export type ChatMessage = AiTeamChatMessage
 type ManagerBrandSearchResult = { id: string; name: string; description: string; tags: string[]; matchedTerms?: string[]; eligibleContactCount: number; replyRate: number | null; estimatedHumanReplyRate?: number | null; relevanceScore?: number; platformSignals?: string[]; platformEvidenceConfidence?: "high" | "medium" | "limited" }
 type ManagerBrandComposer = { brand: ApiBrand; draft: EmailDraft | null }
 type Conversation = AiTeamChatConversation & { messages: ChatMessage[] }
@@ -1065,28 +1066,8 @@ export default function CreatorManagerChat() {
     setBrandComposerLoadingId(normalizedDraftId)
     setError("")
     try {
-      const { drafts } = await listEmailDrafts()
-      const emailDraft = (Array.isArray(drafts) ? drafts : []).find((item) => String(item?.id || "") === normalizedDraftId && item?.kind === "brand")
-      if (!emailDraft?.brandId) throw new Error("This brand draft is no longer available. Open Email drafts to check its status.")
-      const response: any = await getBrand(String(emailDraft.brandId), { globalLoading: false })
-      const rawBrand = response?.brand && typeof response.brand === "object" ? response.brand : response
-      if (!rawBrand || typeof rawBrand !== "object" || !String(rawBrand._id || "")) throw new Error("The brand for this draft could not be loaded. Your draft is still saved.")
-      const brand: ApiBrand = {
-        ...rawBrand,
-        _id: String(rawBrand._id),
-        name: String(rawBrand.name || emailDraft.brandName || "Brand"),
-        description: String(rawBrand.description || ""),
-        tags: Array.isArray(rawBrand.tags) ? rawBrand.tags.map((tag: unknown) => String(tag)) : [],
-        emailList: Array.isArray(rawBrand.emailList) ? rawBrand.emailList : [],
-      }
-      const safeDraft: EmailDraft = {
-        ...emailDraft,
-        recipients: Array.isArray(emailDraft.recipients) ? emailDraft.recipients.filter((value): value is string => typeof value === "string") : [],
-        attachments: Array.isArray(emailDraft.attachments) ? emailDraft.attachments : [],
-        subject: String(emailDraft.subject || ""),
-        html: String(emailDraft.html || ""),
-      }
-      setBrandComposer({ brand, draft: safeDraft })
+      const loaded = await loadBrandDraftForComposer(normalizedDraftId)
+      setBrandComposer(loaded)
     } catch (cause: any) {
       setError(cause?.message || "Could not open this brand draft.")
     } finally {
@@ -2022,7 +2003,7 @@ function createDemoCreatorTemplatesPreviewConversation(): Conversation {
 
 const KNOWLEDGE_ICON_COMPONENTS = { help: CircleHelp, home: House, profile: UserRound, brands: Building2, inbox: Inbox, templates: FileText, settings: Settings2, search: Search, email: Mail, upload: Upload, sparkles: Sparkles, campaign: Megaphone }
 
-function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandOutreach, brandPitchDraftEnabled = true, brandComposerLoadingId, onApplyBioDraft, onOpenDraft, onOpenInboxConversation, onSelectInboxConversation, onChooseInboxCategory, onCreateInboxCategory, onIndexNext, onChooseFeaturedWorkAction, onChooseBrandContacts, onChooseTextChoice, onChooseTemplate, onDecideUsername, onUploadProfilePhoto, onRemoveProfilePhoto, onChooseProfileBanner, actionDisabled = false, usernameActionDisabled = false, demoFeaturedWorkPreview = false, demoTextChoicePreview = false, demoTemplatePreview = false, textChoicePending = false, selectorResolved = false, pendingInboxSelectionId = null, demoNotice = "", profilePhotoHasPhoto = false, profilePhotoUrl, profilePhotoBusy = false, profilePhotoNotice = "", bannerBusyId = null, bannerNotice = "" }: { message: ChatMessage; onOpenKnowledgePath?: (path: string) => void; onDraftPitch?: (brand: ManagerBrandSearchResult) => void; onStartBrandOutreach?: (brand: ManagerBrandSearchResult) => void; brandPitchDraftEnabled?: boolean; brandComposerLoadingId?: string | null; onApplyBioDraft?: (bio: string) => void; onOpenDraft?: (draftId: string) => void; onOpenInboxConversation?: (conversationId: string) => void; onSelectInboxConversation?: (conversationId: string, operation: string, requestPrompt?: string, sourceMessageId?: string, subject?: string) => void; onChooseInboxCategory?: (conversationId: string, categoryName: string, sourceMessageId?: string) => void; onCreateInboxCategory?: (name: string) => void; onIndexNext?: () => void; onChooseFeaturedWorkAction?: (url: string, action: "remove" | "hide" | "show") => void; onChooseBrandContacts?: (selection: string[] | Array<{ brandId: string; emails: string[] }>, language: "pt" | "en", groupedBatch?: boolean, sourceMessageId?: string, responseLabel?: string) => void; onChooseTextChoice?: (option: { label: string; value: string }, sourceMessageId?: string) => void; onChooseTemplate?: (id: string, name: string, action: "read" | "update" | "delete") => void; onDecideUsername?: (actionId: string, decision: "confirm" | "cancel", payload?: { subject?: string; html?: string; text?: string; recipientEmails?: string[]; attachments?: ReplyAttachment[] }) => void; onUploadProfilePhoto?: (file?: File) => void; onRemoveProfilePhoto?: () => void; onChooseProfileBanner?: (bannerId: string) => void; actionDisabled?: boolean; usernameActionDisabled?: boolean; demoFeaturedWorkPreview?: boolean; demoTextChoicePreview?: boolean; demoTemplatePreview?: boolean; textChoicePending?: boolean; selectorResolved?: boolean; pendingInboxSelectionId?: string | null; demoNotice?: string; profilePhotoHasPhoto?: boolean; profilePhotoUrl?: string | null; profilePhotoBusy?: boolean; profilePhotoNotice?: string; bannerBusyId?: string | null; bannerNotice?: string }) {
+export function ChatMessage({ message, onOpenKnowledgePath, onDraftPitch, onStartBrandOutreach, brandPitchDraftEnabled = true, brandComposerLoadingId, onApplyBioDraft, onOpenDraft, onOpenInboxConversation, onSelectInboxConversation, onChooseInboxCategory, onCreateInboxCategory, onIndexNext, onChooseFeaturedWorkAction, onChooseBrandContacts, onChooseTextChoice, onChooseTemplate, onDecideUsername, onUploadProfilePhoto, onRemoveProfilePhoto, onChooseProfileBanner, actionDisabled = false, usernameActionDisabled = false, demoFeaturedWorkPreview = false, demoTextChoicePreview = false, demoTemplatePreview = false, textChoicePending = false, selectorResolved = false, pendingInboxSelectionId = null, demoNotice = "", profilePhotoHasPhoto = false, profilePhotoUrl, profilePhotoBusy = false, profilePhotoNotice = "", bannerBusyId = null, bannerNotice = "" }: { message: ChatMessage; onOpenKnowledgePath?: (path: string) => void; onDraftPitch?: (brand: ManagerBrandSearchResult) => void; onStartBrandOutreach?: (brand: ManagerBrandSearchResult) => void; brandPitchDraftEnabled?: boolean; brandComposerLoadingId?: string | null; onApplyBioDraft?: (bio: string) => void; onOpenDraft?: (draftId: string) => void; onOpenInboxConversation?: (conversationId: string) => void; onSelectInboxConversation?: (conversationId: string, operation: string, requestPrompt?: string, sourceMessageId?: string, subject?: string) => void; onChooseInboxCategory?: (conversationId: string, categoryName: string, sourceMessageId?: string) => void; onCreateInboxCategory?: (name: string) => void; onIndexNext?: () => void; onChooseFeaturedWorkAction?: (url: string, action: "remove" | "hide" | "show") => void; onChooseBrandContacts?: (selection: string[] | Array<{ brandId: string; emails: string[] }>, language: "pt" | "en", groupedBatch?: boolean, sourceMessageId?: string, responseLabel?: string) => void; onChooseTextChoice?: (option: { label: string; value: string }, sourceMessageId?: string) => void; onChooseTemplate?: (id: string, name: string, action: "read" | "update" | "delete") => void; onDecideUsername?: (actionId: string, decision: "confirm" | "cancel", payload?: { subject?: string; html?: string; text?: string; recipientEmails?: string[]; attachments?: ReplyAttachment[] }) => void; onUploadProfilePhoto?: (file?: File) => void; onRemoveProfilePhoto?: () => void; onChooseProfileBanner?: (bannerId: string) => void; actionDisabled?: boolean; usernameActionDisabled?: boolean; demoFeaturedWorkPreview?: boolean; demoTextChoicePreview?: boolean; demoTemplatePreview?: boolean; textChoicePending?: boolean; selectorResolved?: boolean; pendingInboxSelectionId?: string | null; demoNotice?: string; profilePhotoHasPhoto?: boolean; profilePhotoUrl?: string | null; profilePhotoBusy?: boolean; profilePhotoNotice?: string; bannerBusyId?: string | null; bannerNotice?: string }) {
   const [visibleBrandResultCount, setVisibleBrandResultCount] = useState(5)
   const [feedback, setFeedback] = useState<"helpful" | "needs_improvement" | null>(message.execution?.userOutcome || null)
   const [feedbackSaving, setFeedbackSaving] = useState(false)

@@ -34,6 +34,8 @@ jobs:
         run: npm ci --prefix backend
       - name: Install frontend dependencies
         run: npm ci --prefix frontend
+      - name: Install Chromium for composer regressions
+        run: npx --prefix frontend playwright install --with-deps chromium
       - name: Run complete backend suite
         run: npm --prefix backend test
       - name: Run deterministic AI Evaluation Suite
@@ -44,5 +46,15 @@ jobs:
         run: npm --prefix backend run build
       - name: Build frontend
         run: npm --prefix frontend run build
+      - name: Run draft composer browser regressions
+        run: npm --prefix frontend run test:e2e
+      - name: Preserve browser traces on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: draft-composer-playwright-results
+          path: frontend/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Check patch whitespace
         run: git diff --check "${{ github.event.pull_request.base.sha || github.event.before }}" HEAD

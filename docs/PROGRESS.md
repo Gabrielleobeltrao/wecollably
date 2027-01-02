@@ -1,5 +1,13 @@
 # Progresso e checkpoints
 
+## Drafts de marcas: resolução em lote e composer (2027-01-01)
+
+- O workflow de pitch resolve nomes, IDs e itens de resultado estruturado contra o diretório visível do creator, deduplica por ID e bloqueia a criação antes da persistência quando qualquer marca solicitada estiver ausente ou ambígua. A resposta relata as pendências sem classificar a seleção parcial como sucesso.
+- Normalização HTML compartilhada entre drafts manuais, drafts do Pitch Writer, revisão/evaluation e serialização da API. A resposta de API também converte drafts legados de texto simples em HTML seguro para edição, sem migração destrutiva.
+- Adicionados testes backend com MongoDB em memória e regressões Playwright para o cartão de draft do Hub, deep link da página de marcas, edição/salvamento/reabertura e conteúdo legado. Os cenários usam fixtures e interceptam todas as chamadas; não enviam e-mails.
+- Chromium local não reproduziu a tela preta nem registrou `pageerror`/console error, inclusive montando o corpo legado sem normalização. A sessão de browser conectada está indisponível neste ambiente, então a exceção observada pela Demo User em produção ainda não foi capturada. Não declarar a causa da tela preta confirmada até obter o stack real do navegador; as correções de lote e HTML seguem válidas independentemente.
+- Gate atualizado em `.github/workflows/pre-merge-ai-validation.yml` para instalar Chromium e executar `frontend test:e2e`; traces Playwright são preservados como artefato em falhas.
+
 ## Revisão de drafts existentes pelo Hub (2027-01-01)
 
 - O Hub tem workflow dedicado `update_brand_pitch_draft`, com referências exatas a resultados criados/atualizados na mesma conversa. O Pitch Writer revisa o conteúdo e o backend atualiza no mesmo registro somente assunto e/ou corpo solicitados, mantendo destinatários, anexos e demais campos. Seleção é limitada a cinco; lote usa transação e concorrência otimista. Nenhum envio é executado.
