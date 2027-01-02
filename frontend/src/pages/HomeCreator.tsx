@@ -16,7 +16,7 @@ import HomeCollabMessage from "../components/HomeCollabMessage"
 import type { Brand as ApiBrand } from "../lib/api"
 import { recommendFeaturedBrand } from "../lib/brand-reco"
 import { gradientFromString, initialOf } from "../lib/brandAvatar"
-import { formatAiCreditsBalance } from "../lib/aiCreditsPresentation"
+import { formatAiCreditsUsage } from "../lib/aiCreditsPresentation"
 
 const CATEGORY_ICON_COMPONENTS: Record<InboxCategory["icon"], typeof Tag> = {
   tag: Tag,
@@ -428,7 +428,7 @@ export default function Home() {
     fuUsed,
     fuLimit,
     aiCreditsLimit,
-    aiCreditsRemaining,
+    aiCreditsUsed,
     aiCreditsPct,
     resetLabel,
   } = useMemo(() => {
@@ -443,9 +443,7 @@ export default function Home() {
         : null
     const aiCreditsUsed      = user?.aiCredits?.used      ?? 0
     const aiCreditsLimit     = typeof user?.aiCredits?.limit === "number" ? user.aiCredits.limit : 0
-    const aiCreditsRemaining = typeof user?.aiCredits?.remaining === "number" ? user.aiCredits.remaining : Math.max(0, aiCreditsLimit - aiCreditsUsed)
-    const aiCreditsReserved  = user?.aiCredits?.reserved ?? 0
-    const aiCreditsPct       = aiCreditsLimit ? ((aiCreditsUsed + aiCreditsReserved) / aiCreditsLimit) * 100 : 0
+    const aiCreditsPct       = aiCreditsLimit ? (aiCreditsUsed / aiCreditsLimit) * 100 : 0
 
     // Reset hint: Pro = "Apr 15" (dia do billing); Free = "the 1st"
     const resetLabel = (() => {
@@ -458,7 +456,7 @@ export default function Home() {
     return {
       emailUsed, emailLimit, emailPct,
       fuUsed, fuLimit,
-      aiCreditsLimit, aiCreditsRemaining, aiCreditsPct,
+      aiCreditsLimit, aiCreditsUsed, aiCreditsPct,
       resetLabel,
     }
   }, [user])
@@ -574,9 +572,8 @@ export default function Home() {
             <StatTile
               icon={<Sparkles size={14} />}
               label="Credits"
-              value={formatAiCreditsBalance(aiCreditsRemaining, aiCreditsLimit)}
-              /* Fuel-gauge style: barra começa cheia (100%) e esvazia conforme gasta */
-              pct={aiCreditsLimit ? Math.max(0, 100 - aiCreditsPct) : null}
+              value={formatAiCreditsUsage(aiCreditsUsed, aiCreditsLimit)}
+              pct={aiCreditsLimit ? aiCreditsPct : null}
               warn={aiCreditsLimit ? (aiCreditsPct >= 95 ? "danger" : aiCreditsPct >= 80 ? "warn" : null) : null}
               extraContent={(
                 <div className="mt-1 grid grid-cols-2 gap-3 border-t border-[#eef0f4] pt-2.5">

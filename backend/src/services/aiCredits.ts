@@ -91,8 +91,12 @@ export async function reserveAiCredits(input: {
   allowDraftPilot?: boolean
 }): Promise<{ reservationId: string; reservedCredits: number; status: AiCreditsStatus }> {
   const { user, monthKey, limit } = await getUserBillingState(input.userId, input.allowDraftPilot === true && input.agentId === "pitch-writer")
-  const reservedMicroUsd = roundMicroUsd(input.estimatedCostUsd)
-  if (reservedMicroUsd <= 0) throw new Error("invalid_ai_credit_reservation")
+  const estimatedCostUsd = Number(input.estimatedCostUsd)
+  if (!Number.isFinite(estimatedCostUsd) || estimatedCostUsd <= 0) throw new Error("invalid_ai_credit_reservation")
+  // A positive metered request can cost less than half a micro-dollar (for
+  // example, a short Voyage query). Preserve a minimal positive reservation
+  // so it reaches the provider; settlement still charges the measured cost.
+  const reservedMicroUsd = Math.max(1, roundMicroUsd(estimatedCostUsd))
   const eventKey = String(input.eventKey || randomUUID()).slice(0, 180)
   let event: any
   try {
