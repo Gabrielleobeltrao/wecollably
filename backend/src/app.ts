@@ -21,6 +21,7 @@ import affiliateRoutes from "./routes/affiliate.routes.js"
 import businessRoutes from "./routes/business.routes.js"
 import aiTeamRoutes from "./routes/aiTeam.routes.js"
 import talentRoutes from "./routes/talent.routes.js"
+import creatorPlannerRoutes from "./routes/creatorPlanner.routes.js"
 import { trackOpen, trackClick } from "./controllers/tracking.controller.js"
 import { getRuntimeIdentity } from "./services/runtimeIdentity.js"
 
@@ -103,6 +104,7 @@ app.use(affiliateRoutes)
 app.use(talentRoutes)
 app.use(businessRoutes)
 app.use("/ai-team", aiTeamRoutes)
+app.use("/creator/planner", creatorPlannerRoutes)
 
 // 404
 app.use((_req: Request, res: Response) => res.status(404).json({ error: "Not found" }))

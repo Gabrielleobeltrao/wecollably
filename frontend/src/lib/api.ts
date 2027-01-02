@@ -1,6 +1,21 @@
 // ===== Types base =====
 export type User = { id: string; name: string; email: string }
 
+export type CreatorPlannerType = "task" | "collaboration" | "pr" | "content" | "payment" | "event"
+export type CreatorPlannerItem = { _id: string; type: CreatorPlannerType; title: string; notes?: string; status: string; dueDate?: string | null; startAt?: string | null; endAt?: string | null; brandId?: string | null; brandName?: string; collaborationId?: string | null; checklist?: Array<{id:string;title:string;dueDate?:string|null;completed:boolean}>; amountMinor?:number|null; currency?:string; [key:string]: any }
+export type CreatorPlannerSummary = { dueSoon:number; activeCollaborations:number; awaitingPr:number; pendingPayments:Record<string,number> }
+async function plannerRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await apiFetch(`${API_ORIGIN}/creator/planner${path}`, { ...init, globalLoading: false, headers: { "Content-Type": "application/json", ...(init.headers || {}) } })
+  const payload = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(payload.message || payload.error || "Planner request failed")
+  return payload as T
+}
+export const listCreatorPlannerItems = () => plannerRequest<{items:CreatorPlannerItem[];total:number}>("/items?limit=100")
+export const getCreatorPlannerSummary = () => plannerRequest<CreatorPlannerSummary>("/summary")
+export const createCreatorPlannerItem = (item: Partial<CreatorPlannerItem>) => plannerRequest<{item:CreatorPlannerItem}>("/items", { method:"POST", body:JSON.stringify(item) })
+export const updateCreatorPlannerItem = (id:string, patch:Partial<CreatorPlannerItem>) => plannerRequest<{item:CreatorPlannerItem}>(`/items/${id}`, { method:"PATCH", body:JSON.stringify(patch) })
+export const deleteCreatorPlannerItem = (id:string) => plannerRequest<{ok:boolean}>(`/items/${id}`, { method:"DELETE" })
+
 /** Tier do plano — bate com PLAN_LIMITS do backend (backend/src/models/user.ts).
  *  Quando adicionar um tier, atualize também o catálogo autoritativo do backend. */
 export type PlanName = "free" | "pro" | "plus" | "max"
@@ -20,6 +35,7 @@ export type PlanFeatures = {
   openedNoReply: boolean
   appNotifications: boolean
   tierProfileBanner: boolean
+  creatorPlanner: boolean
   profileBannerThemes?: string[]
 }
 

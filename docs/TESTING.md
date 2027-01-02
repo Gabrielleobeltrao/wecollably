@@ -10,6 +10,8 @@ O gate também executa `npm --prefix frontend run test:e2e` com Chromium e WebKi
 
 Para mudanças, escolha testes existentes que cubram o domínio e confira scripts no package correspondente; testes podem depender de mocks/env e não equivalem a validação de produção.
 
+Creator Planner tem cobertura em `backend/test/creatorPlanner.integration.test.ts` (MongoMemoryServer isolado, ownership por query, persistência e entitlement) e `frontend/tests/e2e/creator-planner.spec.ts` (CRUD com API fixture, recarga, conclusão, calendário/lista e mobile em Chromium/WebKit).
+
 Na validação final do Learning Engine V1 (2026-12-31), Node 22.12.0 — dentro de `^20.19.0 || >=22.12.0` — executou a suíte backend completa (292/292), o build backend e o build frontend. `git diff --check` passou. O build frontend conclui com avisos existentes de import dinâmico misto e chunks acima de 500 kB.
 
 O adapter experimental LLM-first tem regressões em `backend/test/aiTeamResponsesHubDirectAdapter.test.ts`. O replay sintético de fase dois usa `backend/evals/hub-phase-two-cases.json`; instruções estão em `backend/evals/README.md`. Rodadas live usam Responses API e custo do provedor, mas as ferramentas do replay são sandbox e não conectam ao banco nem executam operações externas.

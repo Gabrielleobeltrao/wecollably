@@ -1,5 +1,7 @@
 # Segurança e isolamento
 
+Creator Planner verifica entitlement ativo Pro/Plus/Max em cada rota e obtém o owner exclusivamente da sessão. Referências a conversas e colaborações são validadas contra esse owner; marcas devem estar visíveis no diretório Creator. Exclusão de colaboração desvincula itens Planner filhos sem apagá-los.
+
 `backend/src/lib/auth.ts` configura Better Auth; `middleware/requireAuth.ts` protege rotas e há guards específicos como `requireBusiness`, `requireBusinessFeature`, `ensurePro`. Rotas administrativas aplicam `requireAdm` em handlers/routers. A autorização também pode ocorrer nos controllers/services: validar cada caminho de leitura e escrita.
 
 OAuth tokens sociais têm criptografia AES-256-GCM implementada (README e `lib/socialTokens.ts`); anexos passam por GridFS. Helmet, CORS e rate limit de auth são configurados em `app.ts`. Webhooks têm validação específica por integração; verificar handler e segredo por ambiente. Nunca registrar ou documentar valores secretos. Isolamento business/creator depende dos filtros dos modelos/serviços e deve ser revisto em cada endpoint.

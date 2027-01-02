@@ -1,5 +1,9 @@
 # API e integrações
 
+## Creator Planner
+
+`/creator/planner/items` e `/creator/planner/summary` exigem sessão e entitlement Creator ativo Pro/Plus/Max. Itens são sempre escopados pelo owner da sessão; datas de prazo são strings `YYYY-MM-DD`. A listagem aceita `type`, `status`, `search`, `collaborationId`, `from`, `to`, `page` e `limit`. CRUD e resumo ficam em `routes/creatorPlanner.routes.ts`.
+
 `backend/src/app.ts` monta `/user`, `/templates`, `/brands`, `/ai-team`, Stripe e routers de support, webhook, outreach, inbox, admin, social, marketing, affiliate, talent e business. Rotas e middlewares estão em `backend/src/routes/*.ts`; handlers em `controllers/`. API JSON Express; conferir router/controller para payloads e status vigentes.
 
 ## AI Studio admin

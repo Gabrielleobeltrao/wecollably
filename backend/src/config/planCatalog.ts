@@ -28,6 +28,7 @@ export const PLAN_CATALOG = {
       openedNoReply: false,
       appNotifications: true,
       tierProfileBanner: false,
+      creatorPlanner: false,
     },
   },
   pro: {
@@ -51,6 +52,7 @@ export const PLAN_CATALOG = {
       openedNoReply: false,
       appNotifications: true,
       tierProfileBanner: true,
+      creatorPlanner: true,
     },
   },
   plus: {
@@ -74,6 +76,7 @@ export const PLAN_CATALOG = {
       openedNoReply: true,
       appNotifications: true,
       tierProfileBanner: true,
+      creatorPlanner: true,
     },
   },
   max: {
@@ -97,6 +100,7 @@ export const PLAN_CATALOG = {
       openedNoReply: true,
       appNotifications: true,
       tierProfileBanner: true,
+      creatorPlanner: true,
     },
   },
 } as const

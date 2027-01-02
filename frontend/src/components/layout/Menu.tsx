@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { Link, useLocation } from "react-router-dom"
-import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, MailCheck, Bell, BrainCircuit, UsersRound, Building2 } from "lucide-react"
+import { Home, Tag, FileText, User, TagsIcon, Inbox, LayoutDashboard, MailCheck, Bell, BrainCircuit, UsersRound, Building2, CalendarDays } from "lucide-react"
 import { useSession } from "../../lib/authClient"
 import { fetchCurrentUser, getInboxSummary, getMyTalentWorkspace, listAdminEmailMailboxes } from "../../lib/api"
 import { BrandLogoMark } from "../BrandIdentity"
@@ -191,6 +191,7 @@ export default function Menu() {
     path: "/collabs",
     icon: <CollabsSidebarIcon />,
   }
+  const pagePlanner = { key: "planner", label: "Planner", path: "/planner", icon: <CalendarDays {...ICON_PROPS} /> }
 
   const pageProfile = {
     key: "profile",
@@ -284,7 +285,7 @@ export default function Menu() {
     const creatorWorkspaceLink = { ...pageHome, key: "creatorHome", label: "Creator" }
     const pages = isAdminRoute
       ? [creatorWorkspaceLink, pageAdmDashboard, pageAdmTalents, pageAdmBusinesses, pageAdmManageBrands, pageAdmInbox, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
-      : [pageHome, pageInbox, pageBrands, pageTemplate, pageCollabs]
+      : [pageHome, pageInbox, pageBrands, pageTemplate, pageCollabs, pagePlanner]
 
     return (
       <aside className="hidden lg:block w-fit h-full flex-shrink-0 p-3 lg:py-6 lg:pl-6 lg:pr-0 z-30">
@@ -348,7 +349,7 @@ export default function Menu() {
     const creatorWorkspaceLink = { ...pageHome, key: "creatorHome", label: "Creator" }
     const navPages = adminMode
       ? [creatorWorkspaceLink, pageAdmDashboard, pageAdmTalents, pageAdmBusinesses, pageAdmManageBrands, pageAdmInbox, pageAdmMarketing, pageAdmNotifications, pageAdmAITeam]
-      : [pageInbox, pageBrands, pageTemplate, pageCollabs]
+      : [pageInbox, pageBrands, pageTemplate, pageCollabs, pagePlanner]
     const navItemSize = adminMode ? "h-[34px] w-[34px]" : "h-[40px] w-[40px]"
     const navIconClass = adminMode ? "[&_svg]:h-5 [&_svg]:w-5" : "[&_svg]:h-6 [&_svg]:w-6"
 
@@ -399,8 +400,8 @@ export default function Menu() {
       <>
         <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-[200]">
           <div className="mx-auto max-w-[420px] px-3 pt-[8px] pb-[8px]">
-            <div className={`rounded-[18px] gradient-brand text-white shadow-xl flex items-center justify-between ${adminMode ? "gap-1 px-2 py-1.5" : "px-3 py-1.5"}`}>
-              <div className={`flex items-center ${adminMode ? "gap-1" : "gap-2"}`}>
+            <div className={`rounded-[18px] gradient-brand text-white shadow-xl flex items-center justify-between ${adminMode ? "gap-1 px-2 py-1.5" : "gap-2 overflow-x-auto px-2 py-1.5"}`}>
+              <div className={`flex shrink-0 items-center ${adminMode ? "gap-1" : "gap-1"}`}>
                 {leftGroup.map(col => (
                   <div key={col.key} className="flex items-center justify-center">{col.render}</div>
                 ))}
