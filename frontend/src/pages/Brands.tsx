@@ -11,7 +11,8 @@ import TalentBrandContactHistoryModal from "../components/talent/TalentBrandCont
 import TalentBrandEmailHistoryPanel from "../components/talent/TalentBrandEmailHistoryPanel"
 import CountdownPill from "../components/CountdownPill"
 import SimpleEmailEditor from "../components/SimpleEmailEditor"
-import { getBrand, getTalentBrandOutreachCooldown, listBrands, listEmailDrafts, listTalentEmailTemplateVariables, listTalentEmailTemplates, sendTalentCreatorBrandOutreach, toPublicUrl, type Brand, type EmailDraft, type ListBrandsParams, type ListBrandsResponse, type TalentWorkspaceAccount, type TalentEmailTemplate, type TalentEmailTemplateAttachment, type TalentEmailTemplateVariable, type TalentBrandOutreachCooldown } from "../lib/api"
+import { getBrand, getTalentBrandOutreachCooldown, listBrands, listTalentEmailTemplateVariables, listTalentEmailTemplates, sendTalentCreatorBrandOutreach, toPublicUrl, type Brand, type EmailDraft, type ListBrandsParams, type ListBrandsResponse, type TalentWorkspaceAccount, type TalentEmailTemplate, type TalentEmailTemplateAttachment, type TalentEmailTemplateVariable, type TalentBrandOutreachCooldown } from "../lib/api"
+import { loadBrandDraftForComposer } from "../lib/brandDraftComposer"
 
 type ViewMode = "grid" | "list"
 type BrandSortBy = NonNullable<ListBrandsParams["sortBy"]>
@@ -151,10 +152,7 @@ export default function Brands({ talentCreators }: { talentCreators?: TalentWork
     let alive = true
     ;(async () => {
       try {
-        const { drafts } = await listEmailDrafts()
-        const draft = drafts.find(item => item.id === draftIdFromUrl && item.kind === "brand")
-        if (!draft?.brandId) throw new Error("Brand draft not found")
-        const brand = await getBrand(draft.brandId)
+        const { brand, draft } = await loadBrandDraftForComposer(draftIdFromUrl)
         if (!alive) return
         setResumeDraft(draft)
         setSelectedBrand(brand)

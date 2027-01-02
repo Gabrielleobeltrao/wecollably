@@ -50,6 +50,7 @@ import { presentHubClarification, presentHubOperationalFallback } from "../servi
 import { getRuntimeIdentity } from "../services/runtimeIdentity.js"
 import { estimateAiModelCostUsd, estimateAiProviderMeteredCostUsd } from "../services/aiModelCosts.js"
 import { recordAiTeamExecutionTrace } from "../services/aiTeamExecutionTrace.js"
+import { normalizeEmailDraftHtml } from "../services/emailDraftContent.js"
 
 const MINUTE = 60_000
 const CATEGORIES_LIMIT = 40
@@ -1822,7 +1823,7 @@ export async function sendCreatorManagerMessage(req: Request, res: Response) {
         const pitchSubject = reviewed.get("pitch.subject")
         if (meta.kind === "email_draft_created" && (pitchBody || pitchSubject)) {
           const update: Record<string, unknown> = {}
-          if (pitchBody) { meta.body = pitchBody.content; update.html = sanitizeManagerEmailHtml(pitchBody.content) }
+          if (pitchBody) { meta.body = pitchBody.content; update.html = normalizeEmailDraftHtml(pitchBody.content, 2_400) }
           if (pitchSubject) { meta.subject = pitchSubject.content; update.subject = pitchSubject.content.slice(0, 998) }
           if (Object.keys(update).length && mongoose.isValidObjectId(String(meta.draftId || ""))) {
             await EmailDraft.updateOne({ _id: meta.draftId, userId, kind: "brand" }, { $set: update })

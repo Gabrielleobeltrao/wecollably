@@ -31,3 +31,5 @@ Thumbs.db
 backend/*.mjs
 backend/scripts/local/
 backend/evals/reports/
+frontend/test-results/
+frontend/playwright-report/

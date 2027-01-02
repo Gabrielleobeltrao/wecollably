@@ -17,6 +17,8 @@ import { creatorVisibleBrandFilter } from "../lib/brandVisibility.js"
 import { isBusinessCampaignOpen, openBusinessCampaignFilter } from "../lib/businessCampaigns.js"
 import { filterActiveHunterContacts } from "../lib/hunterContacts.js"
 import { EmailDraft } from "../models/emailDraft.js"
+import { emailHtmlToPlainText, normalizeEmailDraftContent, plainTextEmailHtml, safeEmailDraftHtml as safeTemplateHtml } from "./emailDraftContent.js"
+import { resolveBrandDraftSelection } from "./brandDraftSelection.js"
 import { isUsernameAvailable, normalizeUsername, validateUsername } from "../lib/username.js"
 import { AiTeamConversation } from "../models/aiTeamConversation.js"
 import { applyCreatorMemoryProposals, getCreatorMemoryContext, type CreatorMemoryProposal } from "./aiTeamCreatorMemory.js"
@@ -403,43 +405,6 @@ function selectedTemplateIdFrom(conversation: any, context: ManagerContext = {})
   return mongoose.isValidObjectId(pending) ? pending : ""
 }
 
-function safeTemplateHtml(value: unknown) {
-  let html = String(value || "").slice(0, 12_000)
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<(script|style|iframe|object|embed|svg|math|form|input|button|video|audio|link|meta|base|head|html|body)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
-    .replace(/<(script|style|iframe|object|embed|svg|math|form|input|button|video|audio|link|meta|base|head|html|body)\b[^>]*\/?>/gi, "")
-  const allowedTags = new Set(["p", "div", "span", "br", "strong", "b", "em", "i", "u", "s", "a", "img", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "ul", "ol", "li", "h1", "h2", "h3", "h4", "blockquote", "hr"])
-  const voidTags = new Set(["br", "img", "hr"])
-  const allowedAttributes = new Set(["style", "href", "src", "alt", "title", "width", "height", "align", "valign", "border", "cellpadding", "cellspacing", "target"])
-  html = html.replace(/<\/?([a-z0-9-]+)\b([^>]*)>/gi, (token, rawTag: string, rawAttributes: string) => {
-    const tag = String(rawTag).toLowerCase()
-    if (!allowedTags.has(tag)) return ""
-    const closing = /^<\//.test(token)
-    if (closing) return voidTags.has(tag) ? "" : `</${tag}>`
-    const attrs: string[] = []
-    const attrPattern = /([^\s=\/]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/g
-    let match: RegExpExecArray | null
-    while ((match = attrPattern.exec(String(rawAttributes)))) {
-      const name = String(match[1]).toLowerCase()
-      if (!allowedAttributes.has(name) || name.startsWith("on")) continue
-      let value = String(match[2] || "").replace(/^['"]|['"]$/g, "").trim().slice(0, 2000)
-      if (name === "href") {
-        if (!/^(https:\/\/|mailto:)/i.test(value) || /[\u0000-\u0020]|&#|%0[0-9a-f]/i.test(value)) continue
-      } else if (name === "src") {
-        if (!/^https:\/\//i.test(value) || /[\u0000-\u0020]|&#|%0[0-9a-f]/i.test(value)) continue
-      } else if (name === "target") {
-        if (value !== "_blank") continue
-      } else if (name === "style") {
-        if (/url\s*\(|expression\s*\(|@import|behavior\s*:|-moz-binding/i.test(value)) continue
-      }
-      value = value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-      attrs.push(`${name}="${value}"`)
-    }
-    return `<${tag}${attrs.length ? ` ${attrs.join(" ")}` : ""}${voidTags.has(tag) ? "" : ""}>`
-  })
-  return html.trim().slice(0, 12_000)
-}
-
 /** Prevent operational failure messages from becoming durable creator copy.
  * This is intentionally limited to known generic retry/error responses, not
  * content classification or interpretation of the creator's request. */
@@ -456,28 +421,22 @@ export function isGenericAiFailureTemplateBody(value: unknown) {
   ].some((message) => text.startsWith(message))
 }
 
-function looksLikeEmailHtml(value: string) {
-  return /<\/?(?:p|div|span|br|strong|b|em|i|u|s|a|img|table|thead|tbody|tfoot|tr|td|th|ul|ol|li|h[1-4]|blockquote|hr)\b/i.test(value)
-}
-
-function emailHtmlToPlainText(value: unknown, maxLength = 6000) {
-  return String(value || "")
-    .replace(/<\s*br\s*\/?>/gi, "\n")
-    .replace(/<\s*\/(?:p|div|li|h[1-4]|blockquote)\s*>/gi, "\n\n")
-    .replace(/<[^>]*>/g, "")
-    .replace(/&nbsp;|&#160;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&quot;/gi, "\"").replace(/&#39;/gi, "'")
-    .replace(/[ \t]+\n/g, "\n").replace(/\n[ \t]+/g, "\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, maxLength)
-}
-
-/** Keep text and HTML email bodies aligned when content moves between Hub
- * generated copy, saved templates, drafts, and the existing outreach service. */
 export function normalizeManagerEmailBody(value: unknown, maxLength = 6000) {
-  const raw = String(value || "").trim().slice(0, maxLength)
-  if (looksLikeEmailHtml(raw)) {
-    const html = safeTemplateHtml(raw)
-    return { html, text: emailHtmlToPlainText(html, maxLength) }
-  }
-  return { html: plainTextEmailHtml(raw), text: raw }
+  return normalizeEmailDraftContent(value, maxLength)
+}
+
+export async function persistGeneratedBrandDraft(userId: string, brand: any, subject: string, body: string) {
+  return EmailDraft.create({
+    userId: new mongoose.Types.ObjectId(userId),
+    kind: "brand",
+    brandId: brand._id,
+    brandName: String(brand.name || ""),
+    recipients: [],
+    recipientText: "",
+    subject: String(subject || "").slice(0, 998),
+    html: normalizeEmailDraftContent(body, 2_400).html,
+    attachments: [],
+  })
 }
 
 // Reuse the email-safe sanitizer for content edited in Manager chat before it
@@ -1849,10 +1808,6 @@ function redactEmailAddresses(value: unknown) {
 
 function escapeHtml(value: unknown) {
   return String(value || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\"/g, "&quot;").replace(/'/g, "&#39;")
-}
-
-function plainTextEmailHtml(value: unknown) {
-  return String(value || "").trim().split(/\n{2,}/).map((paragraph) => `<p>${escapeHtml(paragraph).replace(/\n/g, "<br>")}</p>`).join("")
 }
 
 function eligibleBrandContacts(brand: any, user: any) {
@@ -10580,25 +10535,34 @@ export async function executeCreatorManagerRequest({
           execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
           return { text: "AI pitch drafts are turned off in Manager settings. You can enable them under Brand outreach & email permissions, or write a message manually in the brand composer.", execution, credits: managerPlanResult.credits, metadata: null }
         }
-        const resolvedIds = (context.selectedBrandIds || []).filter((id) => mongoose.isValidObjectId(id))
         const brandLookupStartedAt = Date.now()
-        let selectedBrands: any[] = []
-        if (resolvedIds.length) selectedBrands = await findSelectedBrands({ prompt: "", selectedIds: resolvedIds })
-        else {
-          const selectedBrand = await findSelectedBrand(prompt, context.selectedBrandId, plan.brandName, conversation)
-          if (selectedBrand) selectedBrands = [selectedBrand]
+        const resultItems = context.resolvedConversationResult?.ok
+          && ["brand_search_results", "brand_recommendations"].includes(String(context.resolvedConversationResult.kind || ""))
+          ? (Array.isArray(context.resolvedConversationResult.items) ? context.resolvedConversationResult.items : [])
+          : []
+        const selection = await resolveBrandDraftSelection({
+          prompt,
+          requestedNames: Array.isArray(plan.brandNames) && plan.brandNames.length ? plan.brandNames : [plan.brandName],
+          selectedIds: [...(context.selectedBrandIds || []), ...(context.selectedBrandId ? [context.selectedBrandId] : [])],
+          referenceItems: resultItems,
+        })
+        const selectedBrands = selection.brands
+        if (selection.unresolvedNames.length || selection.ambiguousNames.length || selection.unresolvedIds.length) {
+          const unresolved = [...selection.unresolvedNames, ...selection.ambiguousNames]
+          const issueText = unresolved.length ? unresolved.join(", ") : "one or more selected brands"
+          execution.status = "blocked"; execution.errorCode = "manager_brand_selection_incomplete"
+          execution.resultSummary = `Brand selection was incomplete (${issueText}); no drafts were created.`
+          execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
+          const text = plan.responseLanguage === "pt"
+            ? `Não consegui resolver todas as marcas solicitadas (${issueText}). Nenhum draft foi criado. Confira os nomes ou escolha as marcas no diretório e tente novamente.`
+            : `I couldn’t resolve every requested brand (${issueText}). No drafts were created. Check the names or select the brands from the directory and try again.`
+          return { text, execution, credits: managerPlanResult.credits, metadata: { kind: "brand_draft_selection_pending", unresolvedNames: unresolved, workflowDisposition: "blocked" } }
         }
         if (!selectedBrands.length) {
           const text = "Which brand should I write to? Ask me to find brands first, or choose a brand in the directory. I can prepare an unsent draft; you’ll choose contacts and review the complete email in the contact composer."
           execution.status = "succeeded"; execution.resultSummary = "Asked the creator to select a brand before drafting."
           execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
           return { text, execution, credits: managerPlanResult.credits, metadata: null }
-        }
-        if (resolvedIds.length && selectedBrands.length !== resolvedIds.length) {
-          execution.status = "blocked"; execution.errorCode = "manager_brand_result_scope_invalid"
-          execution.resultSummary = "One or more referenced brands were not visible to this creator; no drafts were created."
-          execution.completedAt = new Date(); execution.durationMs = Date.now() - startedAt.getTime(); await execution.save()
-          return { text: "One or more brands from that result are no longer available in your directory. I did not create drafts for a partial selection.", execution, credits: managerPlanResult.credits, metadata: null }
         }
         const profileReadStartedAt = Date.now()
         const profile: any = await User.findById(userId).select({
@@ -10659,7 +10623,7 @@ export async function executeCreatorManagerRequest({
             throw new AiTeamError("manager_pitch_placeholder_invalid", 502)
           }
           if (!subject || body.length < 40) throw new AiTeamError("manager_pitch_draft_invalid", 502)
-          const savedDraft: any = await EmailDraft.create({ userId: new mongoose.Types.ObjectId(userId), kind: "brand", brandId: selectedBrand._id, brandName: selectedBrand.name, recipients: [], recipientText: "", subject, html: normalizeManagerEmailBody(body, 2400).html, attachments: [] })
+          const savedDraft: any = await persistGeneratedBrandDraft(userId, selectedBrand, subject, body)
           execution.steps.push({ agentId: "creator-writing-manager", agentName: "Brand Outreach Workflow", kind: "tool", toolName: "save_email_draft", status: "succeeded", promptSummary: "Save the unsent pitch in the signed-in creator's own email drafts.", outputSummary: `Saved an unsent draft for ${selectedBrand.name}; eligible contacts were not preselected and sending remains a separate user action.`, durationMs: 0 })
           drafts.push({ draftId: String(savedDraft._id), brandId: String(selectedBrand._id), brandName: selectedBrand.name, subject, body, contentLanguage: plan.requestedContentLanguage || "English" })
         }

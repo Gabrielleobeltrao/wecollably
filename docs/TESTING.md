@@ -6,6 +6,8 @@ A AI Evaluation Suite determinística reutiliza os testes com providers simulado
 
 **Gate obrigatório antes de qualquer merge para `main`:** executar `npm --prefix backend test`, `npm --prefix backend run eval:ai -- --case all`, `npm --prefix backend run eval:ai -- --case schemas`, `npm --prefix backend run build`, `npm --prefix frontend run build` e `git diff --check`. O workflow `.github/workflows/pre-merge-ai-validation.yml` executa esses grupos no push para `developer` e em todo pull request para `main`; não use o modo real no CI.
 
+O gate também executa `npm --prefix frontend run test:e2e` com Chromium do Playwright. Os cenários de drafts cobrem o cartão de resultado do Hub, o deep link `/brands?draftId=...`, edição, salvamento e reabertura de drafts manuais, gerados e legados; requests são interceptados e nenhum e-mail é enviado. A suíte backend inclui `brandDraftPersistence.integration.test.ts`, que usa `mongodb-memory-server` isolado para resolver seleção de marcas, persistir drafts e recuperá-los pelos handlers de API. O banco em memória é encerrado ao fim do teste.
+
 Para mudanças, escolha testes existentes que cubram o domínio e confira scripts no package correspondente; testes podem depender de mocks/env e não equivalem a validação de produção.
 
 Na validação final do Learning Engine V1 (2026-12-31), Node 22.12.0 — dentro de `^20.19.0 || >=22.12.0` — executou a suíte backend completa (292/292), o build backend e o build frontend. `git diff --check` passou. O build frontend conclui com avisos existentes de import dinâmico misto e chunks acima de 500 kB.

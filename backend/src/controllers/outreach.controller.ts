@@ -14,6 +14,7 @@ import {
 } from "../services/outreach.js"
 import { User, PLAN_LIMITS, hasProContacts, hasFollowups, hasOpenedNoReply, type PlanName } from "../models/user.js"
 import { EmailDraft } from "../models/emailDraft.js"
+import { normalizeEmailDraftHtml } from "../services/emailDraftContent.js"
 import { TalentTemplate } from "../models/talentTemplate.js"
 import { Brand } from "../models/brand.js"
 import { checkCooldown, getCooldownFor } from "../services/manualCooldown.js"
@@ -602,7 +603,9 @@ function serializeEmailDraft(draft: any) {
     recipients: draft.recipients || [],
     recipientText: draft.recipientText || "",
     subject: draft.subject || "",
-    html: draft.html || "",
+    // Normalize on read as well so legacy plain-text AI drafts remain editable
+    // by the rich text composer without a destructive data migration.
+    html: normalizeEmailDraftHtml(draft.html || "", 2_000_000),
     attachments: (draft.attachments || []).map((attachment: any) => ({
       filename: attachment.filename,
       contentType: attachment.contentType || undefined,
@@ -635,6 +638,7 @@ export async function saveCustomEmailDraftHandler(req: Request, res: Response) {
   const html = typeof body.html === "string" ? body.html : ""
   const recipientText = typeof body.recipientText === "string" ? body.recipientText.slice(0, 2_000) : ""
   if (html.length > 2_000_000) return res.status(413).json({ error: "draft_too_large" })
+  const normalizedHtml = normalizeEmailDraftHtml(html, 2_000_000)
 
   const sanitized = sanitizeAttachments(body.attachments)
   if (sanitized.error) return res.status(400).json({ error: sanitized.error.code, ...sanitized.error })
@@ -649,12 +653,12 @@ export async function saveCustomEmailDraftHandler(req: Request, res: Response) {
     if (!mongoose.isValidObjectId(draftId)) return res.status(400).json({ error: "invalid_id" })
     draft = await EmailDraft.findOneAndUpdate(
       { _id: draftId, userId },
-      { $set: { kind, brandId, brandName, recipients, recipientText, subject, html, attachments } },
+      { $set: { kind, brandId, brandName, recipients, recipientText, subject, html: normalizedHtml, attachments } },
       { new: true, runValidators: true },
     ).lean()
     if (!draft) return res.status(404).json({ error: "not_found" })
   } else {
-    draft = await EmailDraft.create({ userId, kind, brandId, brandName, recipients, recipientText, subject, html, attachments })
+    draft = await EmailDraft.create({ userId, kind, brandId, brandName, recipients, recipientText, subject, html: normalizedHtml, attachments })
     draft = draft.toObject()
   }
   return res.json({ draft: serializeEmailDraft(draft) })
