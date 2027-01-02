@@ -72,6 +72,20 @@ test("Hub chat draft opens, edits, saves, and reopens in the composer without a 
   expect(pageErrors).toEqual([])
 })
 
+test("opening a second brand draft after closing the first keeps the editor schema alive", async ({ page }) => {
+  const pageErrors: string[] = []
+  page.on("pageerror", (error) => pageErrors.push(error.message))
+  page.on("console", (message) => { if (message.type() === "error") pageErrors.push(message.text()) })
+
+  await page.getByRole("button", { name: /Review email and finish setup/ }).click()
+  await expect(page.locator('[contenteditable="true"]').first()).toContainText("AI generated draft.")
+  await page.getByRole("button", { name: "Close" }).last().click()
+
+  await page.getByRole("button", { name: "Open from Brands page (shared loader)" }).click()
+  await expect(page.locator('[contenteditable="true"]').first()).toContainText("Manual draft.")
+  expect(pageErrors).toEqual([])
+})
+
 test("manual brand-page draft opens, edits, saves, and reopens in the same composer", async ({ page }) => {
   const pageErrors: string[] = []
   page.on("pageerror", (error) => pageErrors.push(error.message))
