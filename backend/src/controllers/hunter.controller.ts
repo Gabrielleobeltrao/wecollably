@@ -189,7 +189,7 @@ export async function huntDomain(req: Request, res: Response) {
     } else {
       const account = await hunterRequest("account")
       const planName = String(account.body?.data?.plan_name || "").toLowerCase()
-      resultLimit = planName === "free" ? 10 : 100
+      resultLimit = 20
       const { body, credits, unit: responseUnit } = await hunterRequest("domain-search", {}, { domain, department: "marketing,communication", verification_status: "valid,accept_all", limit: resultLimit, location: hunterUsLocationFilter })
       actualUsed = Number.isFinite(credits) ? credits : 0
       unit = responseUnit
@@ -343,7 +343,7 @@ export async function refreshDueHunterBrands(limit = 500) {
     return { ...summary, failed: dueBrands.length }
   }
   const planName = String(account.body?.data?.plan_name || "").toLowerCase()
-  const resultLimit = planName === "free" ? 10 : 100
+  const resultLimit = 20
   for (const brand of dueBrands) {
     const domain = cleanDomain(brand.hunterDomain || (brand.emailList || []).find((row: any) => row.source === "hunter")?.email?.split("@").pop())
     if (!domain || !domain.includes(".")) {
